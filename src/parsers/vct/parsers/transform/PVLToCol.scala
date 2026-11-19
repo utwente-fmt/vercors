@@ -316,16 +316,16 @@ case class PVLToCol[G](
 
   def convert(implicit expr: IteExprContext): Expr[G] =
     expr match {
-      case IteExpr0(cond, _, whenTrue, _, whenFalse) =>
+      case IteExpr0(cond, Some(IteExprTail0(_, whenTrue, _, whenFalse))) =>
         Select(convert(cond), convert(whenTrue), convert(whenFalse))
-      case IteExpr1(inner) => convert(inner)
+      case IteExpr0(inner, None) => convert(inner)
     }
 
   def convert(implicit expr: ImplicationExprContext): Expr[G] =
     expr match {
-      case ImplicationExpr0(left, specOp, right) =>
+      case ImplicationExpr0(left, Some(ImplicationExprTail0(specOp, right))) =>
         convert(expr, specOp, convert(left), convert(right))
-      case ImplicationExpr1(inner) => convert(inner)
+      case ImplicationExpr0(inner, None) => convert(inner)
     }
 
   def convert(implicit expr: OrExprContext): Expr[G] =
