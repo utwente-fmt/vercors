@@ -717,16 +717,22 @@ case class CToCol[G](
 
   def convert(implicit expr: ConditionalExpressionContext): Expr[G] =
     expr match {
-      case ConditionalExpression0(inner) => convert(inner)
-      case ConditionalExpression1(cond, _, whenTrue, _, whenFalse) =>
+      case ConditionalExpression0(inner, None) => convert(inner)
+      case ConditionalExpression0(
+            cond,
+            Some(ConditionalExpressionTail0(_, whenTrue, _, whenFalse)),
+          ) =>
         Select(convert(cond), convert(whenTrue), convert(whenFalse))
     }
 
   def convert(implicit expr: ImplicationExpressionContext): Expr[G] =
     expr match {
-      case ImplicationExpression0(left, ImplicationOp0(specOp), right) =>
+      case ImplicationExpression0(
+            left,
+            Some(ImplicationExpressionTail0(ImplicationOp0(specOp), right)),
+          ) =>
         convert(expr, specOp, convert(left), convert(right))
-      case ImplicationExpression1(inner) => convert(inner)
+      case ImplicationExpression0(inner, None) => convert(inner)
     }
 
   def convert(implicit expr: LogicalOrExpressionContext): Expr[G] =

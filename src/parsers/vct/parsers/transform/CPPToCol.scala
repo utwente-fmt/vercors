@@ -425,8 +425,11 @@ case class CPPToCol[G](
   // Do not support multiple expressions
   def convert(implicit expr: ConditionalExpressionContext): Expr[G] =
     expr match {
-      case ConditionalExpression0(inner) => convert(inner)
-      case ConditionalExpression1(cond, _, whenTrue, _, whenFalse) =>
+      case ConditionalExpression0(inner, None) => convert(inner)
+      case ConditionalExpression0(
+            cond,
+            Some(ConditionalExpressionTail0(_, whenTrue, _, whenFalse)),
+          ) =>
         convert(whenTrue) match {
           case Seq(e) => Select(convert(cond), e, convert(whenFalse))
           case _ => ??(expr)
@@ -435,8 +438,11 @@ case class CPPToCol[G](
 
   def convert(implicit expr: ImplicationExpressionContext): Expr[G] =
     expr match {
-      case ImplicationExpression0(inner) => convert(inner)
-      case ImplicationExpression1(left, op, right) =>
+      case ImplicationExpression0(inner, None) => convert(inner)
+      case ImplicationExpression0(
+            left,
+            Some(ImplicationExpressionTail0(op, right)),
+          ) =>
         convert(op, convert(left), convert(right))
     }
 
