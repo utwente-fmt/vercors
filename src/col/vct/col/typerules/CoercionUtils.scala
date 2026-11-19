@@ -70,7 +70,71 @@ case object CoercionUtils {
     })
   }
 
+  /** Ref-free types: their equality and hashCode are cheap and purely
+    * structural (Ref.hashCode is constant, and types with refs could keep old
+    * program generations alive), so they are safe as cache keys.
+    */
+  private def cacheableType(t: Type[_]): Boolean =
+    t match {
+      case _: TInt[_] | _: TBool[_] | _: TRational[_] | _: TCInt[_] |
+          _: TBoundedInt[_] | _: TFraction[_] | _: TZFraction[_] | _: TVoid[_] |
+          _: TNull[_] | _: TResource[_] | _: TResourceVal[_] | _: TAnyValue[_] |
+          _: TAny[_] | _: TNothing[_] | _: TString[_] | _: TChar[_] |
+          _: TFloat[_] | _: TCFloat[_] | _: TRef[_] | _: TProcess[_] |
+          _: TCheckedInt[_] =>
+        true
+      case TSeq(e) => cacheableType(e)
+      case TSet(e) => cacheableType(e)
+      case TBag(e) => cacheableType(e)
+      case TOption(e) => cacheableType(e)
+      case TArray(e) => cacheableType(e)
+      case TMatrix(e) => cacheableType(e)
+      case TType(e) => cacheableType(e)
+      case TPointer(e, _) => cacheableType(e)
+      case TNonNullPointer(e, _) => cacheableType(e)
+      case CTPointer(e) => cacheableType(e)
+      case TConst(e) => cacheableType(e)
+      case TUnique(e, _) => cacheableType(e)
+      case TMap(k, v) => cacheableType(k) && cacheableType(v)
+      case TEither(l, r) => cacheableType(l) && cacheableType(r)
+      case TTuple(es) => es.forall(cacheableType)
+      case _ => false
+    }
+
+  private val maxNoCoercionCacheSize = 4096
+
+  /** Per thread: (source, target) pairs of ref-free types for which
+    * getAnyCoercion returned None. Failed lookups run through the whole match
+    * below (and are frequent: e.g. every operator is tried as a C integer
+    * operation), so this skips most of the cost. Only negative results are
+    * cached, so no coercion nodes are ever shared.
+    */
+  private val noCoercionCache
+      : ThreadLocal[java.util.HashSet[(Type[_], Type[_])]] = ThreadLocal
+    .withInitial(() => new java.util.HashSet[(Type[_], Type[_])]())
+
   def getAnyCoercion[G](
+      source: Type[G],
+      target: Type[G],
+  ): Option[Coercion[G]] = {
+    if ((source eq target) && !source.isInstanceOf[TNotAValue[_]]) {
+      return Some(CoerceIdentity(source))
+    }
+    if (cacheableType(source) && cacheableType(target)) {
+      val cache = noCoercionCache.get()
+      val key = (source, target)
+      if (cache.contains(key)) { return None }
+      val result = getAnyCoercionUncached(source, target)
+      if (result.isEmpty) {
+        if (cache.size >= maxNoCoercionCacheSize)
+          cache.clear()
+        cache.add(key)
+      }
+      result
+    } else { getAnyCoercionUncached(source, target) }
+  }
+
+  private def getAnyCoercionUncached[G](
       source: Type[G],
       target: Type[G],
   ): Option[Coercion[G]] = {
