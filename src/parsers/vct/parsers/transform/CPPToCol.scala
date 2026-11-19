@@ -29,11 +29,11 @@ case class CPPToCol[G](
   override implicit def origin(implicit node: ParserRuleContext): Origin =
     cppOrigin match {
       case None => super.origin(node)
-      case Some((indicatorStream, cOrigin)) =>
+      case Some((_, cOrigin)) =>
         val pos = ctxToOrigin(node.start, node.stop)
         val interpretedOrigin = baseOrigin.withContent(pos)
-        val startOffset = getLineOffset(indicatorStream, pos.startLineIdx)
-        val endOffset = getLineOffset(indicatorStream, pos.endLineIdx)
+        val startOffset = lineDirectiveIndex.lineOffset(pos.startLineIdx)
+        val endOffset = lineDirectiveIndex.lineOffset(pos.endLineIdx)
         val posCOrigin =
           Try((startOffset.get, endOffset.get)).toOption.fold(cOrigin) {
             case (startOffset, endOffset) =>
@@ -47,26 +47,11 @@ case class CPPToCol[G](
         Origin(interpretedOrigin.originContents ++ posCOrigin.originContents)
     }
 
-  private def getLineOffset(
-      indicatorStream: TokenStream,
-      lineIdx: Int,
-  ): Option[Int] = {
-    val firstTokenAtOrPastLine = (0 until indicatorStream.size())
-      .find(i => indicatorStream.get(i).getLine - 1 >= lineIdx)
-      .getOrElse(return None)
-
-    for (tokIdx <- firstTokenAtOrPastLine to 0 by -1) {
-      val markerToken = indicatorStream.get(tokIdx)
-      if (markerToken.getChannel == LangCPPLexer.LINE_DIRECTIVE_CHANNEL) {
-        val lineDirectiveLine = Integer
-          .parseInt(markerToken.getText.split(' ')(1))
-        val tokenLine = markerToken.getLine
-        return Some(lineDirectiveLine - tokenLine - 1)
-      }
-    }
-
-    None
-  }
+  private lazy val lineDirectiveIndex: LineDirectiveIndex =
+    new LineDirectiveIndex(
+      cppOrigin.get._1,
+      LangCPPLexer.LINE_DIRECTIVE_CHANNEL,
+    )
 
   private var prependNamespace: Boolean = true
   private val currentNamespacePath: mutable.Stack[String] = mutable.Stack()
