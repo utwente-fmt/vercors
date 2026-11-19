@@ -13,7 +13,7 @@ trait NodeFamilyImpl[G] extends NodeImpl[G] {
   this: NodeFamily[G] =>
   override def check(context: CheckContext[G]): Seq[CheckError] =
     try {
-      NopCoercingRewriter()
+      NopCoercingRewriter.forChecking
         .coerceAny(this.asInstanceOf[NodeFamily[InitialGeneration]])
       Nil
     } catch {

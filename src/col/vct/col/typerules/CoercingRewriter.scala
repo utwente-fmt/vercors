@@ -7,7 +7,7 @@ import vct.col.ast.rewrite.BaseCoercingRewriter
 import vct.col.ast.`type`.typeclass.TFloats
 import vct.col.origin._
 import vct.col.ref.Ref
-import vct.col.rewrite.{Generation, Rewritten}
+import vct.col.rewrite.{Generation, InitialGeneration, Rewritten}
 import vct.col.util.AstBuildHelpers._
 import vct.col.util.SuccessionMap
 import vct.result.VerificationError.{SystemError, Unreachable}
@@ -17,6 +17,22 @@ case class NopCoercingRewriter[Pre <: Generation]()
   override def applyCoercion(e: => Expr[Post], coercion: Coercion[Pre])(
       implicit o: Origin
   ): Expr[Post] = e
+}
+
+object NopCoercingRewriter {
+
+  /** A per-thread instance for type checking nodes (Node.check). Checking only
+    * calls coerce/coerceAny, which never dispatch and only use resultType
+    * through `having`, so the instance carries no state between calls.
+    * Constructing a fresh rewriter for every checked node allocates a full
+    * AllScopes (dozens of Scopes and ThreadLocals) each time.
+    */
+  private val forCheckingInstance
+      : ThreadLocal[NopCoercingRewriter[InitialGeneration]] = ThreadLocal
+    .withInitial(() => NopCoercingRewriter[InitialGeneration]())
+
+  def forChecking: NopCoercingRewriter[InitialGeneration] =
+    forCheckingInstance.get()
 }
 
 case object CoercingRewriter {
