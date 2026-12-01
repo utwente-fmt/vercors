@@ -1,8 +1,15 @@
 #!/bin/bash
 
 # Run from the root of the VerCors dir.
+# Pass the absolute path the the Spectral-repository
+
+if [ "$#" -ne 1 ]; then 
+  echo "Provide the absolute path to the Spectral repository"
+  exit 1
+fi
+
 # Put path to the spec2ir-repo here
-SPEC2IR_ROOT=/home/rme/repos/spectral
+SPEC2IR_ROOT=$1
 SPEC2IR="${SPEC2IR_ROOT}/build/bin/pallasSpec2ir"
 C_LIB_PATH=$SPEC2IR_ROOT/res/spec_libs/c
 CPP_LIB_PATH=$SPEC2IR_ROOT/res/spec_libs/cpp
@@ -79,6 +86,7 @@ translate_cpp_file examples/concepts/llvm/pallas/extContracts/pallas_cpp_extCont
 translate_cpp_file examples/concepts/llvm/pallas/extContracts/pallas_cpp_genContr.cpp examples/concepts/llvm/pallas/extContracts/pallas_cpp_genContr.ll
 translate_cpp_file examples/concepts/llvm/pallas/ghost/pallas_cpp_ghost_arg.cpp examples/concepts/llvm/pallas/ghost/pallas_cpp_ghost_arg.ll ""
 translate_cpp_file examples/concepts/llvm/pallas/pallas_cpp_resultRef.cpp examples/concepts/llvm/pallas/pallas_cpp_resultRef.ll ""
+translate_cpp_file examples/concepts/llvm/pallas/pallas_cpp_abs_pred.cpp examples/concepts/llvm/pallas/pallas_cpp_abs_pred.ll ""
 
 # Swift Tests
 echo "=============================================="
