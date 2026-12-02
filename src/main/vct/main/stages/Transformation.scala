@@ -184,6 +184,7 @@ object Transformation extends LazyLogging {
           splitVerificationByProcedure =
             options.devSplitVerificationByProcedure,
           optimizeUnsafe = options.devUnsafeOptimization,
+          checkEveryPass = !options.isReleaseMode,
           generatePermissions = options.generatePermissions,
           veymontBranchUnanimity = options.veymontBranchUnanimity,
           veymontPermissionStratificationMode =
@@ -251,11 +252,15 @@ object Transformation extends LazyLogging {
   * @param optimizeUnsafe
   *   Flag indicating to not do typechecking in-between passes to save
   *   performance
+  * @param checkEveryPass
+  *   Typecheck the program after every pass. If false, the program is only
+  *   checked after the last pass (see --release-mode).
   */
 class Transformation(
     val onPassEvent: Seq[PassEventHandler],
     val passes: Seq[RewriterBuilder],
     val optimizeUnsafe: Boolean = false,
+    val checkEveryPass: Boolean = true,
 ) extends Stage[Verification[_ <: Generation], Verification[_ <: Generation]]
     with LazyLogging {
   override def friendlyName: String = "Transformation"
@@ -306,7 +311,10 @@ class Transformation(
           action(passes, Transformation.after, passIndex, result)
         }
 
-        if (!optimizeUnsafe)
+        if (
+          !optimizeUnsafe &&
+          (checkEveryPass || passIndex == passes.indices.last)
+        )
           result.tasks.map(_.program)
             .flatMap(program => program.check.map(program -> _)) match {
             case Nil => // ok
@@ -372,6 +380,7 @@ case class SilverTransformation(
     checkSat: Boolean = true,
     splitVerificationByProcedure: Boolean = false,
     override val optimizeUnsafe: Boolean = false,
+    override val checkEveryPass: Boolean = true,
     generatePermissions: Boolean = false,
     veymontBranchUnanimity: Boolean = true,
     veymontPermissionStratificationMode: PermissionStratificationMode =
@@ -549,6 +558,7 @@ case class SilverTransformation(
         Explode.withArg(splitVerificationByProcedure),
       ),
       optimizeUnsafe = optimizeUnsafe,
+      checkEveryPass = checkEveryPass,
     )
 
 case class VeyMontImplementationGeneration(

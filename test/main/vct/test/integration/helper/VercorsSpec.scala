@@ -87,12 +87,12 @@ abstract class VercorsSpec extends AnyFlatSpec {
         matchVerdict(verdict, backend match {
           case types.Backend.Silicon =>
             Verify.verifyWithOptions(
-              Options.parse((Seq("--backend", "silicon") ++ flags).toArray).get,
+              Options.parse((Seq("--backend", "silicon", "--debug-mode") ++ flags).toArray).get,
               inputs
             )
           case types.Backend.Carbon =>
             Verify.verifyWithOptions(
-              Options.parse((Seq("--backend", "carbon") ++ flags).toArray).get,
+              Options.parse((Seq("--backend", "carbon", "--debug-mode") ++ flags).toArray).get,
               inputs
             )
         })

@@ -79,9 +79,21 @@ trait SilverBackend
   private def path(node: silver.Node): Seq[AccountedDirection] =
     info(node.asInstanceOf[silver.Infoed]).predicatePath.get
 
+  /** @param checkReparse
+    *   Also print the silver program, parse it again and compare it to the
+    *   original, to detect printing bugs in VerCors or Viper. Only ever logs a
+    *   warning, but takes a considerable part of the translation time.
+    */
   def transform(
       colProgram: col.Program[_],
       output: Option[Path],
+  ): (silver.Program, Map[Int, col.Node[_]]) =
+    transform(colProgram, output, checkReparse = true)
+
+  def transform(
+      colProgram: col.Program[_],
+      output: Option[Path],
+      checkReparse: Boolean,
   ): (silver.Program, Map[Int, col.Node[_]]) = {
     Progress.stages(Seq(
       "Translation" -> 2,
@@ -110,32 +122,35 @@ trait SilverBackend
 
       next()
 
-      val f = Files.createTempFile("vercors-", ".sil")
-      try {
-        Using(Files.newBufferedWriter(f))(_.write(silverProgramString))
+      if (checkReparse) {
+        val f = Files.createTempFile("vercors-", ".sil")
+        try {
+          Using(Files.newBufferedWriter(f))(_.write(silverProgramString))
 
-        SilverParserDummyFrontend().parse(RWFile(f, doWatch = false)) match {
-          case Left(errors) =>
-            logger.warn(
-              "Possible viper bug: silver AST does not reparse when printing as text"
-            )
-            for (error <- errors) { logger.warn(error.toString) }
-          case Right(reparsedProgram) =>
-            SilverTreeCompare.compare(silverProgram, reparsedProgram) match {
-              case Nil =>
-              case diffs =>
-                logger.debug(
-                  "Possible VerCors bug: reparsing the silver AST as text causes the AST to be different:"
-                )
-                for ((left, right) <- diffs) {
-                  logger
-                    .debug(s" - Left: ${left.getClass.getSimpleName}: $left")
-                  logger
-                    .debug(s" - Right: ${right.getClass.getSimpleName}: $right")
-                }
-            }
-        }
-      } finally { Files.delete(f) }
+          SilverParserDummyFrontend().parse(RWFile(f, doWatch = false)) match {
+            case Left(errors) =>
+              logger.warn(
+                "Possible viper bug: silver AST does not reparse when printing as text"
+              )
+              for (error <- errors) { logger.warn(error.toString) }
+            case Right(reparsedProgram) =>
+              SilverTreeCompare.compare(silverProgram, reparsedProgram) match {
+                case Nil =>
+                case diffs =>
+                  logger.debug(
+                    "Possible VerCors bug: reparsing the silver AST as text causes the AST to be different:"
+                  )
+                  for ((left, right) <- diffs) {
+                    logger
+                      .debug(s" - Left: ${left.getClass.getSimpleName}: $left")
+                    logger.debug(
+                      s" - Right: ${right.getClass.getSimpleName}: $right"
+                    )
+                  }
+              }
+          }
+        } finally { Files.delete(f) }
+      }
 
       (silverProgram, nodeFromUniqueId)
     }
