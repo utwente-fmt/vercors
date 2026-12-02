@@ -116,7 +116,7 @@ class MyTextDocumentService extends TextDocumentService with LazyLogging {
 
   override def resolveCompletionItem(
       unresolved: CompletionItem
-  ): CompletableFuture[CompletionItem] = null
+  ): CompletableFuture[CompletionItem] = CompletableFuture.completedFuture(unresolved)
 
   override def definition(params: DefinitionParams): CompletableFuture[
     Either[java.util.List[_ <: Location], java.util.List[_ <: LocationLink]]
