@@ -182,11 +182,11 @@ object Transformation extends LazyLogging {
             .map(simplifierFor(_, options)),
           simplifyAfterRelations = options.simplifyPathsAfterRelations
             .map(simplifierFor(_, options)),
-          checkSat = options.devCheckSat,
-          checkPostSat = options.devCheckPostSat,
-          detectDead = options.devDetectDead,
-          checkLoopInvSat = options.devCheckLoopInvSat,
-          checkLockInvSat = options.devCheckLockInvSat,
+          checkSat = options.smokeCheckContract,
+          checkPostSat = options.smokeCheckContract,
+          detectDead = options.detectDeadCode,
+          checkLoopInvSat = options.smokeCheckLoopInv,
+          checkLockInvSat = options.smokeCheckLockInv,
           inferHeapContextIntoFrame = options.inferHeapContextIntoFrame,
           bipResults = bipResults,
           splitVerificationByProcedure =

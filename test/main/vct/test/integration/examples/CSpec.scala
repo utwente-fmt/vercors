@@ -14,7 +14,7 @@ class CSpec extends VercorsSpec {
   vercors should verify using silicon example "concepts/c/pointer_casts.c"
   vercors should verify using silicon example "concepts/c/pointer_tests.c"
   vercors should verify using silicon example "concepts/c/pointer_relations.c"
-  vercors should verify using silicon flags("--dev-no-sat", "--prover-config:smt.arith.solver=6", "--dev-no-loop-inv-sat", "--dev-no-post-sat", "--dev-no-dead") example "concepts/c/pointer_array.c"
+  vercors should verify using silicon flags("--no-smoke-checks", "--prover-config:smt.arith.solver=6") example "concepts/c/pointer_array.c"
   vercors should verify using silicon flags("--backend-option", "--exhaleMode=2") example "concepts/c/tagged_struct.c"
   vercors should verify using silicon example "concepts/c/void.c"
 
@@ -24,7 +24,7 @@ class CSpec extends VercorsSpec {
 int x = 4.0 % 1;
   }
   """
-  vercors should fail withCode "assignFieldFailed" using silicon flag "--dev-no-dead" in "cannot access field of struct after freeing" c
+  vercors should fail withCode "assignFieldFailed" using silicon flag "--no-dead-code-check" in "cannot access field of struct after freeing" c
 """
 #include <stdlib.h>
 
@@ -630,8 +630,8 @@ void cannotCastToBoolean() {
 """
   vercors should verify using silicon example "concepts/c/mismatched_provenance.c"
   vercors should verify using silicon example "concepts/c/ptr_comparisons.c"
-  vercors should verify using silicon flags("--target", "x86_64-linux-unknown", "--dev-no-sat", "--dev-no-post-sat", "--dev-no-dead", "--dev-no-loop-inv-sat") example "concepts/c/pointer_tag.c"
-  vercors should verify using silicon flags("--target", "x86_64-linux-unknown", "--dev-no-sat", "--dev-no-dead", "--dev-no-post-sat", "--dev-no-loop-inv-sat", "--opaque-bitwise-operators") example "concepts/c/xor_linked_list.c"
+  vercors should verify using silicon flags("--target", "x86_64-linux-unknown", "--no-smoke-checks") example "concepts/c/pointer_tag.c"
+  vercors should verify using silicon flags("--target", "x86_64-linux-unknown", "--no-smoke-checks", "--opaque-bitwise-operators") example "concepts/c/xor_linked_list.c"
   vercors should verify using silicon in "Pointer address correctly offset based on type size" c
 """
 #include <stdint.h>
