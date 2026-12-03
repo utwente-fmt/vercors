@@ -1474,7 +1474,7 @@ case class NontrivialUnsatisfiable(node: ApplicableContract[_])
     extends NodeVerificationFailure with BipConstructorFailure {
   override def code: String = "unsatisfiable"
   override def descInContext: String =
-    "The precondition of this contract may be unsatisfiable. If this is intentional, replace it with `requires false`."
+    "The precondition of this contract may be unsatisfiable (equivalent to false). If this is intentional, replace it with `requires false`."
   override def inlineDescWithSource(source: String): String =
     s"The precondition in `$source` may be unsatisfiable."
 }
@@ -1484,7 +1484,7 @@ case class NontrivialPostconditionUnsatisfiable(node: ApplicableContract[_])
     extends NodeVerificationFailure with ContractedFailure {
   override def code: String = "postUnsatisfiable"
   override def descInContext: String =
-    "The postcondition of this contract may be unsatisfiable."
+    "The postcondition of this contract may be unsatisfiable (equivalent to false). If this is intentional, replace it with `ensures false`."
   override def inlineDescWithSource(source: String): String =
     s"The postcondition in `$source` may be unsatisfiable."
 }
@@ -1612,7 +1612,7 @@ case class BipTransitionPreconditionUnsatisfiable(node: BipTransition[_])
     extends BipTransitionFailure with NodeVerificationFailure {
   override def code: String = "bipTransitionPreconditionUnsatisfiable"
   override def descInContext: String =
-    "The precondition of this transition is unsatisfiable"
+    "The precondition of this transition is unsatisfiable (equivalent to false)."
 
   override def inlineDescWithSource(source: String): String =
     s"Precondition unsatisfiable for transition `$source`"
@@ -1622,7 +1622,7 @@ case class BipOutgoingDataPreconditionUnsatisfiable(node: BipOutgoingData[_])
     extends JavaAnnotationFailure with NodeVerificationFailure {
   override def code: String = "bipOutgoingDataPreconditionUnsatisfiable"
   override def descInContext: String =
-    "The precondition of this outgoing data is unsatisfiable"
+    "The precondition of this outgoing data is unsatisfiable (equivalent to false)."
 
   override def inlineDescWithSource(source: String): String =
     s"Precondition unsatisfiable for outgoing data `$source`"
@@ -1632,7 +1632,7 @@ case class BipGuardPreconditionUnsatisfiable(node: BipGuard[_])
     extends JavaAnnotationFailure with NodeVerificationFailure {
   override def code: String = "bipGuardPreconditionUnsatisfiable"
   override def descInContext: String =
-    "The precondition of this guard (consisting of only the component invariant) is unsatisfiable"
+    "The precondition of this guard (consisting of only the component invariant) is unsatisfiable (equivalent to false)."
   override def inlineDescWithSource(source: String): String =
     s"Precondition unsatisfiable for guard `$source`"
 }

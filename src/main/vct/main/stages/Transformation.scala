@@ -182,8 +182,7 @@ object Transformation extends LazyLogging {
             .map(simplifierFor(_, options)),
           simplifyAfterRelations = options.simplifyPathsAfterRelations
             .map(simplifierFor(_, options)),
-          checkSat = options.smokeCheckContract,
-          checkPostSat = options.smokeCheckContract,
+          checkContract = options.smokeCheckContract,
           detectDead = options.detectDeadCode,
           checkLoopInvSat = options.smokeCheckLoopInv,
           checkLockInvSat = options.smokeCheckLockInv,
@@ -354,7 +353,7 @@ class Transformation(
   * @param simplifyAfterRelations
   *   The list of passes to execute at the appropriate point for simplification,
   *   just after quantified integer relations are simplified.
-  * @param checkSat
+  * @param checkContract
   *   Check that non-trivial contracts are satisfiable.
   * @param splitVerificationByProcedure
   *   Splits verification into one task per procedure body.
@@ -377,8 +376,7 @@ case class SilverTransformation(
       .map(Transformation.simplifierFor(_, Options())),
     inferHeapContextIntoFrame: Boolean = true,
     bipResults: BIP.VerificationResults,
-    checkSat: Boolean = true,
-    checkPostSat: Boolean = true,
+    checkContract: Boolean = true,
     detectDead: Boolean = true,
     checkLoopInvSat: Boolean = true,
     checkLockInvSat: Boolean = true,
@@ -523,8 +521,7 @@ case class SilverTransformation(
         // No more classes
         ClassToRef,
         HeapVariableToRef,
-        CheckContractSatisfiability.withArg(checkSat),
-        CheckPostconditionSatisfiability.withArg(checkPostSat),
+        CheckContractSatisfiability.withArg(checkContract),
         DesugarCollectionOperators,
         EncodeNdIndex,
         EncodeBitVectors.withArg(opaqueBitwiseOperators),

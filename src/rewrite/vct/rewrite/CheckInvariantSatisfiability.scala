@@ -4,16 +4,14 @@ import hre.util.ScopedStack
 import vct.col.ast._
 import vct.col.origin._
 import vct.col.rewrite.util.Extract.GenericsNotSupported
+import vct.col.rewrite.util.{Extract => ExtractObj}
 import vct.col.rewrite.{
   Generation,
   NonLatchingRewriter,
   Rewriter,
   RewriterBuilderArg,
 }
-import vct.col.rewrite.util.WellDefinednessConditions
-import vct.col.rewrite.util.{Extract => ExtractObj}
 import vct.col.util.AstBuildHelpers._
-import vct.col.util.IdentitySuccessorsProvider
 
 // Checks loop/par invariants are satisfiable: inhale into an isolated FramedProof
 // and refute false; a fired refute means unsatisfiable. WD conditions are inhaled
