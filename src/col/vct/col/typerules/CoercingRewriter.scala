@@ -3,7 +3,7 @@ package vct.col.typerules
 import com.typesafe.scalalogging.LazyLogging
 import hre.util.{FuncTools, ScopedStack}
 import vct.col.ast._
-import vct.col.ast.rewrite.BaseCoercingRewriter
+import vct.col.ast.rewrite.{BaseCoercingRewriter, CoerceExprVisitor}
 import vct.col.ast.`type`.typeclass.TFloats
 import vct.col.origin._
 import vct.col.ref.Ref
@@ -49,7 +49,9 @@ case object CoercingRewriter {
 }
 
 abstract class CoercingRewriter[Pre <: Generation]()
-    extends BaseCoercingRewriter[Pre, Rewritten[Pre]] with LazyLogging {
+    extends BaseCoercingRewriter[Pre, Rewritten[Pre]]
+    with CoerceExprVisitor[Pre]
+    with LazyLogging {
   import CoercingRewriter._
 
   type Post = Rewritten[Pre]
@@ -794,18 +796,43 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case e => e.rewriteDefault()
     }
 
-  def coerce(e: Expr[Pre]): Expr[Pre] = {
-    implicit val o: Origin = e.o
+  // Each expression node dispatches to its own method below (one virtual call through the generated
+  // CoerceExprVisitor), instead of one match over every kind of expression.
+  def coerce(e: Expr[Pre]): Expr[Pre] = e.coerceVisit(this)(e.o)
 
+  override def coerceApplyCoercion(e: ApplyCoercion[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case ApplyCoercion(_, _) => e }
+
+  override def coerceActionApply(
+      e: ActionApply[Pre]
+  )(implicit o: Origin): Expr[Pre] =
     e match {
-      case ApplyCoercion(_, _) => e
-
       case ActionApply(action, args) =>
         ActionApply(action, coerceArgs(args, action.decl))
-      case ActionPerm(loc, perm) => ActionPerm(loc, rat(perm))
-      case AddrOf(e) => AddrOf(e)
-      case AddrOfConstCast(e) => AddrOfConstCast(e)
-      case AddrOfUniqueCast(e, unique) => AddrOfUniqueCast(e, unique)
+    }
+
+  override def coerceActionPerm(
+      e: ActionPerm[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case ActionPerm(loc, perm) => ActionPerm(loc, rat(perm)) }
+
+  override def coerceAddrOf(e: AddrOf[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case AddrOf(e) => AddrOf(e) }
+
+  override def coerceAddrOfConstCast(e: AddrOfConstCast[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case AddrOfConstCast(e) => AddrOfConstCast(e) }
+
+  override def coerceAddrOfUniqueCast(
+      e: AddrOfUniqueCast[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case AddrOfUniqueCast(e, unique) => AddrOfUniqueCast(e, unique) }
+
+  override def coerceADTFunctionInvocation(
+      e: ADTFunctionInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ADTFunctionInvocation(typeArgs, ref, args) =>
         typeArgs match {
           case Some((adt, typeArgs)) =>
@@ -828,6 +855,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           case None =>
             ADTFunctionInvocation(None, ref, coerceArgs(args, ref.decl))
         }
+    }
+
+  override def coerceAmbiguousComputationalAnd(
+      e: AmbiguousComputationalAnd[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case AmbiguousComputationalAnd(left, right) =>
         firstOk(
           e,
@@ -836,6 +869,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           AmbiguousComputationalAnd(int(left), int(right)),
           AmbiguousComputationalAnd(bool(left), bool(right)),
         )
+    }
+
+  override def coerceAmbiguousComputationalOr(
+      e: AmbiguousComputationalOr[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case AmbiguousComputationalOr(left, right) =>
         firstOk(
           e,
@@ -844,6 +883,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           AmbiguousComputationalOr(int(left), int(right)),
           AmbiguousComputationalOr(bool(left), bool(right)),
         )
+    }
+
+  override def coerceAmbiguousComputationalXor(
+      e: AmbiguousComputationalXor[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case AmbiguousComputationalXor(left, right) =>
         firstOk(
           e,
@@ -852,6 +897,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           AmbiguousComputationalXor(int(left), int(right)),
           AmbiguousComputationalXor(bool(left), bool(right)),
         )
+    }
+
+  override def coerceAmbiguousDiv(
+      e: AmbiguousDiv[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ AmbiguousDiv(left, right) =>
         firstOk(
           e,
@@ -863,8 +914,20 @@ abstract class CoercingRewriter[Pre <: Generation]()
           vectorIntOp2(div, (l, r) => AmbiguousDiv(l, r)(div.blame)),
           vectorFloatOp2(div, (l, r) => AmbiguousDiv(l, r)(div.blame)),
         )
+    }
+
+  override def coerceAmbiguousEq(
+      e: AmbiguousEq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case AmbiguousEq(left, right, vectorInnerType, elementSize) =>
         nonAny(e, left, right, AmbiguousEq(_, _, vectorInnerType, elementSize))
+    }
+
+  override def coerceAmbiguousGreater(
+      e: AmbiguousGreater[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case g @ AmbiguousGreater(left, right, elementSize) =>
         firstOk(
           e,
@@ -896,6 +959,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           },
           AmbiguousGreater(pointer(left)._1, pointer(right)._1, elementSize),
         )
+    }
+
+  override def coerceAmbiguousGreaterEq(
+      e: AmbiguousGreaterEq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case g @ AmbiguousGreaterEq(left, right, elementSize) =>
         firstOk(
           e,
@@ -931,6 +1000,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           },
           AmbiguousGreaterEq(pointer(left)._1, pointer(right)._1, elementSize),
         )
+    }
+
+  override def coerceAmbiguousLess(
+      e: AmbiguousLess[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case less @ AmbiguousLess(left, right, elementSize) =>
         firstOk(
           e,
@@ -962,6 +1037,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           },
           AmbiguousLess(pointer(left)._1, pointer(right)._1, elementSize),
         )
+    }
+
+  override def coerceAmbiguousLessEq(
+      e: AmbiguousLessEq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case less @ AmbiguousLessEq(left, right, elementSize) =>
         firstOk(
           e,
@@ -993,6 +1074,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           },
           AmbiguousLessEq(pointer(left)._1, pointer(right)._1, elementSize),
         )
+    }
+
+  override def coerceAmbiguousMinus(
+      e: AmbiguousMinus[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case minus @ AmbiguousMinus(left, right) =>
         firstOk(
           e,
@@ -1023,6 +1110,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
             )(minus.blame)
           },
         )
+    }
+
+  override def coerceAmbiguousMember(
+      e: AmbiguousMember[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case AmbiguousMember(x, xs) =>
         firstOk(
           xs,
@@ -1052,6 +1145,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
             AmbiguousMember(coerce(x, element), coercedXs)
           },
         )
+    }
+
+  override def coerceAmbiguousMod(
+      e: AmbiguousMod[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case mod @ AmbiguousMod(left, right) =>
         firstOk(
           e,
@@ -1061,6 +1160,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           AmbiguousMod(boolAndCInt(left), boolAndCInt(right))(mod.blame),
           vectorIntOp2(mod, (l, r) => AmbiguousMod(l, r)(mod.blame)),
         )
+    }
+
+  override def coerceAmbiguousMult(
+      e: AmbiguousMult[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case mult @ AmbiguousMult(left, right) =>
         firstOk(
           e,
@@ -1091,8 +1196,20 @@ abstract class CoercingRewriter[Pre <: Generation]()
             )
           },
         )
+    }
+
+  override def coerceAmbiguousNeq(
+      e: AmbiguousNeq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case AmbiguousNeq(left, right, vectorInnerType, elementSize) =>
         nonAny(e, left, right, AmbiguousNeq(_, _, vectorInnerType, elementSize))
+    }
+
+  override def coerceAmbiguousOr(
+      e: AmbiguousOr[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case AmbiguousOr(left, right) =>
         firstOk(
           e,
@@ -1101,6 +1218,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           AmbiguousOr(bool(left), bool(right)),
           AmbiguousOr(process(left), process(right)),
         )
+    }
+
+  override def coerceAmbiguousPlus(
+      e: AmbiguousPlus[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case plus @ AmbiguousPlus(left, right) =>
         firstOk(
           e,
@@ -1169,7 +1292,16 @@ abstract class CoercingRewriter[Pre <: Generation]()
             }
           },
         )
-      case AmbiguousResult() => e
+    }
+
+  override def coerceAmbiguousResult(e: AmbiguousResult[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case AmbiguousResult() => e }
+
+  override def coerceAmbiguousSubscript(
+      e: AmbiguousSubscript[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case sub @ AmbiguousSubscript(collection, index) =>
         firstOk(
           e,
@@ -1189,7 +1321,16 @@ abstract class CoercingRewriter[Pre <: Generation]()
             coerce(index, map(collection)._2.key),
           )(sub.blame),
         )
-      case AmbiguousThis() => e
+    }
+
+  override def coerceAmbiguousThis(e: AmbiguousThis[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case AmbiguousThis() => e }
+
+  override def coerceAmbiguousTruncDiv(
+      e: AmbiguousTruncDiv[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ AmbiguousTruncDiv(left, right) =>
         firstOk(
           e,
@@ -1201,6 +1342,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           vectorIntOp2(div, (l, r) => AmbiguousTruncDiv(l, r)(div.blame)),
           vectorFloatOp2(div, (l, r) => AmbiguousTruncDiv(l, r)(div.blame)),
         )
+    }
+
+  override def coerceAmbiguousTruncMod(
+      e: AmbiguousTruncMod[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case mod @ AmbiguousTruncMod(left, right) =>
         firstOk(
           e,
@@ -1210,10 +1357,24 @@ abstract class CoercingRewriter[Pre <: Generation]()
           AmbiguousTruncMod(boolAndCInt(left), boolAndCInt(right))(mod.blame),
           vectorIntOp2(mod, (l, r) => AmbiguousTruncMod(l, r)(mod.blame)),
         )
-      case And(left, right) => And(bool(left), bool(right))
-      case any @ Any() => Any()(any.blame)
+    }
+
+  override def coerceAnd(e: And[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case And(left, right) => And(bool(left), bool(right)) }
+
+  override def coerceAny(e: Any[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case any @ Any() => Any()(any.blame) }
+
+  override def coerceArraySubscript(
+      e: ArraySubscript[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case a @ ArraySubscript(arr, index) =>
         ArraySubscript(array(arr)._1, int(index))(a.blame)
+    }
+
+  override def coerceBagAdd(e: BagAdd[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case BagAdd(xs, ys) =>
         val (left, TBag(leftT)) = bag(xs)
         val (right, TBag(rightT)) = bag(ys)
@@ -1222,6 +1383,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(left, TBag(sharedElement)),
           coerce(right, TBag(sharedElement)),
         )
+    }
+
+  override def coerceBagLargestCommon(
+      e: BagLargestCommon[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case BagLargestCommon(xs, ys) =>
         val (left, TBag(leftT)) = bag(xs)
         val (right, TBag(rightT)) = bag(ys)
@@ -1230,6 +1397,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(left, TBag(sharedElement)),
           coerce(right, TBag(sharedElement)),
         )
+    }
+
+  override def coerceBagMemberCount(
+      e: BagMemberCount[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case BagMemberCount(x, xs) =>
         val (coercedBag, TBag(element)) = bag(xs)
         val sharedType = Types.leastCommonSuperType(x.t, element)
@@ -1237,6 +1410,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(x, sharedType),
           coerce(coercedBag, TBag(sharedType)),
         )
+    }
+
+  override def coerceBagMinus(e: BagMinus[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case BagMinus(xs, ys) =>
         val (left, TBag(leftT)) = bag(xs)
         val (right, TBag(rightT)) = bag(ys)
@@ -1245,31 +1422,97 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(left, TBag(sharedElement)),
           coerce(right, TBag(sharedElement)),
         )
+    }
+
+  override def coerceBipGuardInvocation(
+      e: BipGuardInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case bgi @ BipGuardInvocation(obj, ref) =>
         BipGuardInvocation(cls(obj), ref)
+    }
+
+  override def coerceBitAnd(e: BitAnd[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       // TODO: Technically we should be able to do (1 | true) and stuff like that, but adding all these cases is a hassle
       case op @ BitAnd(left, right, bits, signed) =>
         BitAnd(int(left), int(right), bits, signed)(op.blame)
+    }
+
+  override def coerceBitNot(e: BitNot[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case op @ BitNot(arg, bits, signed) =>
         BitNot(int(arg), bits, signed)(op.blame)
+    }
+
+  override def coerceBitOr(e: BitOr[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case op @ BitOr(left, right, bits, signed) =>
         BitOr(int(left), int(right), bits, signed)(op.blame)
+    }
+
+  override def coerceBitShl(e: BitShl[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case op @ BitShl(left, right, bits, signed) =>
         BitShl(int(left), int(right), bits, signed)(op.blame)
+    }
+
+  override def coerceAmbiguousBitShr(
+      e: AmbiguousBitShr[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case op @ AmbiguousBitShr(left, right) =>
         AmbiguousBitShr(int(left), int(right))(op.blame)
+    }
+
+  override def coerceBitShr(e: BitShr[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case op @ BitShr(left, right, bits) =>
         BitShr(int(left), int(right), bits)(op.blame)
+    }
+
+  override def coerceBitUShr(e: BitUShr[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case op @ BitUShr(left, right, bits, signed) =>
         BitUShr(int(left), int(right), bits, signed)(op.blame)
+    }
+
+  override def coerceBitXor(e: BitXor[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case op @ BitXor(left, right, bits, signed) =>
         BitXor(int(left), int(right), bits, signed)(op.blame)
-      case Cast(value, typeValue) => Cast(value, typeValue)
+    }
+
+  override def coerceCast(e: Cast[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Cast(value, typeValue) => Cast(value, typeValue) }
+
+  override def coerceToNonNull(
+      e: ToNonNull[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case t @ ToNonNull(value) => ToNonNull(pointer(value)._1)(t.blame)
+    }
+
+  override def coercePointerCast(
+      e: PointerCast[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PointerCast(value, typeValue, fromSize, toSize) =>
         PointerCast(pointer(value)._1, typeValue, fromSize, toSize)
+    }
+
+  override def coerceIntegerPointerCast(
+      e: IntegerPointerCast[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case IntegerPointerCast(value, typeValue, elementSize) =>
         IntegerPointerCast(value, typeValue, elementSize)
+    }
+
+  override def coerceCastFloat(
+      e: CastFloat[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case CastFloat(e, t) =>
         firstOk(
           e,
@@ -1277,49 +1520,157 @@ abstract class CoercingRewriter[Pre <: Generation]()
           CastFloat(float(e), t),
           CastFloat(int(e), t),
         )
-      case CCast(e, t) => CCast(e, t)
-      case c @ CharValue(_) => c
+    }
+
+  override def coerceCCast(e: CCast[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case CCast(e, t) => CCast(e, t) }
+
+  override def coerceCharValue(e: CharValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case c @ CharValue(_) => c }
+
+  override def coerceCInvocation(
+      e: CInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ CInvocation(applicable, args, givenArgs, yields, reveal) =>
         CInvocation(applicable, args, givenArgs, yields, reveal)(inv.blame)
-      case choose @ Choose(xs) => Choose(set(xs)._1)(choose.blame)
+    }
+
+  override def coerceChoose(e: Choose[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case choose @ Choose(xs) => Choose(set(xs)._1)(choose.blame) }
+
+  override def coerceChooseFresh(
+      e: ChooseFresh[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case choose @ ChooseFresh(xs) => ChooseFresh(set(xs)._1)(choose.blame)
-      case CLiteralArray(exprs) => CLiteralArray(exprs)
-      case CLocal(name) => e
-      case c @ Committed(obj) => Committed(cls(obj))(c.blame)
+    }
+
+  override def coerceCLiteralArray(e: CLiteralArray[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case CLiteralArray(exprs) => CLiteralArray(exprs) }
+
+  override def coerceCLocal(e: CLocal[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case CLocal(name) => e }
+
+  override def coerceCommitted(
+      e: Committed[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case c @ Committed(obj) => Committed(cls(obj))(c.blame) }
+
+  override def coerceComputationalAnd(
+      e: ComputationalAnd[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ComputationalAnd(left, right) =>
         ComputationalAnd(bool(left), bool(right))
+    }
+
+  override def coerceComputationalOr(
+      e: ComputationalOr[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ComputationalOr(left, right) =>
         ComputationalOr(bool(left), bool(right))
+    }
+
+  override def coerceComputationalXor(
+      e: ComputationalXor[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ComputationalXor(left, right) =>
         ComputationalXor(bool(left), bool(right))
+    }
+
+  override def coerceConcat(e: Concat[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Concat(xs, ys) =>
         val (coercedXs, TSeq(xElement)) = seq(xs)
         val (coercedYs, TSeq(yElement)) = seq(ys)
         val sharedType = Types.leastCommonSuperType(xElement, yElement)
         Concat(coerce(xs, TSeq(sharedType)), coerce(ys, TSeq(sharedType)))
+    }
+
+  override def coerceCons(e: Cons[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Cons(x, xs) =>
         val (coercedXs, TSeq(element)) = seq(xs)
         val sharedType = Types.leastCommonSuperType(x.t, element)
         Cons(coerce(x, sharedType), coerce(xs, TSeq(sharedType)))
+    }
+
+  override def coerceCPPClassMethodOrFieldAccess(
+      e: CPPClassMethodOrFieldAccess[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case cfa @ CPPClassMethodOrFieldAccess(
             classInstance,
             methodOrFieldName,
           ) =>
         CPPClassMethodOrFieldAccess(classInstance, methodOrFieldName)(cfa.blame)
+    }
+
+  override def coerceCPPLambdaDefinition(
+      e: CPPLambdaDefinition[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case defn @ CPPLambdaDefinition(contract, declarator, body) =>
         CPPLambdaDefinition(contract, declarator, body)(defn.blame)
-      case CPPLambdaRef() => e
+    }
+
+  override def coerceCPPLambdaRef(e: CPPLambdaRef[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case CPPLambdaRef() => e }
+
+  override def coerceCPPInvocation(
+      e: CPPInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ CPPInvocation(applicable, args, givenArgs, yields) =>
         CPPInvocation(applicable, args, givenArgs, yields)(inv.blame)
-      case CPPLiteralArray(exprs) => CPPLiteralArray(exprs)
-      case CPPLocal(_, _) => e
-      case SYCLReadWriteAccess() => e
-      case SYCLReadOnlyAccess() => e
-      case SYCLRange(dims) => SYCLRange(dims)
+    }
+
+  override def coerceCPPLiteralArray(
+      e: CPPLiteralArray[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case CPPLiteralArray(exprs) => CPPLiteralArray(exprs) }
+
+  override def coerceCPPLocal(e: CPPLocal[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case CPPLocal(_, _) => e }
+
+  override def coerceSYCLReadWriteAccess(e: SYCLReadWriteAccess[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SYCLReadWriteAccess() => e }
+
+  override def coerceSYCLReadOnlyAccess(e: SYCLReadOnlyAccess[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SYCLReadOnlyAccess() => e }
+
+  override def coerceSYCLRange(e: SYCLRange[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SYCLRange(dims) => SYCLRange(dims) }
+
+  override def coerceSYCLNDRange(
+      e: SYCLNDRange[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SYCLNDRange(globalRange, localRange) =>
         SYCLNDRange(globalRange, localRange)
+    }
+
+  override def coerceStringConcat(
+      e: StringConcat[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case StringConcat(left, right) =>
         StringConcat(string(left), string(right))
+    }
+
+  override def coerceConstructorInvocation(
+      e: ConstructorInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ ConstructorInvocation(
             ref,
             classTypeArgs,
@@ -1340,27 +1691,88 @@ abstract class CoercingRewriter[Pre <: Generation]()
             coerceYields(yields, args.head),
           )(inv.blame)
         )
+    }
+
+  override def coerceCFieldAccess(
+      e: CFieldAccess[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case acc @ CFieldAccess(struct, field) =>
         CFieldAccess(struct, field)(acc.blame)
+    }
+
+  override def coerceCStructDeref(
+      e: CStructDeref[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case deref @ CStructDeref(struct, field) =>
         CStructDeref(struct, field)(deref.blame)
-      case CurPerm(loc) => CurPerm(loc)
-      case CurrentThreadId() => CurrentThreadId()
+    }
+
+  override def coerceCurPerm(e: CurPerm[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case CurPerm(loc) => CurPerm(loc) }
+
+  override def coerceCurrentThreadId(e: CurrentThreadId[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case CurrentThreadId() => CurrentThreadId() }
+
+  override def coerceDeref(e: Deref[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       // case deref @ DerefVeyMontThread(ref) =>
       // DerefVeyMontThread( TVeyMontThread[Pre](ref))
       case deref @ Deref(obj, ref) => Deref(cls(obj), ref)(deref.blame)
+    }
+
+  override def coerceDerefHeapVariable(
+      e: DerefHeapVariable[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case deref @ DerefHeapVariable(ref) => DerefHeapVariable(ref)(deref.blame)
+    }
+
+  override def coerceDerefPointer(
+      e: DerefPointer[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case deref @ DerefPointer(p) => DerefPointer(pointer(p)._1)(deref.blame)
-      case Drop(xs, count) => Drop(seq(xs)._1, int(count))
-      case Empty(obj) => Empty(sized(obj)._1)
-      case EmptyProcess() => EmptyProcess()
-      case use @ EnumUse(enum, const) => use
-      case Eq(left, right) => nonAny(e, left, right, Eq(_, _))
-      case EitherLeft(e) => EitherLeft(e)
-      case EitherRight(e) => EitherRight(e)
-      case EndpointName(ref) => EndpointName(ref)
+    }
+
+  override def coerceDrop(e: Drop[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Drop(xs, count) => Drop(seq(xs)._1, int(count)) }
+
+  override def coerceEmpty(e: Empty[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Empty(obj) => Empty(sized(obj)._1) }
+
+  override def coerceEmptyProcess(e: EmptyProcess[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case EmptyProcess() => EmptyProcess() }
+
+  override def coerceEnumUse(e: EnumUse[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case use @ EnumUse(enum, const) => use }
+
+  override def coerceEq(e: Eq[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Eq(left, right) => nonAny(e, left, right, Eq(_, _)) }
+
+  override def coerceEitherLeft(e: EitherLeft[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case EitherLeft(e) => EitherLeft(e) }
+
+  override def coerceEitherRight(e: EitherRight[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case EitherRight(e) => EitherRight(e) }
+
+  override def coerceEndpointName(e: EndpointName[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case EndpointName(ref) => EndpointName(ref) }
+
+  override def coerceExists(e: Exists[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Exists(bindings, triggers, body) =>
         Exists(bindings, triggers, bool(body))
+    }
+
+  override def coerceExp(e: Exp[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case exp @ Exp(left, right) =>
         firstOk(
           e,
@@ -1369,15 +1781,43 @@ abstract class CoercingRewriter[Pre <: Generation]()
           floatOp2(exp, (l, r) => Exp(l, r)),
           Exp(rat(left), rat(right)),
         )
+    }
+
+  override def coerceFloatDiv(e: FloatDiv[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ FloatDiv(left, right) =>
         floatOp2(div, (l, r) => FloatDiv(l, r)(div.blame))
+    }
+
+  override def coerceFloorDiv(e: FloorDiv[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ FloorDiv(left, right) =>
         FloorDiv(int(left), int(right))(div.blame)
+    }
+
+  override def coerceForall(e: Forall[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Forall(bindings, triggers, body) =>
         Forall(bindings, triggers, bool(body))
+    }
+
+  override def coerceForPerm(e: ForPerm[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case ForPerm(bindings, loc, body) => ForPerm(bindings, loc, bool(body))
+    }
+
+  override def coerceForPermWithValue(
+      e: ForPermWithValue[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ForPermWithValue(binding, body) =>
         ForPermWithValue(binding, bool(body))
+    }
+
+  override def coerceFunctionInvocation(
+      e: FunctionInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ FunctionInvocation(
             ref,
             args,
@@ -1396,9 +1836,22 @@ abstract class CoercingRewriter[Pre <: Generation]()
             reveal,
           )(inv.blame)
         )
-      case get @ GetLeft(e) => GetLeft(either(e)._1)(get.blame)
-      case get @ GetRight(e) => GetRight(either(e)._1)(get.blame)
-      case GlobalThreadId() => GlobalThreadId()
+    }
+
+  override def coerceGetLeft(e: GetLeft[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case get @ GetLeft(e) => GetLeft(either(e)._1)(get.blame) }
+
+  override def coerceGetRight(e: GetRight[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case get @ GetRight(e) => GetRight(either(e)._1)(get.blame) }
+
+  override def coerceGlobalThreadId(e: GlobalThreadId[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case GlobalThreadId() => GlobalThreadId() }
+
+  override def coerceGpgpuCudaKernelInvocation(
+      e: GpgpuCudaKernelInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case e @ GpgpuCudaKernelInvocation(
             kernel,
             blocks,
@@ -1415,6 +1868,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
           givenArgs,
           yields,
         )(e.blame)
+    }
+
+  override def coerceGreater(e: Greater[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case g @ Greater(left, right) =>
         firstOk(
           e,
@@ -1423,6 +1880,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           floatOp2(g, (l, r) => Greater(l, r)),
           Greater(rat(left), rat(right)),
         )
+    }
+
+  override def coerceGreaterEq(
+      e: GreaterEq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case g @ GreaterEq(left, right) =>
         firstOk(
           e,
@@ -1431,14 +1894,42 @@ abstract class CoercingRewriter[Pre <: Generation]()
           floatOp2(g, (l, r) => GreaterEq(l, r)),
           GreaterEq(rat(left), rat(right)),
         )
-      case head @ Head(xs) => Head(seq(xs)._1)(head.blame)
-      case Held(obj) => Held(cls(obj))
-      case IdleToken(thread) => IdleToken(cls(thread))
-      case Implies(left, right) => Implies(bool(left), res(right))
-      case FunctionOf(e, ref) => FunctionOf(e, ref)
-      case f @ FreePointer(p) => FreePointer(pointer(p)._1)(f.blame)
+    }
+
+  override def coerceHead(e: Head[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case head @ Head(xs) => Head(seq(xs)._1)(head.blame) }
+
+  override def coerceHeld(e: Held[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Held(obj) => Held(cls(obj)) }
+
+  override def coerceIdleToken(e: IdleToken[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case IdleToken(thread) => IdleToken(cls(thread)) }
+
+  override def coerceImplies(e: Implies[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Implies(left, right) => Implies(bool(left), res(right)) }
+
+  override def coerceFunctionOf(e: FunctionOf[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case FunctionOf(e, ref) => FunctionOf(e, ref) }
+
+  override def coerceFreePointer(
+      e: FreePointer[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case f @ FreePointer(p) => FreePointer(pointer(p)._1)(f.blame) }
+
+  override def coerceInlinePattern(
+      e: InlinePattern[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case InlinePattern(inner, parent, group) =>
         InlinePattern(inner, parent, group)
+    }
+
+  override def coerceInstanceFunctionInvocation(
+      e: InstanceFunctionInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ InstanceFunctionInvocation(
             obj,
             ref,
@@ -1457,10 +1948,29 @@ abstract class CoercingRewriter[Pre <: Generation]()
             coerceYields(yields, inv),
           )(inv.blame)
         )
+    }
+
+  override def coerceInstanceOf(
+      e: InstanceOf[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case InstanceOf(value, typeValue) => InstanceOf(value, typeValue)
-      case IsLeft(e) => IsLeft(either(e)._1)
-      case IsRight(e) => IsRight(either(e)._1)
-      case deref @ JavaDeref(obj, field) => e
+    }
+
+  override def coerceIsLeft(e: IsLeft[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case IsLeft(e) => IsLeft(either(e)._1) }
+
+  override def coerceIsRight(e: IsRight[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case IsRight(e) => IsRight(either(e)._1) }
+
+  override def coerceJavaDeref(e: JavaDeref[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case deref @ JavaDeref(obj, field) => e }
+
+  override def coerceJavaInvocation(
+      e: JavaInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ JavaInvocation(
             obj,
             typeParams,
@@ -1470,16 +1980,52 @@ abstract class CoercingRewriter[Pre <: Generation]()
             yields,
           ) =>
         e
-      case JavaLiteralArray(exprs) => JavaLiteralArray(exprs)
-      case JavaLocal(name) => e
-      case JavaNewClass(args, typeArgs, name, givenMap, yields) => e
-      case JavaNewDefaultArray(baseType, specifiedDims, moreDims) => e
-      case JavaNewLiteralArray(baseType, dims, initializer) => e
-      case str @ JavaStringValue(_, _) => str
-      case sizeof @ SizeOf(_) => sizeof
-      case str @ StringValue(_) => str
-      case JoinToken(thread) => JoinToken(cls(thread))
-      case length @ Length(arr) => Length(array(arr)._1)(length.blame)
+    }
+
+  override def coerceJavaLiteralArray(
+      e: JavaLiteralArray[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case JavaLiteralArray(exprs) => JavaLiteralArray(exprs) }
+
+  override def coerceJavaLocal(e: JavaLocal[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case JavaLocal(name) => e }
+
+  override def coerceJavaNewClass(
+      e: JavaNewClass[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case JavaNewClass(args, typeArgs, name, givenMap, yields) => e }
+
+  override def coerceJavaNewDefaultArray(
+      e: JavaNewDefaultArray[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case JavaNewDefaultArray(baseType, specifiedDims, moreDims) => e }
+
+  override def coerceJavaNewLiteralArray(
+      e: JavaNewLiteralArray[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case JavaNewLiteralArray(baseType, dims, initializer) => e }
+
+  override def coerceJavaStringValue(e: JavaStringValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case str @ JavaStringValue(_, _) => str }
+
+  override def coerceSizeOf(e: SizeOf[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case sizeof @ SizeOf(_) => sizeof }
+
+  override def coerceStringValue(e: StringValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case str @ StringValue(_) => str }
+
+  override def coerceJoinToken(e: JoinToken[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case JoinToken(thread) => JoinToken(cls(thread)) }
+
+  override def coerceLength(e: Length[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case length @ Length(arr) => Length(array(arr)._1)(length.blame) }
+
+  override def coerceLess(e: Less[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Less(left, right) =>
         firstOk(
           e,
@@ -1487,6 +2033,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
           Less(int(left), int(right)),
           Less(rat(left), rat(right)),
         )
+    }
+
+  override def coerceLessEq(e: LessEq[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case l @ LessEq(left, right) =>
         firstOk(
           e,
@@ -1495,12 +2045,34 @@ abstract class CoercingRewriter[Pre <: Generation]()
           floatOp2(l, (l, r) => LessEq(l, r)),
           LessEq(rat(left), rat(right)),
         )
+    }
+
+  override def coerceLet(e: Let[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Let(binding, value, main) =>
         Let(binding, coerce(value, binding.t), main)
+    }
+
+  override def coerceLetSuchThat(
+      e: LetSuchThat[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case let @ LetSuchThat(binding, condition, main) =>
         LetSuchThat(binding, bool(condition), main)(let.blame)
+    }
+
+  override def coerceLiteralBag(
+      e: LiteralBag[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case LiteralBag(element, values) =>
         LiteralBag(element, values.map(coerce(_, element)))
+    }
+
+  override def coerceLiteralMap(
+      e: LiteralMap[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case LiteralMap(k, v, values) =>
         LiteralMap(
           k,
@@ -1509,17 +2081,53 @@ abstract class CoercingRewriter[Pre <: Generation]()
             (coerce(valueK, k), coerce(valueV, v))
           },
         )
+    }
+
+  override def coerceLiteralSeq(
+      e: LiteralSeq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case LiteralSeq(element, values) =>
         LiteralSeq(element, values.map(coerce(_, element)))
+    }
+
+  override def coerceLiteralSet(
+      e: LiteralSet[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case LiteralSet(element, values) =>
         LiteralSet(element, values.map(coerce(_, element)))
+    }
+
+  override def coerceLiteralVector(
+      e: LiteralVector[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case LiteralVector(element, values) =>
         LiteralVector(element, values.map(coerce(_, element)))
+    }
+
+  override def coerceLiteralTuple(
+      e: LiteralTuple[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case LiteralTuple(ts, values) =>
         LiteralTuple(ts, values.zip(ts).map { case (v, t) => coerce(v, t) })
-      case Local(ref) => Local(ref)
-      case HeapLocal(ref) => HeapLocal(ref)
-      case LocalThreadId() => LocalThreadId()
+    }
+
+  override def coerceLocal(e: Local[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Local(ref) => Local(ref) }
+
+  override def coerceHeapLocal(e: HeapLocal[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case HeapLocal(ref) => HeapLocal(ref) }
+
+  override def coerceLocalThreadId(e: LocalThreadId[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LocalThreadId() => LocalThreadId() }
+
+  override def coerceMapCons(e: MapCons[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case MapCons(m, k, v) =>
         val (coercedMap, mapType) = map(m)
         val sharedType = Types.leastCommonSuperType(mapType.value, v.t)
@@ -1528,6 +2136,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(k, mapType.key),
           coerce(v, sharedType),
         )
+    }
+
+  override def coerceMapDisjoint(
+      e: MapDisjoint[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case MapDisjoint(left, right) =>
         val (coercedLeft, leftType) = map(left)
         val (coercedRight, rightType) = map(right)
@@ -1543,6 +2157,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
           .leastCommonSuperType(leftType.value, rightType.value)
         val mapType = TMap(leftType.key, sharedType)
         MapDisjoint(coerce(coercedLeft, mapType), coerce(coercedRight, mapType))
+    }
+
+  override def coerceMapEq(e: MapEq[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case MapEq(left, right) =>
         val (coercedLeft, leftType) = map(left)
         val (coercedRight, rightType) = map(right)
@@ -1558,18 +2176,49 @@ abstract class CoercingRewriter[Pre <: Generation]()
           .leastCommonSuperType(leftType.value, rightType.value)
         val mapType = TMap(leftType.key, sharedType)
         MapEq(coerce(coercedLeft, mapType), coerce(coercedRight, mapType))
+    }
+
+  override def coerceMapGet(e: MapGet[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case get @ MapGet(m, k) =>
         val (coercedMap, mapType) = map(m)
         MapGet(coercedMap, coerce(k, mapType.key))(get.blame)
-      case MapItemSet(m) => MapItemSet(map(m)._1)
-      case MapKeySet(m) => MapKeySet(map(m)._1)
+    }
+
+  override def coerceMapItemSet(e: MapItemSet[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case MapItemSet(m) => MapItemSet(map(m)._1) }
+
+  override def coerceMapKeySet(e: MapKeySet[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case MapKeySet(m) => MapKeySet(map(m)._1) }
+
+  override def coerceMapMember(
+      e: MapMember[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case MapMember(x, xs) =>
         val (coercedMap, mapType) = map(xs)
         MapMember(coerce(x, mapType.key), coercedMap)
+    }
+
+  override def coerceMapRemove(
+      e: MapRemove[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case MapRemove(m, k) =>
         val (coercedMap, mapType) = map(m)
         MapRemove(coercedMap, coerce(k, mapType.key))
-      case MapValueSet(m) => MapValueSet(map(m)._1)
+    }
+
+  override def coerceMapValueSet(e: MapValueSet[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case MapValueSet(m) => MapValueSet(map(m)._1) }
+
+  override def coerceMatrixCompare(
+      e: MatrixCompare[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case MatrixCompare(left, right) =>
         val (coercedLeft, leftType) = matrix(left)
         val (coercedRight, rightType) = matrix(right)
@@ -1579,12 +2228,27 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(coercedLeft, TMatrix(sharedType)),
           coerce(coercedRight, TMatrix(sharedType)),
         )
-      case MatrixRepeat(e) => MatrixRepeat(e)
+    }
+
+  override def coerceMatrixRepeat(e: MatrixRepeat[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case MatrixRepeat(e) => MatrixRepeat(e) }
+
+  override def coerceMatrixSum(
+      e: MatrixSum[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case MatrixSum(indices, mat) =>
         MatrixSum(
           coerce(indices, TSeq[Pre](TInt())),
           coerce(mat, TSeq[Pre](TRational())),
         )
+    }
+
+  override def coerceMethodInvocation(
+      e: MethodInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ MethodInvocation(
             obj,
             ref,
@@ -1605,6 +2269,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
             coerceYields(yields, inv),
           )(inv.blame)
         )
+    }
+
+  override def coerceMinus(e: Minus[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case minus @ Minus(left, right) =>
         firstOk(
           e,
@@ -1613,9 +2281,25 @@ abstract class CoercingRewriter[Pre <: Generation]()
           floatOp2(minus, (l, r) => Minus(l, r)),
           Minus(rat(left), rat(right)),
         )
+    }
+
+  override def coerceMod(e: Mod[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ Mod(left, right) => Mod(int(left), int(right))(div.blame)
+    }
+
+  override def coerceModelAbstractState(
+      e: ModelAbstractState[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ModelAbstractState(m, state) =>
         ModelAbstractState(model(m)._1, bool(state))
+    }
+
+  override def coerceModelChoose(
+      e: ModelChoose[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ModelChoose(m, perm, totalProcess, choice) =>
         ModelChoose(
           model(m)._1,
@@ -1623,10 +2307,31 @@ abstract class CoercingRewriter[Pre <: Generation]()
           process(totalProcess),
           process(choice),
         )
+    }
+
+  override def coerceModelCreate(
+      e: ModelCreate[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ModelCreate(m, init) => ModelCreate(model(m)._1, process(init))
+    }
+
+  override def coerceModelDeref(
+      e: ModelDeref[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case deref @ ModelDeref(obj, ref) =>
         ModelDeref(model(obj)._1, ref)(deref.blame)
-      case ModelDestroy(m) => ModelDestroy(model(m)._1)
+    }
+
+  override def coerceModelDestroy(e: ModelDestroy[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case ModelDestroy(m) => ModelDestroy(model(m)._1) }
+
+  override def coerceModelMerge(
+      e: ModelMerge[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ModelMerge(m, leftPerm, leftProcess, rightPerm, rightProcess) =>
         ModelMerge(
           model(m)._1,
@@ -1635,8 +2340,20 @@ abstract class CoercingRewriter[Pre <: Generation]()
           rat(rightPerm),
           process(rightProcess),
         )
-      case ModelNew(ref) => ModelNew(ref)
-      case ModelPerm(loc, perm) => ModelPerm(loc, rat(perm))
+    }
+
+  override def coerceModelNew(e: ModelNew[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case ModelNew(ref) => ModelNew(ref) }
+
+  override def coerceModelPerm(
+      e: ModelPerm[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case ModelPerm(loc, perm) => ModelPerm(loc, rat(perm)) }
+
+  override def coerceModelSplit(
+      e: ModelSplit[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ModelSplit(m, leftPerm, leftProcess, rightPerm, rightProcess) =>
         ModelSplit(
           model(m)._1,
@@ -1645,8 +2362,18 @@ abstract class CoercingRewriter[Pre <: Generation]()
           rat(rightPerm),
           process(rightProcess),
         )
+    }
+
+  override def coerceModelState(
+      e: ModelState[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ModelState(m, perm, state) =>
         ModelState(model(m)._1, rat(perm), process(state))
+    }
+
+  override def coerceMult(e: Mult[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case mult @ Mult(left, right) =>
         firstOk(
           e,
@@ -1655,34 +2382,113 @@ abstract class CoercingRewriter[Pre <: Generation]()
           floatOp2(mult, (l, r) => Mult(l, r)),
           Mult(rat(left), rat(right)),
         )
+    }
+
+  override def coerceNdIndex(e: NdIndex[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case NdIndex(indices, dimensions) =>
         NdIndex(indices.map(int), dimensions.map(int))
-      case NdLength(dimensions) => NdLength(dimensions.map(int))
+    }
+
+  override def coerceNdLength(e: NdLength[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case NdLength(dimensions) => NdLength(dimensions.map(int)) }
+
+  override def coerceNdPartialIndex(
+      e: NdPartialIndex[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case NdPartialIndex(indices, linearIndex, dimensions) =>
         NdPartialIndex(indices.map(int), int(linearIndex), dimensions.map(int))
-      case Neq(left, right) => nonAny(e, left, right, Neq(_, _))
+    }
+
+  override def coerceNeq(e: Neq[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Neq(left, right) => nonAny(e, left, right, Neq(_, _)) }
+
+  override def coerceNewArray(e: NewArray[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case na @ NewArray(element, dims, moreDims, initialize) =>
         NewArray(element, dims.map(int), moreDims, initialize)(na.blame)
+    }
+
+  override def coerceNewPointer(
+      e: NewPointer[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case na @ NewPointer(element, size, unique) =>
         NewPointer(element, size, unique)(na.blame)
+    }
+
+  override def coerceNewConstPointer(
+      e: NewConstPointer[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case nca @ NewConstPointer(element, size) =>
         NewConstPointer(element, size)(nca.blame)
+    }
+
+  override def coerceNewNonNullPointer(
+      e: NewNonNullPointer[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case na @ NewNonNullPointer(element, size, unique) =>
         NewNonNullPointer(element, size, unique)(na.blame)
+    }
+
+  override def coerceNewNonNullConstPointer(
+      e: NewNonNullConstPointer[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case nca @ NewNonNullConstPointer(element, size) =>
         NewNonNullConstPointer(element, size)(nca.blame)
+    }
+
+  override def coerceNewPointerArray(
+      e: NewPointerArray[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case npa @ NewPointerArray(element, dimensions, unique) =>
         NewPointerArray(element, dimensions, unique)(npa.blame)
+    }
+
+  override def coerceNewConstPointerArray(
+      e: NewConstPointerArray[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case npa @ NewConstPointerArray(element, dimensions) =>
         NewConstPointerArray(element, dimensions)(npa.blame)
-      case NewObject(cls) => NewObject(cls)
-      case NewObjectUnique(cls, m) => NewObjectUnique(cls, m)
-      case NoPerm() => NoPerm()
-      case Not(arg) => Not(bool(arg))
-      case Null() => Null()
-      case old @ Old(expr, at) => Old(expr, at)(old.blame)
-      case OptEmpty(opt) => OptEmpty(option(opt)._1)
-      case get @ OptGet(opt) => OptGet(option(opt)._1)(get.blame)
+    }
+
+  override def coerceNewObject(e: NewObject[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case NewObject(cls) => NewObject(cls) }
+
+  override def coerceNewObjectUnique(
+      e: NewObjectUnique[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case NewObjectUnique(cls, m) => NewObjectUnique(cls, m) }
+
+  override def coerceNoPerm(e: NoPerm[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case NoPerm() => NoPerm() }
+
+  override def coerceNot(e: Not[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Not(arg) => Not(bool(arg)) }
+
+  override def coerceNull(e: Null[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Null() => Null() }
+
+  override def coerceOld(e: Old[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case old @ Old(expr, at) => Old(expr, at)(old.blame) }
+
+  override def coerceOptEmpty(e: OptEmpty[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case OptEmpty(opt) => OptEmpty(option(opt)._1) }
+
+  override def coerceOptGet(e: OptGet[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case get @ OptGet(opt) => OptGet(option(opt)._1)(get.blame) }
+
+  override def coerceOptGetOrElse(
+      e: OptGetOrElse[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case OptGetOrElse(opt, alt) =>
         val (coercedOpt, optType) = option(opt)
         val sharedType = Types.leastCommonSuperType(alt.t, optType.element)
@@ -1690,16 +2496,49 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(coercedOpt, TOption(sharedType)),
           coerce(alt, sharedType),
         )
-      case OptNone() => OptNone()
-      case OptNoneTyped(t) => OptNoneTyped(t)
-      case OptSome(e) => OptSome(e)
-      case OptSomeTyped(t, e) => OptSomeTyped(t, coerce(e, t))
-      case Or(left, right) => Or(bool(left), bool(right))
-      case Perm(loc, perm) => Perm(loc, rat(perm))
+    }
+
+  override def coerceOptNone(e: OptNone[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case OptNone() => OptNone() }
+
+  override def coerceOptNoneTyped(e: OptNoneTyped[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case OptNoneTyped(t) => OptNoneTyped(t) }
+
+  override def coerceOptSome(e: OptSome[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case OptSome(e) => OptSome(e) }
+
+  override def coerceOptSomeTyped(
+      e: OptSomeTyped[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case OptSomeTyped(t, e) => OptSomeTyped(t, coerce(e, t)) }
+
+  override def coerceOr(e: Or[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Or(left, right) => Or(bool(left), bool(right)) }
+
+  override def coercePerm(e: Perm[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Perm(loc, perm) => Perm(loc, rat(perm)) }
+
+  override def coercePermPointer(
+      e: PermPointer[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PermPointer(p, len, perm) =>
         PermPointer(pointer(p)._1, int(len), rat(perm))
+    }
+
+  override def coercePermPointerIndex(
+      e: PermPointerIndex[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PermPointerIndex(p, idx, perm) =>
         PermPointerIndex(pointer(p)._1, int(idx), rat(perm))
+    }
+
+  override def coercePermutation(
+      e: Permutation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Permutation(left, right) =>
         val (coercedLeft, leftType) = seq(left)
         val (coercedRight, rightType) = seq(right)
@@ -1709,6 +2548,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(left, TSeq(sharedType)),
           coerce(right, TSeq(sharedType)),
         )
+    }
+
+  override def coercePlus(e: Plus[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case plus @ Plus(left, right) =>
         firstOk(
           e,
@@ -1717,50 +2560,172 @@ abstract class CoercingRewriter[Pre <: Generation]()
           floatOp2(plus, (l, r) => Plus(l, r)),
           Plus(rat(left), rat(right)),
         )
+    }
+
+  override def coercePointerAdd(
+      e: PointerAdd[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case add @ PointerAdd(p, offset) =>
         PointerAdd(pointer(p)._1, int(offset))(add.blame)
+    }
+
+  override def coercePointerToAdt(
+      e: PointerToAdt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case to @ PointerToAdt(p, t) => PointerToAdt(pointer(p)._1, t)(to.blame)
+    }
+
+  override def coercePointerBlock(
+      e: PointerBlock[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case blck @ PointerBlock(p) => PointerBlock(pointer(p)._1)(blck.blame)
+    }
+
+  override def coercePointerAddress(
+      e: PointerAddress[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case addr @ PointerAddress(p, elementSize) =>
         PointerAddress(pointer(p)._1, elementSize)(addr.blame)
+    }
+
+  override def coercePointerBlockLength(
+      e: PointerBlockLength[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case len @ PointerBlockLength(p) =>
         PointerBlockLength(pointer(p)._1)(len.blame)
+    }
+
+  override def coercePointerBlockOffset(
+      e: PointerBlockOffset[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case off @ PointerBlockOffset(p) =>
         PointerBlockOffset(pointer(p)._1)(off.blame)
+    }
+
+  override def coercePointerLength(
+      e: PointerLength[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case len @ PointerLength(p) => PointerLength(pointer(p)._1)(len.blame)
+    }
+
+  override def coercePointerArraySubscript(
+      e: PointerArraySubscript[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case get @ PointerArraySubscript(a, index) =>
         if (a.t.asPointerArray.isDefined)
           PointerArraySubscript(a, int(index))(get.blame)
         else
           throw IncoercibleText(a, s"pointer array")
+    }
+
+  override def coercePointerSubscript(
+      e: PointerSubscript[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case get @ PointerSubscript(p, index) =>
         PointerSubscript(pointer(p)._1, int(index))(get.blame)
+    }
+
+  override def coercePointerEq(
+      e: PointerEq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PointerEq(l, r, elementSize) =>
         PointerEq(pointer(l)._1, pointer(r)._1, elementSize)
+    }
+
+  override def coercePointerNeq(
+      e: PointerNeq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PointerNeq(l, r, elementSize) =>
         PointerNeq(pointer(l)._1, pointer(r)._1, elementSize)
+    }
+
+  override def coercePointerGreater(
+      e: PointerGreater[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PointerGreater(l, r, elementSize) =>
         PointerGreater(pointer(l)._1, pointer(r)._1, elementSize)
+    }
+
+  override def coercePointerLess(
+      e: PointerLess[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PointerLess(l, r, elementSize) =>
         PointerLess(pointer(l)._1, pointer(r)._1, elementSize)
+    }
+
+  override def coercePointerGreaterEq(
+      e: PointerGreaterEq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PointerGreaterEq(l, r, elementSize) =>
         PointerGreaterEq(pointer(l)._1, pointer(r)._1, elementSize)
+    }
+
+  override def coercePointerLessEq(
+      e: PointerLessEq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PointerLessEq(l, r, elementSize) =>
         PointerLessEq(pointer(l)._1, pointer(r)._1, elementSize)
+    }
+
+  override def coercePointsTo(e: PointsTo[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case PointsTo(loc, perm, value) =>
         PointsTo(loc, rat(perm), coerce(value, loc.t))
+    }
+
+  override def coercePolarityDependent(
+      e: PolarityDependent[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PolarityDependent(onInhale, onExhale) =>
         PolarityDependent(res(onInhale), res(onExhale))
+    }
+
+  override def coercePostAssignExpression(
+      e: PostAssignExpression[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ass @ PostAssignExpression(target, value) =>
         PostAssignExpression(
           target,
           coerce(value, target.t, canCDemote = true),
         )(ass.blame)
+    }
+
+  override def coercePreAssignExpression(
+      e: PreAssignExpression[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ass @ PreAssignExpression(target, value) =>
         PreAssignExpression(target, coerce(value, target.t, canCDemote = true))(
           ass.blame
         )
-      case PredicateApplyExpr(apply) => PredicateApplyExpr(apply)
+    }
+
+  override def coercePredicateApplyExpr(
+      e: PredicateApplyExpr[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case PredicateApplyExpr(apply) => PredicateApplyExpr(apply) }
+
+  override def coerceProcedureInvocation(
+      e: ProcedureInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ ProcedureInvocation(
             ref,
             args,
@@ -1781,10 +2746,28 @@ abstract class CoercingRewriter[Pre <: Generation]()
             reveal,
           )(inv.blame)
         )
+    }
+
+  override def coerceLLVMFunctionInvocation(
+      e: LLVMFunctionInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ LLVMFunctionInvocation(ref, args, givenMap, yields) =>
         LLVMFunctionInvocation(ref, args, givenMap, yields)(inv.blame)
+    }
+
+  override def coerceLLVMWrapperInvocation(
+      e: LLVMWrapperInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ LLVMWrapperInvocation(ref, callArgs) =>
         LLVMWrapperInvocation(ref, callArgs)(inv.blame)
+    }
+
+  override def coerceLLVMAmbiguousFunctionInvocation(
+      e: LLVMAmbiguousFunctionInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case inv @ LLVMAmbiguousFunctionInvocation(
             name,
             args,
@@ -1792,26 +2775,92 @@ abstract class CoercingRewriter[Pre <: Generation]()
             yields,
           ) =>
         LLVMAmbiguousFunctionInvocation(name, args, givenMap, yields)(inv.blame)
+    }
+
+  override def coerceProcessApply(
+      e: ProcessApply[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ProcessApply(process, args) =>
         ProcessApply(process, coerceArgs(args, process.decl))
+    }
+
+  override def coerceProcessChoice(
+      e: ProcessChoice[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ProcessChoice(left, right) =>
         ProcessChoice(process(left), process(right))
+    }
+
+  override def coerceProcessPar(
+      e: ProcessPar[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ProcessPar(left, right) => ProcessPar(process(left), process(right))
+    }
+
+  override def coerceProcessSelect(
+      e: ProcessSelect[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ProcessSelect(cond, whenTrue, whenFalse) =>
         ProcessSelect(bool(cond), process(whenTrue), process(whenFalse))
+    }
+
+  override def coerceProcessSeq(
+      e: ProcessSeq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ProcessSeq(left, right) => ProcessSeq(process(left), process(right))
+    }
+
+  override def coerceProduct(e: Product[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Product(bindings, condition, main) =>
         Product(bindings, bool(condition), int(main))
+    }
+
+  override def coerceProverFunctionInvocation(
+      e: ProverFunctionInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ProverFunctionInvocation(ref, args) =>
         ProverFunctionInvocation(ref, coerceArgs(args, ref.decl))
+    }
+
+  override def coercePVLChorPerm(
+      e: PVLChorPerm[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case p @ PVLChorPerm(endpoint, loc, perm) =>
         PVLChorPerm(endpoint, loc, rat(perm))
-      case PVLDeref(obj, field) => e
+    }
+
+  override def coercePVLDeref(e: PVLDeref[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case PVLDeref(obj, field) => e }
+
+  override def coercePVLInvocation(
+      e: PVLInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case PVLInvocation(obj, method, args, typeArgs, givenArgs, yields, _) => e
-      case PVLLocal(name) => e
-      case PVLNew(t, typeArgs, args, givenMap, yields) => e
-      case Range(from, to) => Range(int(from), int(to))
-      case RangeSet(from, to) => RangeSet(int(from), int(to))
+    }
+
+  override def coercePVLLocal(e: PVLLocal[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case PVLLocal(name) => e }
+
+  override def coercePVLNew(e: PVLNew[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case PVLNew(t, typeArgs, args, givenMap, yields) => e }
+
+  override def coerceRange(e: Range[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Range(from, to) => Range(int(from), int(to)) }
+
+  override def coerceRangeSet(e: RangeSet[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case RangeSet(from, to) => RangeSet(int(from), int(to)) }
+
+  override def coerceRatDiv(e: RatDiv[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ RatDiv(left, right) =>
         firstOk(
           e,
@@ -1822,23 +2871,70 @@ abstract class CoercingRewriter[Pre <: Generation]()
           RatDiv(rat(left), int(right))(div.blame),
           RatDiv(rat(left), rat(right))(div.blame),
         )
-      case ReadPerm() => ReadPerm()
-      case RemoveAt(xs, i) => RemoveAt(seq(xs)._1, int(i))
+    }
+
+  override def coerceReadPerm(e: ReadPerm[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case ReadPerm() => ReadPerm() }
+
+  override def coerceRemoveAt(e: RemoveAt[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case RemoveAt(xs, i) => RemoveAt(seq(xs)._1, int(i)) }
+
+  override def coerceResourceOfResourceValue(
+      e: ResourceOfResourceValue[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ResourceOfResourceValue(r) =>
         ResourceOfResourceValue(coerce(r, TResourceVal()))
-      case ResourceValue(r) => ResourceValue(res(r))
-      case Result(ref) => Result(ref)
-      case s @ Scale(scale, r) => Scale(rat(scale), res(r))(s.blame)
-      case ScaleByParBlock(ref, r) => ScaleByParBlock(ref, res(r))
-      case ScopedExpr(locals, body) => ScopedExpr(locals, body)
+    }
+
+  override def coerceResourceValue(e: ResourceValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case ResourceValue(r) => ResourceValue(res(r)) }
+
+  override def coerceResult(e: Result[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Result(ref) => Result(ref) }
+
+  override def coerceScale(e: Scale[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case s @ Scale(scale, r) => Scale(rat(scale), res(r))(s.blame) }
+
+  override def coerceScaleByParBlock(
+      e: ScaleByParBlock[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case ScaleByParBlock(ref, r) => ScaleByParBlock(ref, res(r)) }
+
+  override def coerceScopedExpr(
+      e: ScopedExpr[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case ScopedExpr(locals, body) => ScopedExpr(locals, body) }
+
+  override def coerceSelect(e: Select[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Select(condition, whenTrue, whenFalse) =>
         nonAny(e, whenTrue, whenFalse, Select(bool(condition), _, _))
+    }
+
+  override def coerceSeqMember(
+      e: SeqMember[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SeqMember(x, xs) =>
         val (coercedSeq, seqType) = seq(xs)
         val sharedType = Types.leastCommonSuperType(x.t, seqType.element)
         SeqMember(coerce(x, sharedType), coerce(coercedSeq, TSeq(sharedType)))
+    }
+
+  override def coerceSeqSubscript(
+      e: SeqSubscript[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case get @ SeqSubscript(xs, index) =>
         SeqSubscript(seq(xs)._1, int(index))(get.blame)
+    }
+
+  override def coerceSeqUpdate(
+      e: SeqUpdate[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case update @ SeqUpdate(xs, i, x) =>
         val (coercedSeq, seqType) = seq(xs)
         val sharedType = Types.leastCommonSuperType(x.t, seqType.element)
@@ -1847,6 +2943,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           int(i),
           coerce(x, sharedType),
         )
+    }
+
+  override def coerceSetIntersection(
+      e: SetIntersection[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SetIntersection(xs, ys) =>
         val (left, TSet(leftT)) = set(xs)
         val (right, TSet(rightT)) = set(ys)
@@ -1855,10 +2957,20 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(left, TSet(sharedElement)),
           coerce(right, TSet(sharedElement)),
         )
+    }
+
+  override def coerceSetMember(
+      e: SetMember[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SetMember(x, xs) =>
         val (coercedSet, setType) = set(xs)
         val sharedType = Types.leastCommonSuperType(x.t, setType.element)
         SetMember(coerce(x, sharedType), coerce(coercedSet, TSet(sharedType)))
+    }
+
+  override def coerceSetMinus(e: SetMinus[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case SetMinus(xs, ys) =>
         val (left, TSet(leftT)) = set(xs)
         val (right, TSet(rightT)) = set(ys)
@@ -1867,6 +2979,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(left, TSet(sharedElement)),
           coerce(right, TSet(sharedElement)),
         )
+    }
+
+  override def coerceSetUnion(e: SetUnion[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case SetUnion(xs, ys) =>
         val (left, TSet(leftT)) = set(xs)
         val (right, TSet(rightT)) = set(ys)
@@ -1875,6 +2991,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(left, TSet(sharedElement)),
           coerce(right, TSet(sharedElement)),
         )
+    }
+
+  override def coerceSharedMemSize(
+      e: SharedMemSize[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SharedMemSize(xs) =>
         firstOk(
           e,
@@ -1882,83 +3004,393 @@ abstract class CoercingRewriter[Pre <: Generation]()
           SharedMemSize(array(xs)._1),
           SharedMemSize(pointer(xs)._1),
         )
-      case SilverBagSize(xs) => SilverBagSize(bag(xs)._1)
+    }
+
+  override def coerceSilverBagSize(e: SilverBagSize[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SilverBagSize(xs) => SilverBagSize(bag(xs)._1) }
+
+  override def coerceSilverCurFieldPerm(
+      e: SilverCurFieldPerm[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SilverCurFieldPerm(obj, field) => SilverCurFieldPerm(ref(obj), field)
+    }
+
+  override def coerceSilverCurPredPerm(
+      e: SilverCurPredPerm[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SilverCurPredPerm(ref, args) =>
         SilverCurPredPerm(ref, coerceArgs(args, ref.decl))
+    }
+
+  override def coerceSilverDeref(
+      e: SilverDeref[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case deref @ SilverDeref(obj, field) =>
         SilverDeref(ref(obj), field)(deref.blame)
-      case SilverIntToRat(perm) => SilverIntToRat(int(perm))
-      case SilverMapSize(xs) => SilverMapSize(map(xs)._1)
-      case SilverNull() => SilverNull()
+    }
+
+  override def coerceSilverIntToRat(
+      e: SilverIntToRat[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SilverIntToRat(perm) => SilverIntToRat(int(perm)) }
+
+  override def coerceSilverMapSize(e: SilverMapSize[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SilverMapSize(xs) => SilverMapSize(map(xs)._1) }
+
+  override def coerceSilverNull(e: SilverNull[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SilverNull() => SilverNull() }
+
+  override def coerceSilverPartialADTFunctionInvocation(
+      e: SilverPartialADTFunctionInvocation[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SilverPartialADTFunctionInvocation(name, args, partialTypeArgs) => e
-      case SilverSetSize(xs) => SilverSetSize(set(xs)._1)
-      case SilverSeqSize(xs) => SilverSeqSize(seq(xs)._1)
+    }
+
+  override def coerceSilverSetSize(e: SilverSetSize[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SilverSetSize(xs) => SilverSetSize(set(xs)._1) }
+
+  override def coerceSilverSeqSize(e: SilverSeqSize[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SilverSeqSize(xs) => SilverSeqSize(seq(xs)._1) }
+
+  override def coerceSilverUntypedNonemptyLiteralMap(
+      e: SilverUntypedNonemptyLiteralMap[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SilverUntypedNonemptyLiteralMap(values) =>
         SilverUntypedNonemptyLiteralMap(values)
-      case Size(obj) => Size(sized(obj)._1)
+    }
+
+  override def coerceSize(e: Size[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Size(obj) => Size(sized(obj)._1) }
+
+  override def coerceSlice(e: Slice[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Slice(xs, from, to) => Slice(seq(xs)._1, int(from), int(to))
-      case SmtlibBitvecLiteral(data) => SmtlibBitvecLiteral(data)
+    }
+
+  override def coerceSmtlibBitvecLiteral(
+      e: SmtlibBitvecLiteral[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibBitvecLiteral(data) => SmtlibBitvecLiteral(data) }
+
+  override def coerceSmtlibBvAdd(
+      e: SmtlibBvAdd[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibBvAdd(left, right) => bitvec2(left, right, SmtlibBvAdd(_, _))
+    }
+
+  override def coerceSmtlibBvAnd(
+      e: SmtlibBvAnd[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibBvAnd(left, right) => bitvec2(left, right, SmtlibBvAnd(_, _))
+    }
+
+  override def coerceSmtlibBvMul(
+      e: SmtlibBvMul[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibBvMul(left, right) => bitvec2(left, right, SmtlibBvMul(_, _))
-      case SmtlibBvNeg(bv) => SmtlibBvNeg(bitvec(bv)._1)
-      case SmtlibBvNot(bv) => SmtlibBvNot(bitvec(bv)._1)
+    }
+
+  override def coerceSmtlibBvNeg(e: SmtlibBvNeg[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibBvNeg(bv) => SmtlibBvNeg(bitvec(bv)._1) }
+
+  override def coerceSmtlibBvNot(e: SmtlibBvNot[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibBvNot(bv) => SmtlibBvNot(bitvec(bv)._1) }
+
+  override def coerceSmtlibBvOr(
+      e: SmtlibBvOr[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibBvOr(left, right) => bitvec2(left, right, SmtlibBvOr(_, _))
+    }
+
+  override def coerceSmtlibBvShl(
+      e: SmtlibBvShl[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibBvShl(left, right) => bitvec2(left, right, SmtlibBvShl(_, _))
+    }
+
+  override def coerceSmtlibBvShr(
+      e: SmtlibBvShr[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibBvShr(left, right) => bitvec2(left, right, SmtlibBvShr(_, _))
+    }
+
+  override def coerceSmtlibBvUDiv(
+      e: SmtlibBvUDiv[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibBvUDiv(left, right) => bitvec2(left, right, SmtlibBvUDiv(_, _))
+    }
+
+  override def coerceSmtlibBvULt(
+      e: SmtlibBvULt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibBvULt(left, right) => bitvec2(left, right, SmtlibBvULt(_, _))
+    }
+
+  override def coerceSmtlibBvURem(
+      e: SmtlibBvURem[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibBvURem(left, right) => bitvec2(left, right, SmtlibBvURem(_, _))
-      case SmtlibBv2Nat(expr) => SmtlibBv2Nat(bitvec(expr)._1)
-      case SmtlibInt2Bv(expr, size) => SmtlibInt2Bv(int(expr), size)
+    }
+
+  override def coerceSmtlibBv2Nat(
+      e: SmtlibBv2Nat[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibBv2Nat(expr) => SmtlibBv2Nat(bitvec(expr)._1) }
+
+  override def coerceSmtlibInt2Bv(
+      e: SmtlibInt2Bv[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibInt2Bv(expr, size) => SmtlibInt2Bv(int(expr), size) }
+
+  override def coerceSmtlibConcat(
+      e: SmtlibConcat[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibConcat(left, right) => bitvec2(left, right, SmtlibConcat(_, _))
+    }
+
+  override def coerceSmtlibExtract(
+      e: SmtlibExtract[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibExtract(inclusiveEndIndexFromRight, startIndexFromRight, bv) =>
         SmtlibExtract(
           inclusiveEndIndexFromRight,
           startIndexFromRight,
           bitvec(bv)._1,
         )
+    }
+
+  override def coerceSmtlibFp(e: SmtlibFp[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFp(sign, exponent, mantissa) =>
         SmtlibFp(
           coerce(sign, TSmtlibBitVector(1)),
           bitvec(exponent)._1,
           bitvec(mantissa)._1,
         )
-      case SmtlibFpAbs(arg) => SmtlibFpAbs(fp(arg)._1)
+    }
+
+  override def coerceSmtlibFpAbs(e: SmtlibFpAbs[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibFpAbs(arg) => SmtlibFpAbs(fp(arg)._1) }
+
+  override def coerceSmtlibFpAdd(
+      e: SmtlibFpAdd[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpAdd(left, right) => fp2(left, right, SmtlibFpAdd(_, _))
+    }
+
+  override def coerceSmtlibFpCast(
+      e: SmtlibFpCast[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpCast(arg, exponentBits, mantissaAndSignBits) =>
         SmtlibFpCast(fp(arg)._1, exponentBits, mantissaAndSignBits)
+    }
+
+  override def coerceSmtlibFpDiv(
+      e: SmtlibFpDiv[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpDiv(left, right) => fp2(left, right, SmtlibFpDiv(_, _))
+    }
+
+  override def coerceSmtlibFpEq(
+      e: SmtlibFpEq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpEq(left, right) => fp2(left, right, SmtlibFpEq(_, _))
+    }
+
+  override def coerceSmtlibFpFma(
+      e: SmtlibFpFma[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpFma(left, right, addend) =>
         val (leftc, t) = fp(left)
         SmtlibFpFma(left, coerce(right, t), coerce(addend, t))
+    }
+
+  override def coerceSmtlibFpFromReal(
+      e: SmtlibFpFromReal[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpFromReal(arg, e, m) => SmtlibFpFromReal(rat(arg), e, m)
+    }
+
+  override def coerceSmtlibFpFromSInt(
+      e: SmtlibFpFromSInt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpFromSInt(bv, e, m) => SmtlibFpFromSInt(bitvec(bv)._1, e, m)
+    }
+
+  override def coerceSmtlibFpFromUInt(
+      e: SmtlibFpFromUInt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpFromUInt(bv, e, m) => SmtlibFpFromUInt(bitvec(bv)._1, e, m)
+    }
+
+  override def coerceSmtlibFpGeq(
+      e: SmtlibFpGeq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpGeq(left, right) => fp2(left, right, SmtlibFpGeq(_, _))
+    }
+
+  override def coerceSmtlibFpGt(
+      e: SmtlibFpGt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpGt(left, right) => fp2(left, right, SmtlibFpGt(_, _))
-      case SmtlibFpIsInfinite(arg) => SmtlibFpIsInfinite(fp(arg)._1)
-      case SmtlibFpIsNaN(arg) => SmtlibFpIsNaN(fp(arg)._1)
-      case SmtlibFpIsNegative(arg) => SmtlibFpIsNegative(fp(arg)._1)
-      case SmtlibFpIsNormal(arg) => SmtlibFpIsNormal(fp(arg)._1)
-      case SmtlibFpIsPositive(arg) => SmtlibFpIsPositive(fp(arg)._1)
-      case SmtlibFpIsSubnormal(arg) => SmtlibFpIsSubnormal(fp(arg)._1)
-      case SmtlibFpIsZero(arg) => SmtlibFpIsZero(fp(arg)._1)
+    }
+
+  override def coerceSmtlibFpIsInfinite(
+      e: SmtlibFpIsInfinite[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibFpIsInfinite(arg) => SmtlibFpIsInfinite(fp(arg)._1) }
+
+  override def coerceSmtlibFpIsNaN(
+      e: SmtlibFpIsNaN[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibFpIsNaN(arg) => SmtlibFpIsNaN(fp(arg)._1) }
+
+  override def coerceSmtlibFpIsNegative(
+      e: SmtlibFpIsNegative[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibFpIsNegative(arg) => SmtlibFpIsNegative(fp(arg)._1) }
+
+  override def coerceSmtlibFpIsNormal(
+      e: SmtlibFpIsNormal[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibFpIsNormal(arg) => SmtlibFpIsNormal(fp(arg)._1) }
+
+  override def coerceSmtlibFpIsPositive(
+      e: SmtlibFpIsPositive[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibFpIsPositive(arg) => SmtlibFpIsPositive(fp(arg)._1) }
+
+  override def coerceSmtlibFpIsSubnormal(
+      e: SmtlibFpIsSubnormal[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibFpIsSubnormal(arg) => SmtlibFpIsSubnormal(fp(arg)._1) }
+
+  override def coerceSmtlibFpIsZero(
+      e: SmtlibFpIsZero[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibFpIsZero(arg) => SmtlibFpIsZero(fp(arg)._1) }
+
+  override def coerceSmtlibFpLeq(
+      e: SmtlibFpLeq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpLeq(left, right) => fp2(left, right, SmtlibFpLeq(_, _))
+    }
+
+  override def coerceSmtlibFpLt(
+      e: SmtlibFpLt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpLt(left, right) => fp2(left, right, SmtlibFpLt(_, _))
+    }
+
+  override def coerceSmtlibFpMax(
+      e: SmtlibFpMax[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpMax(left, right) => fp2(left, right, SmtlibFpMax(_, _))
+    }
+
+  override def coerceSmtlibFpMin(
+      e: SmtlibFpMin[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpMin(left, right) => fp2(left, right, SmtlibFpMin(_, _))
+    }
+
+  override def coerceSmtlibFpMul(
+      e: SmtlibFpMul[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpMul(left, right) => fp2(left, right, SmtlibFpMul(_, _))
-      case SmtlibFpNeg(arg) => SmtlibFpNeg(fp(arg)._1)
+    }
+
+  override def coerceSmtlibFpNeg(e: SmtlibFpNeg[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibFpNeg(arg) => SmtlibFpNeg(fp(arg)._1) }
+
+  override def coerceSmtlibFpRem(
+      e: SmtlibFpRem[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpRem(left, right) => fp2(left, right, SmtlibFpRem(_, _))
+    }
+
+  override def coerceSmtlibFpRoundToIntegral(
+      e: SmtlibFpRoundToIntegral[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpRoundToIntegral(arg) => SmtlibFpRoundToIntegral(fp(arg)._1)
-      case SmtlibFpSqrt(arg) => SmtlibFpSqrt(fp(arg)._1)
+    }
+
+  override def coerceSmtlibFpSqrt(e: SmtlibFpSqrt[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibFpSqrt(arg) => SmtlibFpSqrt(fp(arg)._1) }
+
+  override def coerceSmtlibFpSub(
+      e: SmtlibFpSub[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpSub(left, right) => fp2(left, right, SmtlibFpSub(_, _))
-      case SmtlibFpToReal(arg) => SmtlibFpToReal(fp(arg)._1)
+    }
+
+  override def coerceSmtlibFpToReal(
+      e: SmtlibFpToReal[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibFpToReal(arg) => SmtlibFpToReal(fp(arg)._1) }
+
+  override def coerceSmtlibFpToSInt(
+      e: SmtlibFpToSInt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpToSInt(arg, bits) => SmtlibFpToSInt(fp(arg)._1, bits)
+    }
+
+  override def coerceSmtlibFpToUInt(
+      e: SmtlibFpToUInt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibFpToUInt(arg, bits) => SmtlibFpToUInt(fp(arg)._1, bits)
+    }
+
+  override def coerceSmtlibIsInt(
+      e: SmtlibIsInt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibIsInt(arg) =>
         firstOk(
           e,
@@ -1966,8 +3398,20 @@ abstract class CoercingRewriter[Pre <: Generation]()
           SmtlibIsInt(float(arg)),
           SmtlibIsInt(rat(arg)),
         )
-      case SmtlibToInt(arg) => SmtlibToInt(rat(arg))
-      case SmtlibToReal(arg) => SmtlibToReal(int(arg))
+    }
+
+  override def coerceSmtlibToInt(e: SmtlibToInt[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibToInt(arg) => SmtlibToInt(rat(arg)) }
+
+  override def coerceSmtlibToReal(e: SmtlibToReal[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibToReal(arg) => SmtlibToReal(int(arg)) }
+
+  override def coerceSmtlibPow(
+      e: SmtlibPow[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case pow @ SmtlibPow(left, right) =>
         firstOk(
           e,
@@ -1976,38 +3420,142 @@ abstract class CoercingRewriter[Pre <: Generation]()
           floatOp2(pow, (l, r) => SmtlibPow(l, r)),
           SmtlibPow(rat(left), rat(right)),
         )
-      case SmtlibLiteralString(data) => SmtlibLiteralString(data)
-      case SmtlibReAll() => SmtlibReAll()
-      case SmtlibReAllChar() => SmtlibReAllChar()
-      case SmtlibReComp(arg) => SmtlibReComp(reglan(arg))
+    }
+
+  override def coerceSmtlibLiteralString(
+      e: SmtlibLiteralString[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibLiteralString(data) => SmtlibLiteralString(data) }
+
+  override def coerceSmtlibReAll(e: SmtlibReAll[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibReAll() => SmtlibReAll() }
+
+  override def coerceSmtlibReAllChar(e: SmtlibReAllChar[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibReAllChar() => SmtlibReAllChar() }
+
+  override def coerceSmtlibReComp(e: SmtlibReComp[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibReComp(arg) => SmtlibReComp(reglan(arg)) }
+
+  override def coerceSmtlibReConcat(
+      e: SmtlibReConcat[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibReConcat(left, right) =>
         SmtlibReConcat(reglan(left), reglan(right))
+    }
+
+  override def coerceSmtlibReContains(
+      e: SmtlibReContains[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibReContains(re, str) =>
         SmtlibReContains(reglan(re), smtstr(str))
+    }
+
+  override def coerceSmtlibReDiff(
+      e: SmtlibReDiff[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibReDiff(left, right) =>
         SmtlibReDiff(reglan(left), reglan(right))
-      case SmtlibReFromStr(arg) => SmtlibReFromStr(smtstr(arg))
+    }
+
+  override def coerceSmtlibReFromStr(
+      e: SmtlibReFromStr[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibReFromStr(arg) => SmtlibReFromStr(smtstr(arg)) }
+
+  override def coerceSmtlibReInter(
+      e: SmtlibReInter[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibReInter(left, right) =>
         SmtlibReInter(reglan(left), reglan(right))
-      case SmtlibReNone() => SmtlibReNone()
-      case SmtlibReOpt(arg) => SmtlibReOpt(reglan(arg))
-      case SmtlibRePlus(arg) => SmtlibRePlus(reglan(arg))
+    }
+
+  override def coerceSmtlibReNone(e: SmtlibReNone[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibReNone() => SmtlibReNone() }
+
+  override def coerceSmtlibReOpt(e: SmtlibReOpt[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibReOpt(arg) => SmtlibReOpt(reglan(arg)) }
+
+  override def coerceSmtlibRePlus(e: SmtlibRePlus[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibRePlus(arg) => SmtlibRePlus(reglan(arg)) }
+
+  override def coerceSmtlibReRange(
+      e: SmtlibReRange[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibReRange(left, right) =>
         SmtlibReRange(smtstr(left), smtstr(right))
+    }
+
+  override def coerceSmtlibReRepeat(
+      e: SmtlibReRepeat[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibReRepeat(count, arg) => SmtlibReRepeat(count, reglan(arg))
+    }
+
+  override def coerceSmtlibReRepeatRange(
+      e: SmtlibReRepeatRange[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibReRepeatRange(from, to, arg) =>
         SmtlibReRepeatRange(from, to, reglan(arg))
-      case SmtlibReStar(arg) => SmtlibReStar(reglan(arg))
+    }
+
+  override def coerceSmtlibReStar(e: SmtlibReStar[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibReStar(arg) => SmtlibReStar(reglan(arg)) }
+
+  override def coerceSmtlibReUnion(
+      e: SmtlibReUnion[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibReUnion(left, right) =>
         SmtlibReUnion(reglan(left), reglan(right))
-      case SmtlibRNA() => SmtlibRNA()
-      case SmtlibRNE() => SmtlibRNE()
-      case SmtlibRTN() => SmtlibRTN()
-      case SmtlibRTP() => SmtlibRTP()
-      case SmtlibRTZ() => SmtlibRTZ()
+    }
+
+  override def coerceSmtlibRNA(e: SmtlibRNA[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibRNA() => SmtlibRNA() }
+
+  override def coerceSmtlibRNE(e: SmtlibRNE[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibRNE() => SmtlibRNE() }
+
+  override def coerceSmtlibRTN(e: SmtlibRTN[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibRTN() => SmtlibRTN() }
+
+  override def coerceSmtlibRTP(e: SmtlibRTP[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibRTP() => SmtlibRTP() }
+
+  override def coerceSmtlibRTZ(e: SmtlibRTZ[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibRTZ() => SmtlibRTZ() }
+
+  override def coerceSmtlibSelect(
+      e: SmtlibSelect[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibSelect(arr, i) =>
         val (e, t) = smtarr(arr)
         SmtlibSelect(e, i.zip(t.index).map { case (e, t) => coerce(e, t) })
+    }
+
+  override def coerceSmtlibStore(
+      e: SmtlibStore[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStore(arr, i, x) =>
         val (e, t) = smtarr(arr)
         SmtlibStore(
@@ -2015,44 +3563,159 @@ abstract class CoercingRewriter[Pre <: Generation]()
           i.zip(t.index).map { case (e, t) => coerce(e, t) },
           coerce(x, t.value),
         )
-      case SmtlibStrAt(str, i) => SmtlibStrAt(smtstr(str), int(i))
+    }
+
+  override def coerceSmtlibStrAt(
+      e: SmtlibStrAt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibStrAt(str, i) => SmtlibStrAt(smtstr(str), int(i)) }
+
+  override def coerceSmtlibStrConcat(
+      e: SmtlibStrConcat[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrConcat(left, right) =>
         SmtlibStrConcat(smtstr(left), smtstr(right))
+    }
+
+  override def coerceSmtlibStrContains(
+      e: SmtlibStrContains[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrContains(left, right) =>
         SmtlibStrContains(smtstr(left), smtstr(right))
-      case SmtlibStrFromCode(arg) => SmtlibStrFromCode(int(arg))
-      case SmtlibStrFromInt(arg) => SmtlibStrFromInt(int(arg))
+    }
+
+  override def coerceSmtlibStrFromCode(
+      e: SmtlibStrFromCode[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibStrFromCode(arg) => SmtlibStrFromCode(int(arg)) }
+
+  override def coerceSmtlibStrFromInt(
+      e: SmtlibStrFromInt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibStrFromInt(arg) => SmtlibStrFromInt(int(arg)) }
+
+  override def coerceSmtlibStrIndexOf(
+      e: SmtlibStrIndexOf[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrIndexOf(haystack, needle, fromIndex) =>
         SmtlibStrIndexOf(smtstr(haystack), smtstr(needle), int(fromIndex))
-      case SmtlibStrIsDigit(arg) => SmtlibStrIsDigit(smtstr(arg))
-      case SmtlibStrLen(arg) => SmtlibStrLen(smtstr(arg))
+    }
+
+  override def coerceSmtlibStrIsDigit(
+      e: SmtlibStrIsDigit[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibStrIsDigit(arg) => SmtlibStrIsDigit(smtstr(arg)) }
+
+  override def coerceSmtlibStrLen(e: SmtlibStrLen[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case SmtlibStrLen(arg) => SmtlibStrLen(smtstr(arg)) }
+
+  override def coerceSmtlibStrLeq(
+      e: SmtlibStrLeq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrLeq(left, right) =>
         SmtlibStrLeq(smtstr(left), smtstr(right))
+    }
+
+  override def coerceSmtlibStrLt(
+      e: SmtlibStrLt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrLt(left, right) => SmtlibStrLt(smtstr(left), smtstr(right))
+    }
+
+  override def coerceSmtlibStrPrefixOf(
+      e: SmtlibStrPrefixOf[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrPrefixOf(left, right) =>
         SmtlibStrPrefixOf(smtstr(left), smtstr(right))
+    }
+
+  override def coerceSmtlibStrReplace(
+      e: SmtlibStrReplace[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrReplace(haystack, needle, replacement) =>
         SmtlibStrReplace(smtstr(haystack), smtstr(needle), smtstr(replacement))
+    }
+
+  override def coerceSmtlibStrReplaceAll(
+      e: SmtlibStrReplaceAll[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrReplaceAll(haystack, needle, replacement) =>
         SmtlibStrReplaceAll(
           smtstr(haystack),
           smtstr(needle),
           smtstr(replacement),
         )
+    }
+
+  override def coerceSmtlibStrReplaceRe(
+      e: SmtlibStrReplaceRe[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrReplaceRe(haystack, re, replacement) =>
         SmtlibStrReplaceRe(smtstr(haystack), reglan(re), smtstr(replacement))
+    }
+
+  override def coerceSmtlibStrReplaceReAll(
+      e: SmtlibStrReplaceReAll[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrReplaceReAll(haystack, re, replacement) =>
         SmtlibStrReplaceReAll(smtstr(haystack), reglan(re), smtstr(replacement))
+    }
+
+  override def coerceSmtlibStrSuffixOf(
+      e: SmtlibStrSuffixOf[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibStrSuffixOf(left, right) =>
         SmtlibStrSuffixOf(smtstr(left), smtstr(right))
-      case SmtlibStrToCode(arg) => SmtlibStrToCode(smtstr(arg))
-      case SmtlibStrToInt(arg) => SmtlibStrToInt(smtstr(arg))
+    }
+
+  override def coerceSmtlibStrToCode(
+      e: SmtlibStrToCode[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibStrToCode(arg) => SmtlibStrToCode(smtstr(arg)) }
+
+  override def coerceSmtlibStrToInt(
+      e: SmtlibStrToInt[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SmtlibStrToInt(arg) => SmtlibStrToInt(smtstr(arg)) }
+
+  override def coerceSmtlibSubstr(
+      e: SmtlibSubstr[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibSubstr(str, i, n) => SmtlibSubstr(smtstr(str), int(i), int(n))
+    }
+
+  override def coerceSmtlibToFp(
+      e: SmtlibToFp[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case SmtlibToFp(bv, e, m) =>
         SmtlibToFp(coerce(bv, TSmtlibBitVector(e + m)), e, m)
-      case Star(left, right) => Star(res(left), res(right))
+    }
+
+  override def coerceStar(e: Star[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Star(left, right) => Star(res(left), res(right)) }
+
+  override def coerceStarall(e: Starall[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case starall @ Starall(bindings, triggers, body) =>
         Starall(bindings, triggers, res(body))(starall.blame)
+    }
+
+  override def coerceSubBag(e: SubBag[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case SubBag(left, right) =>
         val (coercedLeft, leftBag) = bag(left)
         val (coercedRight, rightBag) = bag(right)
@@ -2062,6 +3725,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(coercedLeft, TBag(sharedType)),
           coerce(coercedRight, TBag(sharedType)),
         )
+    }
+
+  override def coerceSubBagEq(e: SubBagEq[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case SubBagEq(left, right) =>
         val (coercedLeft, leftBag) = bag(left)
         val (coercedRight, rightBag) = bag(right)
@@ -2071,6 +3738,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(coercedLeft, TBag(sharedType)),
           coerce(coercedRight, TBag(sharedType)),
         )
+    }
+
+  override def coerceSubSet(e: SubSet[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case SubSet(left, right) =>
         val (coercedLeft, leftSet) = set(left)
         val (coercedRight, rightSet) = set(right)
@@ -2080,6 +3751,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(coercedLeft, TSet(sharedType)),
           coerce(coercedRight, TSet(sharedType)),
         )
+    }
+
+  override def coerceSubSetEq(e: SubSetEq[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case SubSetEq(left, right) =>
         val (coercedLeft, leftSet) = set(left)
         val (coercedRight, rightSet) = set(right)
@@ -2089,23 +3764,67 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(coercedLeft, TSet(sharedType)),
           coerce(coercedRight, TSet(sharedType)),
         )
-      case SubType(left, right) => SubType(left, right)
+    }
+
+  override def coerceSubType(e: SubType[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case SubType(left, right) => SubType(left, right) }
+
+  override def coerceSum(e: Sum[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Sum(bindings, condition, main) =>
         Sum(bindings, bool(condition), int(main))
-      case SuperType(left, right) => SuperType(left, right)
-      case Tail(xs) => Tail(seq(xs)._1)
-      case Take(xs, count) => Take(seq(xs)._1, int(count))
-      case Then(value, post) => Then(value, post)
-      case ThisModel(ref) => ThisModel(ref)
-      case ThisChoreography(ref) => ThisChoreography(ref)
-      case ThisObject(ref) => ThisObject(ref)
+    }
+
+  override def coerceSuperType(
+      e: SuperType[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case SuperType(left, right) => SuperType(left, right) }
+
+  override def coerceTail(e: Tail[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Tail(xs) => Tail(seq(xs)._1) }
+
+  override def coerceTake(e: Take[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Take(xs, count) => Take(seq(xs)._1, int(count)) }
+
+  override def coerceThen(e: Then[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Then(value, post) => Then(value, post) }
+
+  override def coerceThisModel(e: ThisModel[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case ThisModel(ref) => ThisModel(ref) }
+
+  override def coerceThisChoreography(e: ThisChoreography[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case ThisChoreography(ref) => ThisChoreography(ref) }
+
+  override def coerceThisObject(e: ThisObject[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case ThisObject(ref) => ThisObject(ref) }
+
+  override def coerceTruncMod(e: TruncMod[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ TruncMod(left, right) =>
         TruncMod(int(left), int(right))(div.blame)
+    }
+
+  override def coerceTruncDiv(e: TruncDiv[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ TruncDiv(left, right) =>
         TruncDiv(int(left), int(right))(div.blame)
-      case TupGet(tup, index) => TupGet(tuple(tup)._1, index)
-      case TypeOf(expr) => TypeOf(expr)
-      case TypeValue(value) => TypeValue(value)
+    }
+
+  override def coerceTupGet(e: TupGet[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case TupGet(tup, index) => TupGet(tuple(tup)._1, index) }
+
+  override def coerceTypeOf(e: TypeOf[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case TypeOf(expr) => TypeOf(expr) }
+
+  override def coerceTypeValue(e: TypeValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case TypeValue(value) => TypeValue(value) }
+
+  override def coerceUMinus(e: UMinus[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case UMinus(arg) =>
         firstOk(
           e,
@@ -2114,35 +3833,115 @@ abstract class CoercingRewriter[Pre <: Generation]()
           UMinus(float(arg)),
           UMinus(rat(arg)),
         )
-      case u: UniquePointerCoercion[Pre] => u
-      case u @ Unfolding(pred, body) => Unfolding(pred, body)(u.blame)
+    }
+
+  override def coerceUniquePointerCoercion(e: UniquePointerCoercion[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case u: UniquePointerCoercion[Pre] => u }
+
+  override def coerceUnfolding(
+      e: Unfolding[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case u @ Unfolding(pred, body) => Unfolding(pred, body)(u.blame) }
+
+  override def coerceAsserting(
+      e: Asserting[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case a @ Asserting(condition, body) =>
         Asserting(res(condition), body)(a.blame)
-      case Assuming(assn, inner) => Assuming(bool(assn), inner)
+    }
+
+  override def coerceAssuming(e: Assuming[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Assuming(assn, inner) => Assuming(bool(assn), inner) }
+
+  override def coerceUntypedLiteralBag(
+      e: UntypedLiteralBag[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case UntypedLiteralBag(values) =>
         val sharedType = Types.leastCommonSuperType(values.map(_.t))
         UntypedLiteralBag(values.map(coerce(_, sharedType)))
+    }
+
+  override def coerceUntypedLiteralSeq(
+      e: UntypedLiteralSeq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case UntypedLiteralSeq(values) =>
         val sharedType = Types.leastCommonSuperType(values.map(_.t))
         UntypedLiteralSeq(values.map(coerce(_, sharedType)))
+    }
+
+  override def coerceUntypedLiteralSet(
+      e: UntypedLiteralSet[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case UntypedLiteralSet(values) =>
         val sharedType = Types.leastCommonSuperType(values.map(_.t))
         UntypedLiteralSet(values.map(coerce(_, sharedType)))
-      case ValidArray(arr, len) => ValidArray(array(arr)._1, int(len))
+    }
+
+  override def coerceValidArray(
+      e: ValidArray[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case ValidArray(arr, len) => ValidArray(array(arr)._1, int(len)) }
+
+  override def coerceValidMatrix(
+      e: ValidMatrix[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case ValidMatrix(mat, w, h) =>
         ValidMatrix(arrayMatrix(mat)._1, int(w), int(h))
-      case value: BooleanValue[Pre] => e
-      case value: CIntegerValue[Pre] => e
-      case value: CheckedIntegerValue[Pre] => e
-      case _: UncheckedMath[Pre] => e
-      case value: IntegerValue[Pre] => e
-      case value: FloatValue[Pre] => e
-      case value: FloatNaN[Pre] => e
-      case value: FloatInf[Pre] => e
-      case value @ Value(loc) => Value(loc)
-      case value @ AutoValue(loc) => value
+    }
+
+  override def coerceBooleanValue(e: BooleanValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case value: BooleanValue[Pre] => e }
+
+  override def coerceCIntegerValue(e: CIntegerValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case value: CIntegerValue[Pre] => e }
+
+  override def coerceCheckedIntegerValue(e: CheckedIntegerValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case value: CheckedIntegerValue[Pre] => e }
+
+  override def coerceUncheckedMath(e: UncheckedMath[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case _: UncheckedMath[Pre] => e }
+
+  override def coerceIntegerValue(e: IntegerValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case value: IntegerValue[Pre] => e }
+
+  override def coerceFloatValue(e: FloatValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case value: FloatValue[Pre] => e }
+
+  override def coerceFloatNaN(e: FloatNaN[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case value: FloatNaN[Pre] => e }
+
+  override def coerceFloatInf(e: FloatInf[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case value: FloatInf[Pre] => e }
+
+  override def coerceValue(e: Value[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case value @ Value(loc) => Value(loc) }
+
+  override def coerceAutoValue(e: AutoValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case value @ AutoValue(loc) => value }
+
+  override def coerceValues(e: Values[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case values @ Values(arr, from, to) =>
         Values(array(arr)._1, int(from), int(to))(values.blame)
+    }
+
+  override def coerceVectorCompare(
+      e: VectorCompare[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case VectorCompare(left, right) =>
         val (coercedLeft, leftType) = seq(left)
         val (coercedRight, rightType) = seq(right)
@@ -2153,6 +3952,10 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerce(coercedLeft, seqType),
           coerce(coercedRight, seqType),
         )
+    }
+
+  override def coerceVectorEq(e: VectorEq[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case VectorEq(left, right) =>
         val (coercedLeft, leftType) = vector(left)
         val (coercedRight, rightType) = vector(right)
@@ -2168,39 +3971,129 @@ abstract class CoercingRewriter[Pre <: Generation]()
           .leastCommonSuperType(leftType.element, rightType.element)
         val vectorType = TVector(leftType.size, sharedType)
         VectorEq(coerce(left, vectorType), coerce(right, vectorType))
+    }
+
+  override def coerceVectorFloatDiv(
+      e: VectorFloatDiv[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ VectorFloatDiv(_, _) =>
         vectorFloatOp2(div, (l, r) => VectorFloatDiv(l, r)(div.blame))
+    }
+
+  override def coerceVectorFloorDiv(
+      e: VectorFloorDiv[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ VectorFloorDiv(_, _) =>
         vectorIntOp2(div, (l, r) => VectorFloorDiv(l, r)(div.blame))
+    }
+
+  override def coerceVectorMinus(
+      e: VectorMinus[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case minus @ VectorMinus(_, _) =>
         vectorOp2(minus, (l, r) => VectorMinus(l, r))
+    }
+
+  override def coerceVectorMod(
+      e: VectorMod[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case mod @ VectorMod(_, _) =>
         vectorIntOp2(mod, (l, r) => VectorMod(l, r)(mod.blame))
+    }
+
+  override def coerceVectorMult(
+      e: VectorMult[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case mult @ VectorMult(_, _) =>
         vectorOp2(mult, (l, r) => VectorMult(l, r))
+    }
+
+  override def coerceVectorNeq(
+      e: VectorNeq[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case VectorNeq(left, right) =>
         val sharedType = Types.leastCommonSuperType(left.t, right.t)
         VectorNeq(coerce(left, sharedType), coerce(right, sharedType))
+    }
+
+  override def coerceVectorPlus(
+      e: VectorPlus[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case plus @ VectorPlus(_, _) =>
         vectorOp2(plus, (l, r) => VectorPlus(l, r))
-      case VectorRepeat(e) => VectorRepeat(e)
+    }
+
+  override def coerceVectorRepeat(e: VectorRepeat[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case VectorRepeat(e) => VectorRepeat(e) }
+
+  override def coerceVectorSubscript(
+      e: VectorSubscript[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case get @ VectorSubscript(xs, index) =>
         VectorSubscript(vector(xs)._1, int(index))(get.blame)
+    }
+
+  override def coerceVectorSum(
+      e: VectorSum[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case VectorSum(indices, vec) =>
         VectorSum(
           coerce(indices, TSeq[Pre](TInt())),
           coerce(vec, TSeq[Pre](TRational())),
         )
+    }
+
+  override def coerceVectorTruncDiv(
+      e: VectorTruncDiv[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case div @ VectorTruncDiv(_, _) =>
         vectorIntOp2(div, (l, r) => VectorTruncDiv(l, r)(div.blame))
+    }
+
+  override def coerceVectorTruncMod(
+      e: VectorTruncMod[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case mod @ VectorTruncMod(_, _) =>
         vectorIntOp2(mod, (l, r) => VectorTruncMod(l, r)(mod.blame))
-      case Void() => Void()
-      case Wand(left, right) => Wand(res(left), res(right))
-      case With(pre, value) => With(pre, value)
-      case WritePerm() => WritePerm()
+    }
+
+  override def coerceVoid(e: Void[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Void() => Void() }
+
+  override def coerceWand(e: Wand[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Wand(left, right) => Wand(res(left), res(right)) }
+
+  override def coerceWith(e: With[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case With(pre, value) => With(pre, value) }
+
+  override def coerceWritePerm(e: WritePerm[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case WritePerm() => WritePerm() }
+
+  override def coerceZ3ArrayConst(
+      e: Z3ArrayConst[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3ArrayConst(domain, codomain, value) =>
         Z3ArrayConst(domain, codomain, coerce(value, codomain))
+    }
+
+  override def coerceZ3ArrayMap(
+      e: Z3ArrayMap[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3ArrayMap(ref, arg +: args) =>
         val (_, TSmtlibArray(keyType, _)) = smtarr(arg)
         val ts = ref.ref.decl.args.map(_.t).map(TSmtlibArray(keyType, _))
@@ -2209,24 +4102,86 @@ abstract class CoercingRewriter[Pre <: Generation]()
           (arg +: args).zip(ts).map { case (e, t) => coerce(e, t) },
         )
       case Z3ArrayMap(ref, _) => Z3ArrayMap(ref, Nil)
-      case Z3ArrayOfFunction(ref) => Z3ArrayOfFunction(ref)
+    }
+
+  override def coerceZ3ArrayOfFunction(
+      e: Z3ArrayOfFunction[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case Z3ArrayOfFunction(ref) => Z3ArrayOfFunction(ref) }
+
+  override def coerceZ3BvNand(e: Z3BvNand[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3BvNand(left, right) => bitvec2(left, right, Z3BvNand(_, _))
-      case Z3BvNor(left, right) => bitvec2(left, right, Z3BvNor(_, _))
+    }
+
+  override def coerceZ3BvNor(e: Z3BvNor[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Z3BvNor(left, right) => bitvec2(left, right, Z3BvNor(_, _)) }
+
+  override def coerceZ3BvSMod(e: Z3BvSMod[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3BvSMod(left, right) => bitvec2(left, right, Z3BvSMod(_, _))
+    }
+
+  override def coerceZ3BvSRem(e: Z3BvSRem[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3BvSRem(left, right) => bitvec2(left, right, Z3BvSRem(_, _))
+    }
+
+  override def coerceZ3BvSShr(e: Z3BvSShr[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3BvSShr(left, right) => bitvec2(left, right, Z3BvSShr(_, _))
-      case Z3BvSub(left, right) => bitvec2(left, right, Z3BvSub(_, _))
+    }
+
+  override def coerceZ3BvSub(e: Z3BvSub[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Z3BvSub(left, right) => bitvec2(left, right, Z3BvSub(_, _)) }
+
+  override def coerceZ3BvXnor(e: Z3BvXnor[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3BvXnor(left, right) => bitvec2(left, right, Z3BvXnor(_, _))
-      case Z3BvXor(left, right) => bitvec2(left, right, Z3BvXor(_, _))
-      case Z3BvSLt(left, right) => bitvec2(left, right, Z3BvSLt(_, _))
-      case Z3SeqAt(seq, offset) => Z3SeqAt(z3seq(seq)._1, int(offset))
+    }
+
+  override def coerceZ3BvXor(e: Z3BvXor[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Z3BvXor(left, right) => bitvec2(left, right, Z3BvXor(_, _)) }
+
+  override def coerceZ3BvSLt(e: Z3BvSLt[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Z3BvSLt(left, right) => bitvec2(left, right, Z3BvSLt(_, _)) }
+
+  override def coerceZ3SeqAt(e: Z3SeqAt[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Z3SeqAt(seq, offset) => Z3SeqAt(z3seq(seq)._1, int(offset)) }
+
+  override def coerceZ3SeqConcat(
+      e: Z3SeqConcat[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqConcat(left, right) =>
         Z3SeqConcat(z3seq(left)._1, z3seq(right)._1)
+    }
+
+  override def coerceZ3SeqContains(
+      e: Z3SeqContains[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqContains(seq, subseq) =>
         Z3SeqContains(z3seq(seq)._1, z3seq(subseq)._1)
-      case Z3SeqEmpty(elementType) => Z3SeqEmpty(elementType)
+    }
+
+  override def coerceZ3SeqEmpty(
+      e: Z3SeqEmpty[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case Z3SeqEmpty(elementType) => Z3SeqEmpty(elementType) }
+
+  override def coerceZ3SeqExtract(
+      e: Z3SeqExtract[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqExtract(seq, offset, len) =>
         Z3SeqExtract(z3seq(seq)._1, int(offset), int(len))
+    }
+
+  override def coerceZ3SeqFoldl(
+      e: Z3SeqFoldl[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqFoldl(f, base, seq) =>
         val (cseq, seqt) = z3seq(seq)
         Z3SeqFoldl(
@@ -2234,6 +4189,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
           base,
           cseq,
         )
+    }
+
+  override def coerceZ3SeqFoldlI(
+      e: Z3SeqFoldlI[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqFoldlI(f, offset, base, seq) =>
         val (cseq, seqt) = z3seq(seq)
         Z3SeqFoldlI(
@@ -2242,40 +4203,114 @@ abstract class CoercingRewriter[Pre <: Generation]()
           base,
           cseq,
         )
-      case Z3SeqLen(arg) => Z3SeqLen(z3seq(arg)._1)
+    }
+
+  override def coerceZ3SeqLen(e: Z3SeqLen[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Z3SeqLen(arg) => Z3SeqLen(z3seq(arg)._1) }
+
+  override def coerceZ3SeqMap(e: Z3SeqMap[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqMap(f, seq) =>
         val (cf, arrt) = smtarr(f)
         if (arrt.index.size != 1)
           coerce(f, TSmtlibArray(Seq(TAnyValue()), arrt.value))
         Z3SeqMap(cf, coerce(seq, TSmtlibSeq(arrt.index.head)))
+    }
+
+  override def coerceZ3SeqMapI(
+      e: Z3SeqMapI[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqMapI(f, offset, seq) =>
         val (cf, arrt) = smtarr(f)
         if (arrt.index.size != 2)
           coerce(f, TSmtlibArray(Seq(TInt(), TAnyValue()), arrt.value))
         Z3SeqMapI(cf, int(offset), coerce(seq, TSmtlibSeq(arrt.index(1))))
+    }
+
+  override def coerceZ3SeqNth(e: Z3SeqNth[Pre])(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqNth(seq, offset) => Z3SeqNth(z3seq(seq)._1, int(offset))
+    }
+
+  override def coerceZ3SeqPrefixOf(
+      e: Z3SeqPrefixOf[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqPrefixOf(pre, subseq) =>
         Z3SeqPrefixOf(z3seq(pre)._1, z3seq(subseq)._1)
+    }
+
+  override def coerceZ3SeqReplace(
+      e: Z3SeqReplace[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqReplace(haystack, needle, replacement) =>
         Z3SeqReplace(
           z3seq(haystack)._1,
           z3seq(needle)._1,
           z3seq(replacement)._1,
         )
+    }
+
+  override def coerceZ3SeqSuffixOf(
+      e: Z3SeqSuffixOf[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3SeqSuffixOf(post, seq) =>
         Z3SeqSuffixOf(z3seq(post)._1, z3seq(seq)._1)
-      case Z3SeqUnit(arg) => Z3SeqUnit(arg)
+    }
+
+  override def coerceZ3SeqUnit(e: Z3SeqUnit[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case Z3SeqUnit(arg) => Z3SeqUnit(arg) }
+
+  override def coerceZ3TransitiveClosure(
+      e: Z3TransitiveClosure[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case Z3TransitiveClosure(ref, args) =>
         Z3TransitiveClosure(ref, coerceArgs(args, ref.ref.decl))
-      case localIncoming: BipLocalIncomingData[Pre] => localIncoming
-      case glue: JavaBipGlue[Pre] => glue
-      case PVLSender() => e
-      case PVLReceiver() => e
-      case PVLMessage() => e
-      case Sender(_) => e
-      case Receiver(_) => e
-      case Message(_) => e
-      case LLVMLocal(_) => e
+    }
+
+  override def coerceBipLocalIncomingData(
+      e: BipLocalIncomingData[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match { case localIncoming: BipLocalIncomingData[Pre] => localIncoming }
+
+  override def coerceJavaBipGlue(e: JavaBipGlue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case glue: JavaBipGlue[Pre] => glue }
+
+  override def coercePVLSender(e: PVLSender[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case PVLSender() => e }
+
+  override def coercePVLReceiver(e: PVLReceiver[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case PVLReceiver() => e }
+
+  override def coercePVLMessage(e: PVLMessage[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case PVLMessage() => e }
+
+  override def coerceSender(e: Sender[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Sender(_) => e }
+
+  override def coerceReceiver(e: Receiver[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Receiver(_) => e }
+
+  override def coerceMessage(e: Message[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case Message(_) => e }
+
+  override def coerceLLVMLocal(e: LLVMLocal[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMLocal(_) => e }
+
+  override def coerceLLVMGetElementPointer(
+      e: LLVMGetElementPointer[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case gep @ LLVMGetElementPointer(
             structureType,
             resultType,
@@ -2285,54 +4320,185 @@ abstract class CoercingRewriter[Pre <: Generation]()
         LLVMGetElementPointer(structureType, resultType, pointer, indices)(
           gep.blame
         )
+    }
+
+  override def coerceLLVMSignExtend(
+      e: LLVMSignExtend[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case LLVMSignExtend(inputType, outputType, value) =>
         LLVMSignExtend(inputType, outputType, coerce(value, inputType))
+    }
+
+  override def coerceLLVMZeroExtend(
+      e: LLVMZeroExtend[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case LLVMZeroExtend(inputType, outputType, value) =>
         LLVMZeroExtend(inputType, outputType, coerce(value, inputType))
+    }
+
+  override def coerceLLVMTruncate(
+      e: LLVMTruncate[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case LLVMTruncate(inputType, outputType, value) =>
         LLVMTruncate(inputType, outputType, coerce(value, inputType))
+    }
+
+  override def coerceLLVMFloatExtend(
+      e: LLVMFloatExtend[Pre]
+  )(implicit o: Origin): Expr[Pre] =
+    e match {
       case LLVMFloatExtend(inputType, outputType, value) =>
         LLVMFloatExtend(inputType, outputType, coerce(value, inputType))
-      case LLVMIntegerPointerCast(_, _, _) => e
-      case LLVMIntegerValue(_, _) => e
-      case LLVMFloatValue(_, _) => e
-      case LLVMPointerValue(_) => e
-      case LLVMFunctionPointerValue(_) => e
-      case LLVMStructValue(_, _) => e
-      case LLVMArrayValue(_, _) => e
-      case LLVMRawArrayValue(_, _) => e
-      case LLVMVectorValue(_, _) => e
-      case LLVMRawVectorValue(_, _) => e
-      case LLVMZeroedAggregateValue(_) => e
-      case LLVMResult(_) => e
-      case LLVMResultRef(_) => e
-      case LLVMIntermediaryResult(_, _) => e
-      case LLVMPerm(_, _) => e
-      case LLVMPtrBlockLength(_) => e
-      case LLVMPtrBlockOffset(_) => e
-      case LLVMPtrLength(_) => e
-      case LLVMImplies(_, _) => e
-      case LLVMAnd(_, _) => e
-      case LLVMOr(_, _) => e
-      case LLVMStar(_, _) => e
-      case LLVMOld(_) => e
-      case LLVMBoundVar(_, _) => e
-      case LLVMForall(_, _) => e
-      case LLVMSepForall(_, _) => e
-      case LLVMExists(_, _) => e
-      case LLVMExtractValue(_, _, _, _) => e
-      case LLVMSeqSize(_) => e
-      case LLVMSeqEq(_, _) => e
-      case LLVMSeqGet(_, _, _) => e
-      case LLVMSeqSlice(_, _, _) => e
-      case LLVMSeqPrepend(_, _) => e
-      case LLVMSeqUpdate(_, _, _) => e
-      case PVLEndpointExpr(_, _) => e
-      case EndpointExpr(ref, expr) => e
-      case ChorExpr(expr) => ChorExpr(bool(expr))
-      case IsarFunctionInvocation(_, _, _) => e
     }
-  }
+
+  override def coerceLLVMIntegerPointerCast(e: LLVMIntegerPointerCast[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMIntegerPointerCast(_, _, _) => e }
+
+  override def coerceLLVMIntegerValue(e: LLVMIntegerValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMIntegerValue(_, _) => e }
+
+  override def coerceLLVMFloatValue(e: LLVMFloatValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMFloatValue(_, _) => e }
+
+  override def coerceLLVMPointerValue(e: LLVMPointerValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMPointerValue(_) => e }
+
+  override def coerceLLVMFunctionPointerValue(e: LLVMFunctionPointerValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMFunctionPointerValue(_) => e }
+
+  override def coerceLLVMStructValue(e: LLVMStructValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMStructValue(_, _) => e }
+
+  override def coerceLLVMArrayValue(e: LLVMArrayValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMArrayValue(_, _) => e }
+
+  override def coerceLLVMRawArrayValue(e: LLVMRawArrayValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMRawArrayValue(_, _) => e }
+
+  override def coerceLLVMVectorValue(e: LLVMVectorValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMVectorValue(_, _) => e }
+
+  override def coerceLLVMRawVectorValue(e: LLVMRawVectorValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMRawVectorValue(_, _) => e }
+
+  override def coerceLLVMZeroedAggregateValue(e: LLVMZeroedAggregateValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMZeroedAggregateValue(_) => e }
+
+  override def coerceLLVMResult(e: LLVMResult[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMResult(_) => e }
+
+  override def coerceLLVMResultRef(e: LLVMResultRef[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMResultRef(_) => e }
+
+  override def coerceLLVMIntermediaryResult(e: LLVMIntermediaryResult[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMIntermediaryResult(_, _) => e }
+
+  override def coerceLLVMPerm(e: LLVMPerm[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case LLVMPerm(_, _) => e }
+
+  override def coerceLLVMPtrBlockLength(e: LLVMPtrBlockLength[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMPtrBlockLength(_) => e }
+
+  override def coerceLLVMPtrBlockOffset(e: LLVMPtrBlockOffset[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMPtrBlockOffset(_) => e }
+
+  override def coerceLLVMPtrLength(e: LLVMPtrLength[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMPtrLength(_) => e }
+
+  override def coerceLLVMImplies(e: LLVMImplies[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMImplies(_, _) => e }
+
+  override def coerceLLVMAnd(e: LLVMAnd[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case LLVMAnd(_, _) => e }
+
+  override def coerceLLVMOr(e: LLVMOr[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case LLVMOr(_, _) => e }
+
+  override def coerceLLVMStar(e: LLVMStar[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case LLVMStar(_, _) => e }
+
+  override def coerceLLVMOld(e: LLVMOld[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case LLVMOld(_) => e }
+
+  override def coerceLLVMBoundVar(e: LLVMBoundVar[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMBoundVar(_, _) => e }
+
+  override def coerceLLVMForall(e: LLVMForall[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMForall(_, _) => e }
+
+  override def coerceLLVMSepForall(e: LLVMSepForall[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMSepForall(_, _) => e }
+
+  override def coerceLLVMExists(e: LLVMExists[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMExists(_, _) => e }
+
+  override def coerceLLVMExtractValue(e: LLVMExtractValue[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMExtractValue(_, _, _, _) => e }
+
+  override def coerceLLVMSeqSize(e: LLVMSeqSize[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMSeqSize(_) => e }
+
+  override def coerceLLVMSeqEq(e: LLVMSeqEq[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMSeqEq(_, _) => e }
+
+  override def coerceLLVMSeqGet(e: LLVMSeqGet[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMSeqGet(_, _, _) => e }
+
+  override def coerceLLVMSeqSlice(e: LLVMSeqSlice[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMSeqSlice(_, _, _) => e }
+
+  override def coerceLLVMSeqPrepend(e: LLVMSeqPrepend[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMSeqPrepend(_, _) => e }
+
+  override def coerceLLVMSeqUpdate(e: LLVMSeqUpdate[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case LLVMSeqUpdate(_, _, _) => e }
+
+  override def coercePVLEndpointExpr(e: PVLEndpointExpr[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case PVLEndpointExpr(_, _) => e }
+
+  override def coerceEndpointExpr(e: EndpointExpr[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case EndpointExpr(ref, expr) => e }
+
+  override def coerceChorExpr(e: ChorExpr[Pre])(implicit o: Origin): Expr[Pre] =
+    e match { case ChorExpr(expr) => ChorExpr(bool(expr)) }
+
+  override def coerceIsarFunctionInvocation(e: IsarFunctionInvocation[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = e match { case IsarFunctionInvocation(_, _, _) => e }
 
   def coerce(stat: Statement[Pre]): Statement[Pre] = {
     implicit val o: Origin = stat.o

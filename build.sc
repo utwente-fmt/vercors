@@ -281,6 +281,7 @@ object vercors extends Module {
           instantiate[structure.api.AllNodesGeneratorApi]("ProtoAuxTypes")(),
           instantiate[structure.api.AllNodesGeneratorApi]("RewriteHelpers")(),
           instantiate[structure.api.AllNodesGeneratorApi]("MegaCol")(),
+          instantiate[structure.api.AllNodesGeneratorApi]("CoerceExprVisitor")(),
         )
       }
 
