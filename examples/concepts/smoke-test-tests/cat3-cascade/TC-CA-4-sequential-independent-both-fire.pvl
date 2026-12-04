@@ -1,0 +1,15 @@
+//:: cases TC_CA_4_SequentialIndependentBothFire
+//:: tools silicon
+//:: verdict Fail
+
+// Suppression applies to nesting, not sequential siblings — both fire.
+// Expected errors: 2.
+requires x > 0;
+void f(int x) {
+    if (x < 0) { // dead branch 1 — fires (blame1, no ancestor)
+        x = x + 1;
+    }
+    if (x < -5) { // dead branch 2 — fires independently (blame2, no ancestor)
+        x = x - 1;
+    }
+}

@@ -1,0 +1,12 @@
+//:: cases TC_PST_23_NestedFunctionCallsUnsat
+//:: tools silicon
+//:: verdict Fail
+
+// Same as TC-PST-22 but the nested calls contradict each other.
+
+pure int negate(int n) = -n;
+
+pure boolean isPos(int x) = x > 0;
+
+ensures isPos(n) && isPos(negate(n));
+void foo(int n) { }

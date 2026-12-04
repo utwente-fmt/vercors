@@ -1,0 +1,10 @@
+//:: cases TC_PST_28_HeapFieldContradictionFail
+//:: tools silicon
+//:: verdict Fail
+
+// Same as TC-PST-27 but the field constraint contradicts itself.
+class TC_PST_28_Node { int val; }
+
+requires Perm(n.val, write);
+ensures Perm(n.val, write) ** n.val > 0 ** n.val < 0;
+void foo(TC_PST_28_Node n) { }

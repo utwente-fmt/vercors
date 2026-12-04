@@ -15,7 +15,7 @@ import viper.api.transform.{
   NopViperReporter,
   SilverParserDummyFrontend,
 }
-import viper.silver.ast.Infoed
+import viper.silver.ast.{Infoed, SeqIndex}
 import viper.silver.plugin.SilverPluginManager
 import viper.silver.plugin.standard.termination.{
   FunctionTerminationError,
@@ -27,6 +27,7 @@ import viper.silver.plugin.standard.termination.{
   TupleDecreasesFalse,
   TupleSimpleFalse,
 }
+import viper.silver.plugin.standard.refute.RefuteFailed
 import viper.silver.reporter.Reporter
 import viper.silver.verifier._
 import viper.silver.verifier.errors._
@@ -245,6 +246,8 @@ trait SilverBackend
                 case reasons.AssertionFalse(n) => n
                 case reasons.NegativePermission(n) => n
                 case reasons.QPAssertionNotInjective(n) => n
+                case reasons.SeqIndexExceedsLength(_, n) => n
+                case reasons.SeqIndexNegative(_, n) => n
               }
             val (bl, assert) = info(offNode).asserting.map(n => (n.blame, n))
               .getOrElse[(blame.Blame[blame.AssertFailed], Node[_])](
@@ -384,6 +387,9 @@ trait SilverBackend
             throw NotSupported(
               s"Vercors does not support counterexamples from Viper"
             )
+          case RefuteFailed(refuteNode, _, _) =>
+            val refute = get[col.Refute[_]](refuteNode)
+            refute.blame.blame(blame.RefuteFailed(refute))
           case other =>
             throw NotSupported(
               s"Viper returned an error that VerCors does not recognize: $other"
@@ -433,10 +439,18 @@ trait SilverBackend
         val old = get[col.Old[_]](expr)
         blame.NotWellDefined(old, blame.LabelNotReached(old))
       case reasons.SeqIndexNegative(_, idx) =>
-        val subscript = info(idx).seqIndexSubscriptNode.get
+        val subscript =
+          info(idx).seqIndexSubscriptNode.orElse(idx match {
+            case i: SeqIndex => info(i).seqIndexSubscriptNode
+            case _ => None
+          }).get
         blame.NotWellDefined(subscript, blame.SeqBoundNegative(subscript))
       case reasons.SeqIndexExceedsLength(_, idx) =>
-        val subscript = info(idx).seqIndexSubscriptNode.get
+        val subscript =
+          info(idx).seqIndexSubscriptNode.orElse(idx match {
+            case i: SeqIndex => info(i).seqIndexSubscriptNode
+            case _ => None
+          }).get
         blame.NotWellDefined(subscript, blame.SeqBoundExceedsLength(subscript))
       case reasons.MapKeyNotContained(_, key) =>
         val get = info(key).mapGet.get
@@ -515,10 +529,18 @@ trait SilverBackend
         val old = get[col.Old[_]](expr)
         old.blame.blame(blame.LabelNotReached(old))
       case reasons.SeqIndexNegative(_, idx) =>
-        val subscript = info(idx).seqIndexSubscriptNode.get
+        val subscript =
+          info(idx).seqIndexSubscriptNode.orElse(idx match {
+            case i: SeqIndex => info(i).seqIndexSubscriptNode
+            case _ => None
+          }).get
         subscript.blame.blame(blame.SeqBoundNegative(subscript))
       case reasons.SeqIndexExceedsLength(_, idx) =>
-        val subscript = info(idx).seqIndexSubscriptNode.get
+        val subscript =
+          info(idx).seqIndexSubscriptNode.orElse(idx match {
+            case i: SeqIndex => info(i.idx).seqIndexSubscriptNode
+            case _ => None
+          }).get
         subscript.blame.blame(blame.SeqBoundExceedsLength(subscript))
       case reasons.MapKeyNotContained(_, key) =>
         val get = info(key).mapGet.get

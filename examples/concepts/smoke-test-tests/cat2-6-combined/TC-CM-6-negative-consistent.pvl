@@ -1,0 +1,12 @@
+//:: cases TC_CM_6_NegativeConsistent
+//:: tools silicon
+//:: verdict Pass
+
+// Negative: multiple constructs, all consistent — branch is live.
+requires x > 0;
+void f(int x) {
+    assume x < 100;
+    if (x > 5) {
+        // live: x could be 6..99, satisfying all constraints
+    }
+}

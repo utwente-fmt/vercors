@@ -1,0 +1,13 @@
+//:: cases TC_PST_25_RequiresNonHeapConflictsEnsuresFnUnsat
+//:: tools silicon
+//:: verdict Fail
+
+// Precondition's non-heap part conflicts with the postcondition's function call.
+
+pure boolean isNeg(int n) = n < 0;
+
+requires n > 0;
+ensures isNeg(n);
+void foo(int n) {
+    assume false;  // deadBranch fires here too (literal assume false); also postUnsatisfiable
+}
