@@ -1,7 +1,8 @@
 package vct.col.ast.helpers.generator
 
-import vct.col.ast.helpers.defn.Constants.{Expr, ExprName, Origin}
+import vct.col.ast.helpers.defn.Constants.{Coercion, Expr, ExprName, Origin}
 import vct.col.ast.helpers.defn.Naming.typ
+import vct.col.ast.structure
 import vct.col.ast.structure.{AllNodesGenerator, NodeDefinition}
 
 import java.nio.file.Path
@@ -12,7 +13,23 @@ import scala.meta._
   * dispatches with one virtual call instead of a match over all expressions.
   */
 class CoerceExprVisitor extends AllNodesGenerator {
-  override def generate(out: Path, definitions: Seq[NodeDefinition]): Unit =
+  override def generate(out: Path, definitions: Seq[NodeDefinition]): Unit = {
+    ResultStream.write(
+      out.resolve("TypeCoercionVisitor.scala"),
+      source"""
+        package vct.col.ast.rewrite
+
+        trait TypeCoercionVisitor {
+          def anyCoercionFromAnyType[G](source: ${CoerceExprVisitor.TypeT}[G], target: ${CoerceExprVisitor
+          .TypeT}[G]): _root_.scala.Option[$Coercion[G]]
+
+          ..${definitions.filter(_.family == CoerceExprVisitor.TypeName).map(node => q"""
+              def ${CoerceExprVisitor.anyCoercionName(node)}[G](source: ${typ(node)}[G], target: ${CoerceExprVisitor.TypeT}[G]): _root_.scala.Option[$Coercion[G]] =
+                anyCoercionFromAnyType(source, target)
+            """).toList}
+        }
+      """,
+    )
     ResultStream.write(
       out.resolve("CoerceExprVisitor.scala"),
       source"""
@@ -26,9 +43,17 @@ class CoerceExprVisitor extends AllNodesGenerator {
         }
       """,
     )
+  }
 }
 
 object CoerceExprVisitor {
+  val TypeName: structure.Name = structure
+    .Name(Seq("_root_", "vct", "col", "ast", "Type"))
+  val TypeT: Type = typ(TypeName)
+
+  def anyCoercionName(node: NodeDefinition): Term.Name =
+    Term.Name("anyCoercionFrom" + node.name.base)
+
   def visitName(node: NodeDefinition): Term.Name =
     Term.Name("coerce" + node.name.base)
 }

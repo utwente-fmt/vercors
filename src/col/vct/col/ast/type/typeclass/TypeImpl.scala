@@ -11,6 +11,13 @@ import vct.col.util.IdentitySuccessorsProvider
 
 trait TypeImpl[G] extends TypeFamilyOps[G] {
   this: Type[G] =>
+
+  /** Dispatches to the visitor method for this type (generated per node). */
+  def anyCoercionVisit(
+      v: vct.col.ast.rewrite.TypeCoercionVisitor,
+      target: Type[G],
+  ): Option[Coercion[G]]
+
   var storedBits: TypeSize = TypeSize.Unknown()
 
   def bits: TypeSize = storedBits

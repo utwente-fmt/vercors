@@ -1,6 +1,12 @@
 package vct.col.ast.helpers.generator
 
-import vct.col.ast.helpers.defn.Constants.{Expr, ExprName, OpsPackage, Origin}
+import vct.col.ast.helpers.defn.Constants.{
+  Coercion,
+  Expr,
+  ExprName,
+  OpsPackage,
+  Origin,
+}
 import vct.col.ast.helpers.defn.Naming._
 import vct.col.ast.structure.{NodeDefinition, NodeGenerator}
 
@@ -30,6 +36,12 @@ class Ops extends NodeGenerator {
       List(q"""
         def coerceVisit(v: _root_.vct.col.ast.rewrite.CoerceExprVisitor[G])(implicit o: $Origin): $Expr[G] =
           v.${CoerceExprVisitor.visitName(node)}(this)
+      """)
+    else if (node.family == CoerceExprVisitor.TypeName)
+      List(q"""
+        def anyCoercionVisit(v: _root_.vct.col.ast.rewrite.TypeCoercionVisitor, target: ${CoerceExprVisitor
+          .TypeT}[G]): _root_.scala.Option[$Coercion[G]] =
+          v.${CoerceExprVisitor.anyCoercionName(node)}[G](this, target)
       """)
     else
       Nil
