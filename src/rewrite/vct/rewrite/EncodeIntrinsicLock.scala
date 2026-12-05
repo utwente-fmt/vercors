@@ -1,16 +1,14 @@
 package vct.col.rewrite
 
-import vct.col.ast.RewriteHelpers._
 import vct.col.ast._
 import vct.col.check.UnreachableAfterTypeCheck
 import vct.col.origin._
-import vct.col.ref.Ref
-import vct.col.rewrite.{Generation, Rewriter, RewriterBuilder}
+import vct.col.rewrite.{Generation, Rewriter}
 import vct.col.util.AstBuildHelpers._
 import vct.col.util.SuccessionMap
 import scala.collection.mutable
 
-case object EncodeIntrinsicLock extends RewriterBuilder {
+case object EncodeIntrinsicLock extends RewriterBuilderArg[Boolean] {
   override def key: String = "intrinsicLock"
   override def desc: String =
     "Encode the intrinsic lock of objects in Java/PVL."
@@ -70,9 +68,30 @@ case object EncodeIntrinsicLock extends RewriterBuilder {
     override def blame(error: AssertFailed): Unit =
       lock.blame.blame(LockNotCommitted(lock))
   }
+
+  // Fired when the state is dead after a complete lock operation. PanicBlame
+  // guard: Wait(obj) synthesises a PanicBlame'd Lock, whose .blame would throw,
+  // so we suppress it — the primary error already fires at the original site.
+  case class LockDeadCodeBlame(lock: Lock[_]) extends Blame[RefuteFailed] {
+    override def blame(error: RefuteFailed): Unit =
+      lock.blame match {
+        case _: PanicBlame => // synthesised lock (e.g. from Wait) — suppress
+        case _ => lock.blame.blame(LockCodeDead(lock))
+      }
+  }
+
+  // Fired when the state is dead after the complete unlock operation.
+  case class UnlockDeadCodeBlame(unlock: Unlock[_])
+      extends Blame[RefuteFailed] {
+    override def blame(error: RefuteFailed): Unit =
+      unlock.blame.blame(UnlockCodeDead(unlock))
+  }
+
 }
 
-case class EncodeIntrinsicLock[Pre <: Generation]() extends Rewriter[Pre] {
+case class EncodeIntrinsicLock[Pre <: Generation](
+    doDeadCodeCheck: Boolean = true
+) extends Rewriter[Pre] {
   import EncodeIntrinsicLock._
 
   val invariant: SuccessionMap[Class[Pre], InstancePredicate[Post]] =
@@ -112,7 +131,7 @@ case class EncodeIntrinsicLock[Pre <: Generation]() extends Rewriter[Pre] {
       case _ =>
     }
 
-    rewriteDefault(program)
+    super.dispatch(program)
   }
 
   def needsInvariant(cls: ByReferenceClass[Pre]): Boolean =
@@ -187,7 +206,7 @@ case class EncodeIntrinsicLock[Pre <: Generation]() extends Rewriter[Pre] {
             intrinsicLockInvariant = tt,
           ),
         )
-      case other => rewriteDefault(other)
+      case other => super.dispatch(other)
     }
 
   override def dispatch(e: Expr[Pre]): Expr[Post] = {
@@ -195,7 +214,7 @@ case class EncodeIntrinsicLock[Pre <: Generation]() extends Rewriter[Pre] {
     e match {
       case Held(obj) => Perm(PredicateLocation(getHeld(obj)), WritePerm())
       case c @ Committed(obj) => getCommitted(obj)(CommittedLockObjectNull(c))
-      case other => rewriteDefault(other)
+      case other => super.dispatch(other)
     }
   }
 
@@ -211,53 +230,109 @@ case class EncodeIntrinsicLock[Pre <: Generation]() extends Rewriter[Pre] {
 
       case lock @ Lock(obj) =>
         if (needsInvariant(obj))
-          Block(Seq(
-            Assert(getCommitted(obj)(LockLockObjectNull(lock)))(
-              NotCommittedAssertFailed(lock)
-            ),
-            Inhale(Perm(PredicateLocation(getInvariant(obj)), WritePerm())),
-            Unfold(ScaledPredicateApply(getInvariant(obj), WritePerm()))(
-              PanicBlame(
-                "Unfolding a predicate immediately after inhaling it should never fail."
-              )
-            ),
-            Inhale(Perm(PredicateLocation(getHeld(obj)), WritePerm())),
-          ))
+          Block(
+            Seq(
+              Assert(getCommitted(obj)(LockLockObjectNull(lock)))(
+                NotCommittedAssertFailed(lock)
+              ),
+              // Tagged "lockInv" so DetectDeadCode skips it: state is still live here,
+              // a check would be a no-op masking the authoritative one below.
+              {
+                implicit val o: Origin = LockInvariantOrigin(getClass(obj))
+                Inhale(Perm(PredicateLocation(getInvariant(obj)), WritePerm()))
+              },
+              // After unfold, a contradictory invariant (e.g. x>5 ** x<3) is dead here.
+              Unfold(ScaledPredicateApply(getInvariant(obj), WritePerm()))(
+                PanicBlame(
+                  "Unfolding a predicate immediately after inhaling it should never fail."
+                )
+              ),
+              // Tagged "lockHeld" so DetectDeadCode skips its generic appendCheck here.
+              {
+                implicit val o: Origin = HeldTokenOrigin(getClass(obj))
+                Inhale(Perm(PredicateLocation(getHeld(obj)), WritePerm()))
+              },
+            ) ++
+              (if (doDeadCodeCheck)
+                 Seq(
+                   // Distinct from CheckLockInvariantSatisfiability's isolated FramedProof,
+                   // which catches a universally-false invariant: this catches the invariant
+                   // contradicting the thread's own state even when satisfiable alone. Both
+                   // can fire together when the invariant is universally false.
+                   Refute(ff)(LockDeadCodeBlame(lock))
+                 )
+               else
+                 Nil)
+          )
         else
-          Block(Seq(
-            Assert(getCommitted(obj)(LockLockObjectNull(lock)))(
-              NotCommittedAssertFailed(lock)
-            ),
-            Inhale(Perm(PredicateLocation(getHeld(obj)), WritePerm())),
-          ))
+          Block(
+            Seq(
+              Assert(getCommitted(obj)(LockLockObjectNull(lock)))(
+                NotCommittedAssertFailed(lock)
+              ),
+              // No invariant to unfold, but the thread's own state (e.g. a contradictory
+              // precondition) can still be dead here.
+              {
+                implicit val o: Origin = HeldTokenOrigin(getClass(obj))
+                Inhale(Perm(PredicateLocation(getHeld(obj)), WritePerm()))
+              },
+            ) ++
+              (if (doDeadCodeCheck)
+                 Seq(Refute(ff)(LockDeadCodeBlame(lock)))
+               else
+                 Nil)
+          )
 
       case unlock @ Unlock(obj) =>
         if (needsInvariant(obj))
-          Block(Seq(
-            Fold(ScaledPredicateApply(getInvariant(obj), WritePerm()))(
-              UnlockInvariantFoldFailed(unlock)
-            ),
-            Exhale(Perm(PredicateLocation(getInvariant(obj)), WritePerm()))(
-              PanicBlame(
-                "Exhaling a predicate immediately after folding it should never fail."
-              )
-            ),
-            Exhale(Perm(PredicateLocation(getHeld(obj)), WritePerm()))(
-              UnlockHeldExhaleFailed(unlock)
-            ),
-            Assume(getCommitted(obj)(PanicBlame(
-              "Exhaling held predicate should imply != null"
-            ))),
-          ))
+          Block(
+            Seq(
+              Fold(ScaledPredicateApply(getInvariant(obj), WritePerm()))(
+                UnlockInvariantFoldFailed(unlock)
+              ),
+              Exhale(Perm(PredicateLocation(getInvariant(obj)), WritePerm()))(
+                PanicBlame(
+                  "Exhaling a predicate immediately after folding it should never fail."
+                )
+              ),
+              Exhale(Perm(PredicateLocation(getHeld(obj)), WritePerm()))(
+                UnlockHeldExhaleFailed(unlock)
+              ),
+            ) ++
+              (if (doDeadCodeCheck)
+                 Seq[Statement[Post]](
+                   // Fires UnlockCodeDead if releasing all resources leaves the state dead.
+                   Refute(ff)(UnlockDeadCodeBlame(unlock))
+                 )
+               else
+                 Nil) :+
+              // Tagged "lockCommitted" so DetectDeadCode skips it — the Refute above is
+              // the authoritative check.
+              {
+                implicit val o: Origin = CommittedOrigin(getClass(obj))
+                Assume(getCommitted(obj)(PanicBlame(
+                  "Exhaling held predicate should imply != null"
+                )))
+              }
+          )
         else
-          Block(Seq(
-            Exhale(Perm(PredicateLocation(getHeld(obj)), WritePerm()))(
+          Block(
+            Seq(Exhale(Perm(PredicateLocation(getHeld(obj)), WritePerm()))(
               UnlockHeldExhaleFailed(unlock)
-            ),
-            Assume(getCommitted(obj)(PanicBlame(
-              "Exhaling held predicate should imply != null"
-            ))),
-          ))
+            )) ++
+              (if (doDeadCodeCheck)
+                 Seq[Statement[Post]](
+                   // Still check: the locked region may have introduced a contradiction another way.
+                   Refute(ff)(UnlockDeadCodeBlame(unlock))
+                 )
+               else
+                 Nil) :+ {
+                implicit val o: Origin = CommittedOrigin(getClass(obj))
+                Assume(getCommitted(obj)(PanicBlame(
+                  "Exhaling held predicate should imply != null"
+                )))
+              }
+          )
 
       case wait @ Wait(obj) =>
         dispatch(Block(Seq(
@@ -288,7 +363,7 @@ case class EncodeIntrinsicLock[Pre <: Generation]() extends Rewriter[Pre] {
         else
           Assume(getCommitted(obj)(PanicBlame("?")))
 
-      case other => rewriteDefault(other)
+      case other => super.dispatch(other)
     }
   }
 }

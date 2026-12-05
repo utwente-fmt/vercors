@@ -1,0 +1,10 @@
+//:: cases TC_CB_1_LiteralFalse
+//:: tools silicon
+//:: verdict Fail
+
+// Branch condition is the literal false.
+void f(int x) {
+    if (false) {
+        x = x + 1; // dead: condition is literal false
+    }
+}

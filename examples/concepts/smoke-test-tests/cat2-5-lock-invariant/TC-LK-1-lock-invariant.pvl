@@ -1,0 +1,24 @@
+//:: cases TC_LK_1_LockInvariant
+//:: tools silicon
+//:: verdict Fail
+
+// Branch inside the locked region is dead under the lock invariant.
+lock_invariant Perm(val, write) ** val > 0;
+class C {
+    int val;
+
+    ensures committed(this);
+    constructor() {
+        val = 1;
+        commit this;
+    }
+
+    context committed(this);
+    void f() {
+        lock this; // assumes lock_invariant: val > 0
+        if (val < 0) {
+            return; // dead: lock invariant val > 0 contradicts val < 0
+        }
+        unlock this;
+    }
+}

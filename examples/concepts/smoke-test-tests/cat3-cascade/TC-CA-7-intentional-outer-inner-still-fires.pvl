@@ -1,0 +1,14 @@
+//:: cases TC_CA_7_IntentionalOuterInnerStillFires
+//:: tools silicon
+//:: verdict Fail
+
+// Intentional marker on the outer branch doesn't cover the inner one.
+requires x > 0;
+void f(int x) {
+    if (x > 5) {
+        assert false; // outer intentional — no outer deadBranch
+        if (x > 5) {  // inner dead — NOT suppressed; fires independently
+            x = x + 1;
+        }
+    }
+}

@@ -1,0 +1,18 @@
+//:: cases TC_LI_24_InvariantPermFunctionCallUnsat
+//:: tools silicon
+//:: verdict Fail
+
+// Invariant calls a function that's always false.
+
+class TC_LI_24_Node {
+    int value;
+}
+
+requires Perm(n.value, write);
+pure boolean impossiblePerm(TC_LI_24_Node n) = n.value > 0 && n.value < 0;
+
+requires Perm(x.value, write);
+void foo(TC_LI_24_Node x) {
+    loop_invariant impossiblePerm(x);
+    while (true) { }
+}
