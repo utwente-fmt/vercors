@@ -61,14 +61,23 @@ unfoldingExpr
  | iteExpr
  ;
 
+// iteExpr and implicationExpr are left-factored (`a tail?` instead of
+// `a op b | a`): alternatives sharing their whole first operand make ANTLR
+// rescan that operand at every expression level.
 iteExpr
- : implicationExpr '?' implicationExpr ':' iteExpr
- | implicationExpr
+ : implicationExpr iteExprTail?
+ ;
+
+iteExprTail
+ : '?' implicationExpr ':' iteExpr
  ;
 
 implicationExpr
- : orExpr valImpOp implicationExpr
- | orExpr
+ : orExpr implicationExprTail?
+ ;
+
+implicationExprTail
+ : valImpOp implicationExpr
  ;
 
 orExpr
