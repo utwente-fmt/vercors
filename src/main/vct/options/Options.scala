@@ -15,6 +15,13 @@ import scala.collection.mutable
 import scala.reflect.ClassTag
 
 case object Options {
+  /** A release build: a build of a commit with a version tag, without
+    * uncommitted changes.
+    */
+  def isReleaseBuild: Boolean =
+    BuildInfo.version != "9999.9.9-SNAPSHOT" &&
+      BuildInfo.gitHasChanges == "false"
+
   private val builder = OParser.builder[Options]
 
   def parser(hide: Boolean = true): OParser[Unit, Options] =
@@ -642,11 +649,13 @@ case class Options(
     * --debug-mode). By default the checks are skipped only in a release build:
     * a build of a commit with a version tag, without uncommitted changes.
     */
-  def isReleaseMode: Boolean =
-    releaseMode.getOrElse(
-      BuildInfo.version != "9999.9.9-SNAPSHOT" &&
-        BuildInfo.gitHasChanges == "false"
-    )
+  def isReleaseMode: Boolean = releaseMode.getOrElse(Options.isReleaseBuild)
+
+  /** Whether the internal consistency checks run only because this is not a
+    * release build, i.e. neither --release-mode nor --debug-mode was given.
+    */
+  def checksEnabledByDefault: Boolean =
+    releaseMode.isEmpty && !Options.isReleaseBuild
 
   def getParserDebugOptions: vct.parsers.debug.DebugOptions =
     vct.parsers.debug.DebugOptions(
