@@ -1,0 +1,34 @@
+//:: cases TC_LK_8_ValidProgramNegative
+//:: tools silicon
+//:: verdict Pass
+
+// Negative: a complete, valid concurrent counter class.
+lock_invariant Perm(count, write) ** count >= 0;
+class Counter {
+    int count;
+
+    ensures committed(this);
+    constructor() {
+        count = 0;
+        commit this;
+    }
+
+    context committed(this);
+    void increment() {
+        lock this;
+        // count >= 0 from invariant; count + 1 >= 1 >= 0 — invariant preserved.
+        count = count + 1;
+        unlock this;
+    }
+
+    context committed(this);
+    void decrement() {
+        lock this;
+        if (count > 0) {
+            // count > 0, so count - 1 >= 0 — invariant preserved.
+            count = count - 1;
+        }
+        // If count == 0 we do nothing; invariant trivially preserved.
+        unlock this;
+    }
+}

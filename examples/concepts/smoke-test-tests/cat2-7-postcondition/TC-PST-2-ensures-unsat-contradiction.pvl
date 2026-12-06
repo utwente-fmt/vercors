@@ -1,0 +1,7 @@
+//:: cases TC_PST_2_EnsuresUnsatContradiction
+//:: tools silicon
+//:: verdict Fail
+
+// \result > 0 && \result < 0 — no value satisfies both.
+ensures \result > 0 && \result < 0;
+int f(int x) { return 1; }

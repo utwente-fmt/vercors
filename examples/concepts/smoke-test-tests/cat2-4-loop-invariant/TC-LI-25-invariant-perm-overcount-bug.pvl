@@ -1,0 +1,18 @@
+//:: cases TC_LI_25_InvariantPermOvercountBug
+//:: tools silicon
+//:: verdict Pass
+
+// Regression guard against WD double-counting the same permission.
+
+class TC_LI_25_Node {
+    int value;
+}
+
+requires Perm(n.value, write);
+pure boolean isWritePos(TC_LI_25_Node n) = n.value > 0;
+
+requires false;
+void foo(TC_LI_25_Node x) {
+    loop_invariant Perm(x.value, write) ** isWritePos(x);
+    while (true) { }
+}

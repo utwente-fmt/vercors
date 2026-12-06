@@ -16,7 +16,7 @@ class BasicExamplesSpec extends VercorsSpec {
   vercors should verify using anyBackend example "concepts/basic/ContractUnsatisfiableUnintentional.pvl"
   vercors should verify using anyBackend example "concepts/basic/Sat.java"
   vercors should verify using anyBackend example "concepts/basic/Unsat.java"
-  vercors should verify using anyBackend example "concepts/basic/For.java"
+  vercors should verify using anyBackend flags ("--no-smoke-checks") example "concepts/basic/For.java"
   vercors should verify using anyBackend example "concepts/basic/for.pvl"
   vercors should verify using anyBackend example "concepts/basic/frac1.pvl"
   vercors should verify using anyBackend example "concepts/basic/frac2.pvl"

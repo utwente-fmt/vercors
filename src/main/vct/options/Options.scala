@@ -192,9 +192,29 @@ case object Options {
         .action((_, c) => c.copy(devAbruptExc = true)).text(
           "Encode all abrupt control flow using exception, even when not necessary"
         ),
-      opt[Unit]("dev-no-sat").maybeHidden()
-        .action((_, c) => c.copy(devCheckSat = false))
-        .text("Do not check the satisfiability of contracts in the input"),
+      opt[Unit]("no-smoke-checks").action((_, c) =>
+        c.copy(
+          smokeCheckContract = false,
+          detectDeadCode = false,
+          smokeCheckLoopInv = false,
+          smokeCheckLockInv = false,
+        )
+      ).text(
+        "Disable all smoke checks. Implies --no-{contract,loop-invariant,lock-invariant}-smoke-check and --no-dead-code-check"
+      ),
+      opt[Unit]("no-contract-smoke-check")
+        .action((_, c) => c.copy(smokeCheckContract = false))
+        .text("Do not check the satisfiability of contracts"),
+      opt[Unit]("no-dead-code-check")
+        .action((_, c) => c.copy(detectDeadCode = false)).text(
+          "Disable dead code detection. May improve performance, especially if the input contains many branches"
+        ),
+      opt[Unit]("no-loop-invariant-smoke-check")
+        .action((_, c) => c.copy(smokeCheckLoopInv = false))
+        .text("Do not check the satisfiability of loop invariants"),
+      opt[Unit]("no-lock-invariant-smoke-check")
+        .action((_, c) => c.copy(smokeCheckLockInv = false))
+        .text("Do not check the satisfiability of lock invariants"),
       opt[String]("dev-simplify-debug-in").unbounded().maybeHidden()
         .valueName("<declaration>").action((decl, c) =>
           c.copy(devSimplifyDebugIn = c.devSimplifyDebugIn :+ decl)
@@ -263,9 +283,15 @@ case object Options {
           "for longer than this timeout, the verification will timeout."
       ),
       opt[Unit]("dev-unsafe-optimization").maybeHidden().action((_, c) =>
-        c.copy(devUnsafeOptimization = true, devCheckSat = false)
+        c.copy(
+          devUnsafeOptimization = true,
+          smokeCheckContract = false,
+          detectDeadCode = false,
+          smokeCheckLoopInv = false,
+          smokeCheckLockInv = false,
+        )
       ).text(
-        "Optimizes runtime at the cost of progress logging and readability of error messages. Implies --dev-no-sat. Skips the typecheck after every transformation pass and the check that the generated silver program reparses to the same AST."
+        "Optimizes runtime at the cost of progress logging and readability of error messages. Implies --no-smoke-checks. Skips the typecheck after every transformation pass and the check that the generated silver program reparses to the same AST."
       ),
       opt[Unit]("dev-time-backend").maybeHidden()
         .action((_, c) => c.copy(devTimeBackend = true))
@@ -440,6 +466,7 @@ case object Options {
           .action((path, c) => c.copy(compileOutput = Some(path)))
           .text("Output Java file")
       ),
+      note(""),
       note("Isar mode"),
       opt[Unit]("isar").action((_, c) => c.copy(mode = Mode.Isar))
         .text("Translates ADTs to Isar.").children(
@@ -544,12 +571,15 @@ case class Options(
     targetString: Option[String] = None,
     opaqueBitwiseOperators: Boolean = false,
     checkIntegerBounds: Boolean = false,
+    smokeCheckContract: Boolean = true,
+    detectDeadCode: Boolean = true,
+    smokeCheckLoopInv: Boolean = true,
+    smokeCheckLockInv: Boolean = true,
 
     // Verify options - hidden
     devParserReportAmbiguities: Boolean = false,
     devParserReportContextSensitivities: Boolean = false,
     devAbruptExc: Boolean = false,
-    devCheckSat: Boolean = true,
     devSimplifyDebugIn: Seq[String] = Nil,
     devSimplifyDebugMatch: Boolean = false,
     devSimplifyDebugMatchShort: Boolean = true,

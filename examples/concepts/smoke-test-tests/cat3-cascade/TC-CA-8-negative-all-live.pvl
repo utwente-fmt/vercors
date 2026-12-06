@@ -1,0 +1,19 @@
+//:: cases TC_CA_8_NegativeAllLive
+//:: tools silicon
+//:: verdict Pass
+
+// Negative: all branches live — confirms the cascade tests aren't vacuous.
+requires x > 0;
+void f(int x) {
+    if (x > 5) {    // live: x could be 6,7,...
+        x = x - 1;
+    }
+    if (x < 100) {  // live: x > 0 allows x < 100
+        x = x + 1;
+    }
+    if (x > 0) {    // live: matches precondition
+        if (x < 50) { // live: x could be 1..49
+            x = x + 2;
+        }
+    }
+}
