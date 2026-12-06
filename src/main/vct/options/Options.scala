@@ -15,6 +15,7 @@ import scala.collection.mutable
 import scala.reflect.ClassTag
 
 case object Options {
+
   /** A release build: a build of a commit with a version tag, without
     * uncommitted changes.
     */
