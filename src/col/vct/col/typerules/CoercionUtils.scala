@@ -72,7 +72,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
 
   // Coercions are looked up in three steps: firstCoercions (the rules that come before everything
   // else), then the rules for the specific source type (the source type dispatches, with one virtual call
-  // through the generated TypeCoercionVisitor, to its method below), then postCoercions (the rules that
+  // through the generated TypeCoercionVisitor, to its method below), then lastCoercions (the rules that
   // apply to every source type). Each step returns null when none of its rules match.
   def getAnyCoercion[G](
       source: Type[G],
@@ -84,7 +84,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
     val specific = source.anyCoercionVisit(this, target)
     if (specific ne null)
       return specific
-    postCoercions(source, target)
+    lastCoercions(source, target)
   }
 
   private def firstCoercions[G](
@@ -93,114 +93,140 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   ): Option[Coercion[G]] =
     Some((source, target) match {
       case (_, _: TNotAValue[_]) => return None
-      case (_ : TNotAValue[_], _) => return None
       case (source, target) if source == target =>
         return Some(CoerceIdentity(source))
       case (TNothing(), _) => CoerceNothingSomething(target)
-      case (_, TAny()) => CoerceSomethingAny(source)
+      case (_, TAny()) if !source.isInstanceOf[TNotAValue[_]] =>
+        CoerceSomethingAny(source)
       case _ => return null
     })
 
-  // The rules that apply to every source type, and the type-specific rules with an unrestricted target
-  // that came between them; they stay in their original order. The last rule matches everything.
-  private def postCoercions[G](
+  // The rules that apply to every source type. The last one matches everything.
+  private def lastCoercions[G](
       source: Type[G],
       target: Type[G],
   ): Option[Coercion[G]] =
     Some((source, target) match {
-      case (source, TUnique(target, ti)) =>
-        if (source == target) { CoerceToUnique(target, ti) }
-        else {
-          val inner = getAnyCoercion(source, target).getOrElse(return None)
-          CoercionSequence(Seq(inner, CoerceToUnique(target, ti)))
-        }
-      case (t: CTStructUnique[G], s)
-          if C.stripUniqueType(t) == C.stripUniqueType(s) =>
-        CoerceBetweenUniqueStruct(t, s)
+      case (source, TUnique(inner, unique)) =>
+        return uniqueCoercion(inner, unique, source, toUnique = true)
       case (t, s: CTStructUnique[G])
           if C.stripUniqueType(t) == C.stripUniqueType(s) =>
         CoerceBetweenUniqueStruct(t, s)
-      case (source, TConst(target)) =>
-        if (source == target) {
-          source match {
-            case _: TRef[G] => return None
-            case _: PrimitiveType[G] =>
-            case _: CompositeType[G] =>
-            case _ => return None
-          }
-          CoerceToConst(target)
-        } else {
-          val inner = getAnyCoercion(source, target).getOrElse(return None)
-          CoercionSequence(Seq(inner, CoerceToConst(target)))
-        }
-      case (TConst(source), target) =>
-        if (source == target) {
-          source match {
-            case _: TRef[G] => return None
-            case _: PrimitiveType[G] =>
-            case _: CompositeType[G] =>
-            case _ => return None
-          }
-          CoerceFromConst(source)
-        } else {
-          val inner = getAnyCoercion(source, target).getOrElse(return None)
-          CoercionSequence(Seq(CoerceFromConst(source), inner))
-        }
+      case (source, TConst(inner)) =>
+        return constCoercion(inner, source, toConst = true)
       case (_, TAnyValue()) => CoerceSomethingAnyValue(source)
-      case (source @ TUnion(ts), target) =>
-        CoerceJoinUnion(
-          ts.map(getAnyCoercion(_, target)).map {
-            case Some(coercion) => coercion
-            case None => return None
-          },
-          source.types,
-          target,
-        )
-      case (source, target @ TUnion(ts)) =>
-        return ts.map(getAnyCoercion(source, _)).zipWithIndex
-          .collectFirst { case (Some(coercion), index) =>
-            CoerceSelectUnion(coercion, source, target.types, index)
-          }
-      case (source @ CPrimitiveType(specs), target) =>
-        specs.collectFirst { case spec: CSpecificationType[G] => spec } match {
-          case Some(CSpecificationType(t)) =>
-            CoercionSequence(Seq(
-              CoerceCPrimitiveToCol(source, t),
-              getAnyCoercion(t, target).getOrElse(return None),
-            ))
-          case None => return None
-        }
-      case (source, target @ CPrimitiveType(specs)) =>
-        specs.collectFirst { case spec: CSpecificationType[G] => spec } match {
-          case Some(CSpecificationType(t)) =>
-            CoercionSequence(Seq(
-              getAnyCoercion(source, t).getOrElse(return None),
-              CoerceColToCPrimitive(t, target),
-            ))
-          case None => return None
-        }
-      case (source @ CPPPrimitiveType(specs), target) =>
-        specs
-          .collectFirst { case spec: CPPSpecificationType[G] => spec } match {
-          case Some(CPPSpecificationType(t)) =>
-            CoercionSequence(Seq(
-              CoerceCPPPrimitiveToCol(source, t),
-              getAnyCoercion(t, target).getOrElse(return None),
-            ))
-          case None => return None
-        }
-      case (source, target @ CPPPrimitiveType(specs)) =>
-        specs
-          .collectFirst { case spec: CPPSpecificationType[G] => spec } match {
-          case Some(CPPSpecificationType(t)) =>
-            CoercionSequence(Seq(
-              getAnyCoercion(source, t).getOrElse(return None),
-              CoerceColToCPPPrimitive(t, target),
-            ))
-          case None => return None
-        }
+      case (source, target: TUnion[G]) =>
+        return unionCoercion(target, source, toUnion = true)
+      case (source, target: CPrimitiveType[G]) =>
+        return cPrimitiveCoercion(target, source, toPrimitive = true)
+      case (source, target: CPPPrimitiveType[G]) =>
+        return cppPrimitiveCoercion(target, source, toPrimitive = true)
       case (_, _) => return None
     })
+
+  // Coercions to and from a type that wraps another (unique, const, union, C/C++ primitive): one
+  // method per wrapper, where `to...` says whether the wrapper is the target (true) or the source.
+
+  /** The coercion between `other` and `inner` (in the direction given by toWrapper), followed or
+    * preceded by `step`, the coercion that adds or removes the wrapper.
+    */
+  private def throughWrapper[G](
+      inner: Type[G],
+      other: Type[G],
+      step: Coercion[G],
+      toWrapper: Boolean,
+  ): Option[Coercion[G]] =
+    if (inner == other)
+      Some(step)
+    else if (toWrapper)
+      getAnyCoercion(other, inner).map(c => CoercionSequence(Seq(c, step)))
+    else
+      getAnyCoercion(inner, other).map(c => CoercionSequence(Seq(step, c)))
+
+  private def uniqueCoercion[G](
+      inner: Type[G],
+      unique: BigInt,
+      other: Type[G],
+      toUnique: Boolean,
+  ): Option[Coercion[G]] =
+    throughWrapper(
+      inner,
+      other,
+      if (toUnique) CoerceToUnique(inner, unique) else CoerceFromUnique(inner, unique),
+      toUnique,
+    )
+
+  private def constCoercion[G](
+      inner: Type[G],
+      other: Type[G],
+      toConst: Boolean,
+  ): Option[Coercion[G]] = {
+    if (inner == other)
+      inner match {
+        case _: TRef[G] => return None
+        case _: PrimitiveType[G] =>
+        case _: CompositeType[G] =>
+        case _ => return None
+      }
+    throughWrapper(
+      inner,
+      other,
+      if (toConst) CoerceToConst(inner) else CoerceFromConst(inner),
+      toConst,
+    )
+  }
+
+  private def unionCoercion[G](
+      union: TUnion[G],
+      other: Type[G],
+      toUnion: Boolean,
+  ): Option[Coercion[G]] =
+    if (toUnion)
+      union.types.map(getAnyCoercion(other, _)).zipWithIndex.collectFirst {
+        case (Some(coercion), index) =>
+          CoerceSelectUnion(coercion, other, union.types, index)
+      }
+    else
+      Some(CoerceJoinUnion(
+        union.types.map(getAnyCoercion(_, other)).map {
+          case Some(coercion) => coercion
+          case None => return None
+        },
+        union.types,
+        other,
+      ))
+
+  private def cPrimitiveCoercion[G](
+      primitive: CPrimitiveType[G],
+      other: Type[G],
+      toPrimitive: Boolean,
+  ): Option[Coercion[G]] =
+    primitive.specifiers.collectFirst { case spec: CSpecificationType[G] => spec } match {
+      case Some(CSpecificationType(t)) =>
+        if (toPrimitive)
+          getAnyCoercion(other, t)
+            .map(c => CoercionSequence(Seq(c, CoerceColToCPrimitive(t, primitive))))
+        else
+          getAnyCoercion(t, other)
+            .map(c => CoercionSequence(Seq(CoerceCPrimitiveToCol(primitive, t), c)))
+      case None => None
+    }
+
+  private def cppPrimitiveCoercion[G](
+      primitive: CPPPrimitiveType[G],
+      other: Type[G],
+      toPrimitive: Boolean,
+  ): Option[Coercion[G]] =
+    primitive.specifiers.collectFirst { case spec: CPPSpecificationType[G] => spec } match {
+      case Some(CPPSpecificationType(t)) =>
+        if (toPrimitive)
+          getAnyCoercion(other, t)
+            .map(c => CoercionSequence(Seq(c, CoerceColToCPPPrimitive(t, primitive))))
+        else
+          getAnyCoercion(t, other)
+            .map(c => CoercionSequence(Seq(CoerceCPPPrimitiveToCol(primitive, t), c)))
+      case None => None
+    }
 
   // Rules for one source type are written directly in the method for that type; rules that apply to
   // several source types are the methods below, called from those types' methods.
@@ -297,6 +323,24 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
       case _ => return null
     })
 
+  private def anyCoercionRule76[G](
+      source: Type[G],
+      target: Type[G],
+  ): Option[Coercion[G]] =
+    Some((source, target) match {
+      case (source: FloatType[G], TRational()) => CoerceFloatRat(source)
+      case _ => return null
+    })
+
+  private def anyCoercionRule98[G](
+      source: Type[G],
+      target: Type[G],
+  ): Option[Coercion[G]] =
+    Some((source, target) match {
+      case (_: IntType[G], TRational()) => CoerceIntRat()
+      case _ => return null
+    })
+
   private def anyCoercionRule99[G](
       source: Type[G],
       target: Type[G],
@@ -355,7 +399,13 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   override def anyCoercionFromTUnion[G](
       source: TUnion[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+  ): Option[Coercion[G]] = {
+    Some((source, target) match {
+      case (source: TUnion[G], target) =>
+        return unionCoercion(source, target, toUnion = false)
+      case _ => return null
+    })
+  }
 
   override def anyCoercionFromTArray[G](
       source: TArray[G],
@@ -483,6 +533,8 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
     Some((source, target) match {
       case (TConst(source), TConst(target)) =>
         getAnyCoercion(source, target).getOrElse(return None)
+      case (TConst(inner), target) =>
+        return constCoercion(inner, target, toConst = false)
       case _ => return null
     })
   }
@@ -496,12 +548,8 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
         val coercion = getAnyCoercion(source, target).getOrElse(return None)
         if (si == ti) { coercion }
         else { CoerceBetweenUnique(si, ti, coercion) }
-      case (TUnique(source, si), target) =>
-        if (source == target) { CoerceFromUnique(source, si) }
-        else {
-          val inner = getAnyCoercion(source, target).getOrElse(return None)
-          CoercionSequence(Seq(CoerceFromUnique(source, si), inner))
-        }
+      case (TUnique(inner, unique), target) =>
+        return uniqueCoercion(inner, unique, target, toUnique = false)
       case _ => return null
     })
   }
@@ -509,7 +557,14 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   override def anyCoercionFromCTStructUnique[G](
       source: CTStructUnique[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+  ): Option[Coercion[G]] = {
+    Some((source, target) match {
+      case (t: CTStructUnique[G], s)
+          if C.stripUniqueType(t) == C.stripUniqueType(s) =>
+        CoerceBetweenUniqueStruct(t, s)
+      case _ => return null
+    })
+  }
 
   override def anyCoercionFromTPointer[G](
       source: TPointer[G],
@@ -782,8 +837,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   ): Option[Coercion[G]] = {
     var r: Option[Coercion[G]] = null
     Some((source, target) match {
-      case _ if { r = anyCoercionRule112(source, target); r ne null } =>
-        return r
+      case _ if { r = anyCoercionRule112(source, target); r ne null } => return r
       case _ => return null
     })
   }
@@ -877,7 +931,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
     var r: Option[Coercion[G]] = null
     Some((source, target) match {
       case (TInt(), LLVMTInt(_)) => CoerceIdentity(target)
-      case (_: IntType[G], TRational()) => CoerceIntRat()
+      case _ if { r = anyCoercionRule98(source, target); r ne null } => return r
       case _ => return null
     })
   }
@@ -889,7 +943,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
     var r: Option[Coercion[G]] = null
     Some((source, target) match {
       case (TCheckedInt(_, _), TInt()) => CoerceCheckedIntInt()
-      case (_: IntType[G], TRational()) => CoerceIntRat()
+      case _ if { r = anyCoercionRule98(source, target); r ne null } => return r
       case _ => return null
     })
   }
@@ -914,7 +968,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
         CoerceUnboundInt(source, target)
       case (source: TBoundedInt[G], TRational()) =>
         CoercionSequence(Seq(CoerceUnboundInt(source, TInt()), CoerceIntRat()))
-      case (_: IntType[G], TRational()) => CoerceIntRat()
+      case _ if { r = anyCoercionRule98(source, target); r ne null } => return r
       case _ => return null
     })
   }
@@ -925,7 +979,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   ): Option[Coercion[G]] = {
     var r: Option[Coercion[G]] = null
     Some((source, target) match {
-      case (source: FloatType[G], TRational()) => CoerceFloatRat(source)
+      case _ if { r = anyCoercionRule76(source, target); r ne null } => return r
       case (
             source @ TFloat(exponentL, mantissaL),
             target @ TFloat(exponentR, mantissaR),
@@ -988,10 +1042,8 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
     var r: Option[Coercion[G]] = null
     Some((source, target) match {
       case _ if { r = anyCoercionRule99(source, target); r ne null } => return r
-      case _ if { r = anyCoercionRule101(source, target); r ne null } =>
-        return r
-      case _ if { r = anyCoercionRule102(source, target); r ne null } =>
-        return r
+      case _ if { r = anyCoercionRule101(source, target); r ne null } => return r
+      case _ if { r = anyCoercionRule102(source, target); r ne null } => return r
       case _ => return null
     })
   }
@@ -1003,10 +1055,8 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
     var r: Option[Coercion[G]] = null
     Some((source, target) match {
       case _ if { r = anyCoercionRule99(source, target); r ne null } => return r
-      case _ if { r = anyCoercionRule101(source, target); r ne null } =>
-        return r
-      case _ if { r = anyCoercionRule102(source, target); r ne null } =>
-        return r
+      case _ if { r = anyCoercionRule101(source, target); r ne null } => return r
+      case _ if { r = anyCoercionRule102(source, target); r ne null } => return r
       case _ => return null
     })
   }
@@ -1021,10 +1071,8 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
       case (source: TClassUnique[G], target: TClass[G])
           if source.cls == target.cls =>
         CoerceBetweenUniqueClass(source, target)
-      case _ if { r = anyCoercionRule101(source, target); r ne null } =>
-        return r
-      case _ if { r = anyCoercionRule102(source, target); r ne null } =>
-        return r
+      case _ if { r = anyCoercionRule101(source, target); r ne null } => return r
+      case _ if { r = anyCoercionRule102(source, target); r ne null } => return r
       case (source: TClassUnique[G], TAnyClass()) =>
         CoerceClassAnyClass(source.cls, Seq())
       case _ => return null
@@ -1099,7 +1147,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
     Some((source, target) match {
       case (TCInt(), TInt()) => CoerceCIntInt(source)
       case (l @ TCInt(), TBool()) => CoerceCIntBool()
-      case (_: IntType[G], TRational()) => CoerceIntRat()
+      case _ if { r = anyCoercionRule98(source, target); r ne null } => return r
       case (TCInt(), target @ TCFloat(_, _)) => CoerceCIntCFloat(target)
       case (TCInt(), target @ TFloat(exponent, mantissa)) =>
         val coercedCFloat = TCFloat[G](exponent, mantissa)
@@ -1117,7 +1165,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   ): Option[Coercion[G]] = {
     var r: Option[Coercion[G]] = null
     Some((source, target) match {
-      case (source: FloatType[G], TRational()) => CoerceFloatRat(source)
+      case _ if { r = anyCoercionRule76(source, target); r ne null } => return r
       case (
             source @ TCFloat(exponentL, mantissaL),
             target @ TCFloat(exponentR, mantissaR),
@@ -1156,7 +1204,13 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   override def anyCoercionFromCPrimitiveType[G](
       source: CPrimitiveType[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+  ): Option[Coercion[G]] = {
+    Some((source, target) match {
+      case (source: CPrimitiveType[G], target) =>
+        return cPrimitiveCoercion(source, target, toPrimitive = false)
+      case _ => return null
+    })
+  }
 
   override def anyCoercionFromCTPointer[G](
       source: CTPointer[G],
@@ -1180,8 +1234,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   ): Option[Coercion[G]] = {
     var r: Option[Coercion[G]] = null
     Some((source, target) match {
-      case _ if { r = anyCoercionRule112(source, target); r ne null } =>
-        return r
+      case _ if { r = anyCoercionRule112(source, target); r ne null } => return r
       case _ => return null
     })
   }
@@ -1247,7 +1300,13 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   override def anyCoercionFromCPPPrimitiveType[G](
       source: CPPPrimitiveType[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+  ): Option[Coercion[G]] = {
+    Some((source, target) match {
+      case (source: CPPPrimitiveType[G], target) =>
+        return cppPrimitiveCoercion(source, target, toPrimitive = false)
+      case _ => return null
+    })
+  }
 
   override def anyCoercionFromCPPTArray[G](
       source: CPPTArray[G],
@@ -1364,7 +1423,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
     Some((source, target) match {
       case (LLVMTInt(_), TInt()) => CoerceLLVMIntInt()
       case (LLVMTInt(_), TBool()) => CoerceLLVMIntBool()
-      case (_: IntType[G], TRational()) => CoerceIntRat()
+      case _ if { r = anyCoercionRule98(source, target); r ne null } => return r
       case _ => return null
     })
   }
@@ -1375,7 +1434,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   ): Option[Coercion[G]] = {
     var r: Option[Coercion[G]] = null
     Some((source, target) match {
-      case (source: FloatType[G], TRational()) => CoerceFloatRat(source)
+      case _ if { r = anyCoercionRule76(source, target); r ne null } => return r
       case (l @ LLVMTFloat(_), TFloat(mantissa, exponent))
           if l.mantissa == mantissa && l.exponent == exponent =>
         CoerceIdentity(target)
