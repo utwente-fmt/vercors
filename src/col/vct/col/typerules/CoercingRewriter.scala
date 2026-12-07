@@ -19,8 +19,24 @@ case class NopCoercingRewriter[Pre <: Generation]()
   ): Expr[Post] = e
 }
 
+/** Set -Dvct.coercionStackTraces=true to get stack traces for CoercionErrors
+  * (e.g. when one escapes as an internal error).
+  */
+object CoercionStackTraces {
+  val enabled: Boolean = java.lang.Boolean.getBoolean("vct.coercionStackTraces")
+}
+
 case object CoercingRewriter {
   sealed trait CoercionError extends SystemError {
+    // CoercionErrors are thrown and caught very often while trying alternative
+    // coercions (firstOk), at very deep stacks: capturing the stack trace was
+    // most of their cost.
+    override def fillInStackTrace(): Throwable =
+      if (CoercionStackTraces.enabled)
+        super.fillInStackTrace()
+      else
+        this
+
     override def text: String =
       messageContext(
         "Internal type error: CoercionErrors must not bubble. " +
