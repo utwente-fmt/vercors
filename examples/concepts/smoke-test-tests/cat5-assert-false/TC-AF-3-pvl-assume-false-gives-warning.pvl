@@ -1,0 +1,10 @@
+//:: cases TC_AF_3_PvlAssumeFalseGivesWarning
+//:: tools silicon
+//:: verdict Fail
+
+// assume false warns but, unlike assert false, doesn't cut off the block.
+void f(int x) {
+    x = x + 1;
+    assume false;        // DeadBranch warning emitted
+    x = x + 2;          // assignment — no Refute check placed
+}

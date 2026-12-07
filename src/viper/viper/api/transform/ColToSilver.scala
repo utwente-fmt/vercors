@@ -14,6 +14,7 @@ import viper.silver.plugin.standard.termination.{
   DecreasesTuple,
   DecreasesWildcard,
 }
+import viper.silver.plugin.standard.refute.Refute
 import viper.silver.{ast => silver}
 
 import scala.collection.immutable.ListMap
@@ -38,10 +39,14 @@ case class ColToSilver(program: col.Program[_]) {
   val predicates: ArrayBuffer[silver.Predicate] = ArrayBuffer()
   val methods: ArrayBuffer[silver.Method] = ArrayBuffer()
 
-  val nameStack
-      : mutable.Stack[mutable.Map[col.Declaration[_], (String, BigInt)]] =
-    mutable.Stack()
-  var names: mutable.Map[col.Declaration[_], (String, BigInt)] = mutable.Map()
+  // The names in scope are kept in immutable maps, so that entering a scope
+  // (push) is O(1) instead of copying every name. usedNames is the set of
+  // values of `names`, so that finding a free name does not scan all names.
+  val nameStack: mutable.Stack[
+    (Map[col.Declaration[_], (String, BigInt)], Set[(String, BigInt)])
+  ] = mutable.Stack()
+  var names: Map[col.Declaration[_], (String, BigInt)] = Map.empty
+  var usedNames: Set[(String, BigInt)] = Set.empty
   val currentPredicatePath: ScopedStack[Seq[AccountedDirection]] = ScopedStack()
   val currentInvariant: ScopedStack[col.LoopInvariant[_]] = ScopedStack()
   val currentStarall: ScopedStack[col.Starall[_]] = ScopedStack()
@@ -61,11 +66,17 @@ case class ColToSilver(program: col.Program[_]) {
 
   def ??(node: col.Node[_]): Nothing = throw NotSupported(node)
 
-  def push(): Unit = nameStack.push(names.clone())
-  def pop(): Unit = names = nameStack.pop()
+  def push(): Unit = nameStack.push((names, usedNames))
+  def pop(): Unit = {
+    val (n, u) = nameStack.pop()
+    names = n
+    usedNames = u
+  }
+
+  private val nameIndexPattern = "^(.*?)([1-9][0-9]*)?$".r
 
   def unpackName(name: String): (String, BigInt) = {
-    val m = "^(.*?)([1-9][0-9]*)?$".r.findFirstMatchIn(name).get
+    val m = nameIndexPattern.findFirstMatchIn(name).get
     m.subgroups match {
       case Seq(prefix, null) =>
         // subgroups returns _all_ capturing groups, putting null for those that were not matched
@@ -115,10 +126,11 @@ case class ColToSilver(program: col.Program[_]) {
         sanitize(nameF(decl.o.getPreferredNameOrElse()))
       )
       while (
-        names.values.exists(_ == (name, index)) ||
+        usedNames.contains((name, index)) ||
         silver.utility.Consistency.reservedNames.contains(packName(name, index))
       ) { index += 1 }
-      names(decl) = (name, index)
+      names = names.updated(decl, (name, index))
+      usedNames = usedNames + ((name, index))
       packName(name, index)
     }
 
@@ -453,8 +465,8 @@ case class ColToSilver(program: col.Program[_]) {
           currentStarall.having(starall) {
             val newBindings = bindings.map(variable)
             val newTriggers = inTriggers.having(()) { triggers.map(trigger) }
-            val foralls: Seq[silver.Forall] = silver.utility
-              .QuantifiedPermissions.desugarSourceQuantifiedPermissionSyntax(
+            val foralls: Seq[silver.Exp] = silver.utility.QuantifiedPermissions
+              .desugarSourceQuantifiedPermissionSyntax(
                 silver.Forall(newBindings, newTriggers, exp(body))(
                   pos = pos(e),
                   info = expInfo(e),
@@ -874,6 +886,8 @@ case class ColToSilver(program: col.Program[_]) {
         silver.Exhale(exp(res))(pos = pos(s), info = NodeInfo(s))
       case col.Assert(assn) =>
         silver.Assert(exp(assn))(pos = pos(s), info = NodeInfo(s))
+      case col.Refute(assn) =>
+        Refute(exp(assn))(pos = pos(s), info = NodeInfo(s))
       case col.Inhale(res) =>
         silver.Inhale(exp(res))(pos = pos(s), info = NodeInfo(s))
       case col.Assume(assn) =>

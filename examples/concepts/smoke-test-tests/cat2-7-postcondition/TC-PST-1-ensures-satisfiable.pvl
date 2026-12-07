@@ -1,0 +1,9 @@
+//:: cases TC_PST_1_EnsuresSatisfiable
+//:: tools silicon
+//:: verdict Pass
+
+// Postcondition is satisfiable on its own.
+ensures \result > 0;
+int f(int x) {
+    return 1;
+}

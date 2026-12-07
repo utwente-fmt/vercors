@@ -27,11 +27,15 @@ import vct.options.types.{Backend, PathOrStd}
 import vct.parsers.debug.DebugOptions
 import vct.resources.Resources
 import vct.result.VerificationError.SystemError
+import vct.col.rewrite._
 import vct.rewrite.adt.{EncodeBitVectors, ImportSetCompat}
 import vct.rewrite.{
   CTypeConversions,
+  CheckInvariantSatisfiability,
+  CheckLockInvariantSatisfiability,
   ColToIsar,
   CollectLocalDeclarations,
+  DetectDeadCode,
   DisambiguateLocation,
   DisambiguatePredicateExpression,
   EncodeAssuming,
@@ -178,7 +182,10 @@ object Transformation extends LazyLogging {
             .map(simplifierFor(_, options)),
           simplifyAfterRelations = options.simplifyPathsAfterRelations
             .map(simplifierFor(_, options)),
-          checkSat = options.devCheckSat,
+          checkContract = options.smokeCheckContract,
+          detectDead = options.detectDeadCode,
+          checkLoopInvSat = options.smokeCheckLoopInv,
+          checkLockInvSat = options.smokeCheckLockInv,
           inferHeapContextIntoFrame = options.inferHeapContextIntoFrame,
           bipResults = bipResults,
           splitVerificationByProcedure =
@@ -346,7 +353,7 @@ class Transformation(
   * @param simplifyAfterRelations
   *   The list of passes to execute at the appropriate point for simplification,
   *   just after quantified integer relations are simplified.
-  * @param checkSat
+  * @param checkContract
   *   Check that non-trivial contracts are satisfiable.
   * @param splitVerificationByProcedure
   *   Splits verification into one task per procedure body.
@@ -369,7 +376,10 @@ case class SilverTransformation(
       .map(Transformation.simplifierFor(_, Options())),
     inferHeapContextIntoFrame: Boolean = true,
     bipResults: BIP.VerificationResults,
-    checkSat: Boolean = true,
+    checkContract: Boolean = true,
+    detectDead: Boolean = true,
+    checkLoopInvSat: Boolean = true,
+    checkLockInvSat: Boolean = true,
     splitVerificationByProcedure: Boolean = false,
     override val optimizeUnsafe: Boolean = false,
     generatePermissions: Boolean = false,
@@ -446,14 +456,25 @@ case class SilverTransformation(
         GivenYieldsToArgs,
         CheckProcessAlgebra,
         EncodeCurrentThread,
-        EncodeIntrinsicLock,
+        CheckLockInvariantSatisfiability
+          .withArg(
+            checkLockInvSat
+          ), // before EncodeIntrinsicLock so intrinsicLockInvariant still exists on the class
+        EncodeIntrinsicLock.withArg(detectDead),
         EncodeForkJoin,
         EncodeSuchThatAssign,
         // PureMethodsToFunctions should be before InlineApplicables since InlineApplicables treats functions and methods differently
         PureMethodsToFunctions,
         InlineApplicables,
         InlineTrivialLets,
-        RefuteToInvertedAssert,
+        DetectDeadCode
+          .withArg(
+            detectDead
+          ), // before ParBlockEncoder so ParBlock/ParAtomic still exist
+        CheckInvariantSatisfiability
+          .withArg(
+            checkLoopInvSat
+          ), // before EncodeExtract (encodes Extract+FramedProof) and before EncodeProofHelpers (encodes FramedProof); also before ParBlockEncoder so ParInvariant still exists
         ExplicitResourceValues,
         EncodeResourceValues,
         EncodeAssuming,
@@ -500,7 +521,7 @@ case class SilverTransformation(
         // No more classes
         ClassToRef,
         HeapVariableToRef,
-        CheckContractSatisfiability.withArg(checkSat),
+        CheckContractSatisfiability.withArg(checkContract),
         DesugarCollectionOperators,
         EncodeNdIndex,
         EncodeBitVectors.withArg(opaqueBitwiseOperators),

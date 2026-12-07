@@ -553,6 +553,15 @@ case class LoopTerminationMeasureFailed(node: DecreasesClause[_])
   override def inlineDescWithSource(source: String): String =
     s"Loop may not terminate, since ${node.o.inlineContextText} may be unbounded or nondecreasing"
 }
+// from CheckInvariantSatisfiability (loop case)
+case class LoopInvariantUnsatisfiable(node: LoopInvariant[_])
+    extends LoopInvariantFailure with NodeVerificationFailure {
+  override def code: String = "invariantUnsatisfiable"
+  override def descInContext: String =
+    "This loop invariant may be unsatisfiable (equivalent to false)."
+  override def inlineDescWithSource(source: String): String =
+    s"Loop invariant `$source` may be unsatisfiable."
+}
 case class ReceiverNotInjective(quantifier: Starall[_], resource: Expr[_])
     extends VerificationFailure with AnyStarError {
   override def code: String = "notInjective"
@@ -982,6 +991,16 @@ case class ParInvariantNotEstablished(
   override def inlineDescWithSource(node: String, failure: String): String =
     s"`$node` may not be established, since $failure."
 }
+// from CheckInvariantSatisfiability (par case); anchored via ContractedFailure since
+// ParInvariant's blame slot only accepts ParInvariantNotEstablished.
+case class ParInvariantUnsatisfiable(node: ParInvariant[_])
+    extends NodeVerificationFailure with ContractedFailure {
+  override def code: String = "parInvariantUnsatisfiable"
+  override def descInContext: String =
+    "This parallel invariant may be unsatisfiable (equivalent to false)."
+  override def inlineDescWithSource(source: String): String =
+    s"Parallel invariant `$source` may be unsatisfiable."
+}
 case class ParInvariantNotMaintained(
     failure: ContractFailure,
     node: ParAtomic[_],
@@ -1367,6 +1386,29 @@ case class LockNotCommitted(node: Lock[_])
   override def inlineDescWithSource(source: String): String =
     s"Lock target in `$source` may not yet have committed the lock invariant."
 }
+// from CheckLockInvariantSatisfiability; multi-trait so it reports via lock/unlock
+// sites or, when checked independently of any site, via any ContractApplicable.
+case class LockInvariantUnsatisfiable(node: Node[_])
+    extends NodeVerificationFailure
+    with LockFailure
+    with UnlockFailure
+    with ContractedFailure {
+  override def code: String = "lockInvariantUnsatisfiable"
+  override def descInContext: String =
+    "The lock invariant may be unsatisfiable (equivalent to false)"
+  override def inlineDescWithSource(source: String): String =
+    s"Lock invariant of `$source` may be unsatisfiable."
+}
+// from EncodeIntrinsicLock's per-site dead-code check (not DetectDeadCode itself):
+// a satisfiable lock invariant can still make a specific lock site unreachable.
+case class LockCodeDead(node: Lock[_])
+    extends NodeVerificationFailure with LockFailure {
+  override def code: String = "lockDead"
+  override def descInContext: String =
+    "Code after this lock statement may be unreachable"
+  override def inlineDescWithSource(source: String): String =
+    s"Code after `$source` may be unreachable."
+}
 
 sealed trait UnlockFailure extends LockRegionFailure
 case class UnlockInvariantFailed(node: Unlock[_], failure: ContractFailure)
@@ -1384,6 +1426,15 @@ case class LockTokenNotHeld(node: Unlock[_], failure: ContractFailure)
     "The token that indicates the lock is locked (`held(obj)`) may not be exhaled here, since"
   override def inlineDescWithSource(node: String, failure: String): String =
     s"`$node` may fail, since the `held` resource may not be exhaled here, since $failure."
+}
+// from EncodeIntrinsicLock's per-site dead-code check; same reasoning as LockCodeDead.
+case class UnlockCodeDead(node: Unlock[_])
+    extends NodeVerificationFailure with UnlockFailure {
+  override def code: String = "unlockDead"
+  override def descInContext: String =
+    "Code after this unlock statement may be unreachable"
+  override def inlineDescWithSource(source: String): String =
+    s"Code after `$source` may be unreachable."
 }
 
 sealed trait ConstructorFailure extends VerificationFailure
@@ -1423,9 +1474,29 @@ case class NontrivialUnsatisfiable(node: ApplicableContract[_])
     extends NodeVerificationFailure with BipConstructorFailure {
   override def code: String = "unsatisfiable"
   override def descInContext: String =
-    "The precondition of this contract may be unsatisfiable. If this is intentional, replace it with `requires false`."
+    "The precondition of this contract may be unsatisfiable (equivalent to false). If this is intentional, replace it with `requires false`."
   override def inlineDescWithSource(source: String): String =
     s"The precondition in `$source` may be unsatisfiable."
+}
+
+// from CheckPostconditionSatisfiability
+case class NontrivialPostconditionUnsatisfiable(node: ApplicableContract[_])
+    extends NodeVerificationFailure with ContractedFailure {
+  override def code: String = "postUnsatisfiable"
+  override def descInContext: String =
+    "The postcondition of this contract may be unsatisfiable (equivalent to false). If this is intentional, replace it with `ensures false`."
+  override def inlineDescWithSource(source: String): String =
+    s"The postcondition in `$source` may be unsatisfiable."
+}
+
+// from DetectDeadCode
+case class DeadBranch(node: Node[_], branchKind: String)
+    extends NodeVerificationFailure with ContractedFailure with KernelFailure {
+  override def code: String = "deadBranch"
+  override def descInContext: String =
+    s"The $branchKind is dead — the verifier proved this code path cannot be reached under the current specification (preconditions, assumptions, and invariants). This may be a false-positive if there are other verification errors."
+  override def inlineDescWithSource(source: String): String =
+    s"$branchKind is dead: `$source` cannot be reached under the current specification."
 }
 
 sealed trait UnsafeCoercion extends NodeVerificationFailure
@@ -1541,7 +1612,7 @@ case class BipTransitionPreconditionUnsatisfiable(node: BipTransition[_])
     extends BipTransitionFailure with NodeVerificationFailure {
   override def code: String = "bipTransitionPreconditionUnsatisfiable"
   override def descInContext: String =
-    "The precondition of this transition is unsatisfiable"
+    "The precondition of this transition is unsatisfiable (equivalent to false)."
 
   override def inlineDescWithSource(source: String): String =
     s"Precondition unsatisfiable for transition `$source`"
@@ -1551,7 +1622,7 @@ case class BipOutgoingDataPreconditionUnsatisfiable(node: BipOutgoingData[_])
     extends JavaAnnotationFailure with NodeVerificationFailure {
   override def code: String = "bipOutgoingDataPreconditionUnsatisfiable"
   override def descInContext: String =
-    "The precondition of this outgoing data is unsatisfiable"
+    "The precondition of this outgoing data is unsatisfiable (equivalent to false)."
 
   override def inlineDescWithSource(source: String): String =
     s"Precondition unsatisfiable for outgoing data `$source`"
@@ -1561,7 +1632,7 @@ case class BipGuardPreconditionUnsatisfiable(node: BipGuard[_])
     extends JavaAnnotationFailure with NodeVerificationFailure {
   override def code: String = "bipGuardPreconditionUnsatisfiable"
   override def descInContext: String =
-    "The precondition of this guard (consisting of only the component invariant) is unsatisfiable"
+    "The precondition of this guard (consisting of only the component invariant) is unsatisfiable (equivalent to false)."
   override def inlineDescWithSource(source: String): String =
     s"Precondition unsatisfiable for guard `$source`"
 }

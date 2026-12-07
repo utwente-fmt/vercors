@@ -1,0 +1,12 @@
+//:: cases TC_LK_7_NoInvariantNegative
+//:: tools silicon
+//:: verdict Pass
+
+// Negative: no lock_invariant declared at all.
+class NoInvClass {
+    requires committed(this);
+    void method() {
+        lock this;
+        unlock this;
+    }
+}

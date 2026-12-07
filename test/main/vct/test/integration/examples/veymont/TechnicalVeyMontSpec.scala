@@ -539,7 +539,7 @@ class TechnicalVeyMontSpec extends VeyMontSpec {
 
   choreography(
     fail = "postFailed:false",
-    flag = "--generate-permissions",
+    flags = Seq("--generate-permissions", "--no-dead-code-check"),
     desc = "Postcondition of run can fail",
     pvl = """
     class Storage {
@@ -557,7 +557,7 @@ class TechnicalVeyMontSpec extends VeyMontSpec {
 
   choreography(
     fail = "postFailed:false",
-    flag = "--generate-permissions",
+    flags = Seq("--generate-permissions", "--no-contract-smoke-check"),
     desc = "Postcondition of choreography can fail",
     pvl = """
     class Storage {

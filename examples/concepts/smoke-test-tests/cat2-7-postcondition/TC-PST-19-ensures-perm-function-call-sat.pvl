@@ -1,0 +1,17 @@
+//:: cases TC_PST_19_EnsuresPermFunctionCallSat
+//:: tools silicon
+//:: verdict Pass
+
+// Postcondition grants the permission its own function call needs, satisfiable.
+
+class TC_PST_19_Node {
+    int value;
+}
+
+requires Perm(n.value, write);
+pure boolean isFieldPos(TC_PST_19_Node n) = n.value > 0 || n.value < 0;
+
+requires Perm(n.value, write) ** n.value > 0;
+ensures Perm(n.value, write) ** isFieldPos(n);
+void foo(TC_PST_19_Node n) { }
+

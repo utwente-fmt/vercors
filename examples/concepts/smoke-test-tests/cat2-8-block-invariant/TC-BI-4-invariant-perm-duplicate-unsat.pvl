@@ -1,0 +1,14 @@
+//:: cases TC_BI_4_InvariantPermDuplicateUnsat
+//:: tools silicon
+//:: verdict Fail
+
+// Invariant claims 200% write permission to the same field.
+class TC_BI_4_Cell {
+    int f;
+}
+
+context Perm(c.f, write);
+void test(TC_BI_4_Cell c) {
+    invariant inv (Perm(c.f, write) ** Perm(c.f, write)) {
+    }
+}

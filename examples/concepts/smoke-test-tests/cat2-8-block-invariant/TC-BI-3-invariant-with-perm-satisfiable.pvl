@@ -1,0 +1,14 @@
+//:: cases TC_BI_3_InvariantWithPermSatisfiable
+//:: tools silicon
+//:: verdict Pass
+
+// Resource-based block invariant (permission + value), satisfiable.
+class TC_BI_3_Cell {
+    int val;
+}
+
+context Perm(c.val, write) ** c.val >= 0;
+void f(TC_BI_3_Cell c) {
+    invariant inv (Perm(c.val, write) ** c.val >= 0) {
+    }
+}

@@ -1,0 +1,9 @@
+//:: cases TC_PST_8_EnsuresResultRangeSat
+//:: tools silicon
+//:: verdict Pass
+
+// Range postcondition, satisfiable.
+ensures \result >= 0 && \result <= 1000;
+int f(int x) {
+    return 500;
+}
