@@ -19,13 +19,14 @@ class CoerceExprVisitor extends AllNodesGenerator {
       source"""
         package vct.col.ast.rewrite
 
+        /** One method per type node, for the coercion rules specific to that
+          * source type. Abstract, so that a new type node does not compile until
+          * its rules (possibly none) are written. Returns null when no rule
+          * applies.
+          */
         trait TypeCoercionVisitor {
-          def anyCoercionFromAnyType[G](source: ${CoerceExprVisitor.TypeT}[G], target: ${CoerceExprVisitor
-          .TypeT}[G]): _root_.scala.Option[$Coercion[G]]
-
           ..${definitions.filter(_.family == CoerceExprVisitor.TypeName).map(node => q"""
-              def ${CoerceExprVisitor.anyCoercionName(node)}[G](source: ${typ(node)}[G], target: ${CoerceExprVisitor.TypeT}[G]): _root_.scala.Option[$Coercion[G]] =
-                anyCoercionFromAnyType(source, target)
+              def ${CoerceExprVisitor.anyCoercionName(node)}[G](source: ${typ(node)}[G], target: ${CoerceExprVisitor.TypeT}[G]): _root_.scala.Option[$Coercion[G]]
             """).toList}
         }
       """,
