@@ -339,21 +339,12 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   override def anyCoercionFromTNotAValue[G](
       source: TNotAValue[G],
       target: Type[G],
-  ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (_: TNotAValue[_], _) => return None
-      case _ => return null
-    })
+  ): Option[Coercion[G]] = None
 
   override def anyCoercionFromTUnion[G](
       source: TUnion[G],
       target: Type[G],
-  ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (source: TUnion[G], target) =>
-        return unionCoercion(source, target, toUnion = false)
-      case _ => return null
-    })
+  ): Option[Coercion[G]] = unionCoercion(source, target, toUnion = false)
 
   override def anyCoercionFromTArray[G](
       source: TArray[G],
@@ -462,7 +453,6 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
         getAnyCoercion(source, target).getOrElse(return None)
       case (TConst(inner), target) =>
         return constCoercion(inner, target, toConst = false)
-      case _ => return null
     })
 
   override def anyCoercionFromTUnique[G](
@@ -476,7 +466,6 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
         else { CoerceBetweenUnique(si, ti, coercion) }
       case (TUnique(inner, unique), target) =>
         return uniqueCoercion(inner, unique, target, toUnique = false)
-      case _ => return null
     })
 
   override def anyCoercionFromCTStructUnique[G](
@@ -1040,12 +1029,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   override def anyCoercionFromCPrimitiveType[G](
       source: CPrimitiveType[G],
       target: Type[G],
-  ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (source: CPrimitiveType[G], target) =>
-        return cPrimitiveCoercion(source, target, toPrimitive = false)
-      case _ => return null
-    })
+  ): Option[Coercion[G]] = cPrimitiveCoercion(source, target, toPrimitive = false)
 
   override def anyCoercionFromCTPointer[G](
       source: CTPointer[G],
@@ -1125,12 +1109,7 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   override def anyCoercionFromCPPPrimitiveType[G](
       source: CPPPrimitiveType[G],
       target: Type[G],
-  ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (source: CPPPrimitiveType[G], target) =>
-        return cppPrimitiveCoercion(source, target, toPrimitive = false)
-      case _ => return null
-    })
+  ): Option[Coercion[G]] = cppPrimitiveCoercion(source, target, toPrimitive = false)
 
   override def anyCoercionFromCPPTArray[G](
       source: CPPTArray[G],
