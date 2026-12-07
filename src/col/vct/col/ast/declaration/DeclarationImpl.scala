@@ -39,7 +39,7 @@ trait DeclarationImpl[G] extends NodeImpl[G] {
 
   override def check(context: CheckContext[G]): Seq[CheckError] =
     try {
-      NopCoercingRewriter()
+      NopCoercingRewriter.forChecking
         .coerce(this.asInstanceOf[Declaration[InitialGeneration]])
       Nil
     } catch {
