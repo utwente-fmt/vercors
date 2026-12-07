@@ -77,7 +77,12 @@ case object Verify extends LazyLogging {
     * @return
     *   The exit code, zero on verification success.
     */
+  val DevelopmentChecksMessage: String =
+    "This is a development build of VerCors, so additional internal checks are enabled, which makes verification slower. Use --release-mode to skip them and speed up verification."
+
   def runOptions(options: Options): Int = {
+    if (options.checksEnabledByDefault)
+      logger.info(DevelopmentChecksMessage)
     try {
       // Wrapped in try because this seems to crash on windows
       Signal.handle(

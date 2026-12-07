@@ -15,6 +15,14 @@ import scala.collection.mutable
 import scala.reflect.ClassTag
 
 case object Options {
+
+  /** A release build: a build of a commit with a version tag, without
+    * uncommitted changes.
+    */
+  def isReleaseBuild: Boolean =
+    BuildInfo.version != "9999.9.9-SNAPSHOT" &&
+      BuildInfo.gitHasChanges == "false"
+
   private val builder = OParser.builder[Options]
 
   def parser(hide: Boolean = true): OParser[Unit, Options] =
@@ -83,6 +91,14 @@ case object Options {
       ).text("Instruct VerCors to output debug information"),
       opt[Unit]("progress").abbr("p").action((_, c) => c.copy(progress = true))
         .text("Print progress information, even if stdout is not a tty."),
+      opt[Unit]("release-mode")
+        .action((_, c) => c.copy(releaseMode = Some(true))).text(
+          "Skip internal consistency checks that only detect bugs in VerCors itself: the typecheck after every transformation pass, and reparsing the generated silver program. This is the default for release builds."
+        ),
+      opt[Unit]("debug-mode")
+        .action((_, c) => c.copy(releaseMode = Some(false))).text(
+          "Run internal consistency checks that detect bugs in VerCors itself: the typecheck after every transformation pass, and reparsing the generated silver program. This is the default for development builds."
+        ),
       opt[Unit]("profile").action((_, c) => c.copy(profile = true)).text(
         "Output profiling information in the current directory in the pprof format (https://github.com/google/pprof)"
       ),
@@ -283,7 +299,7 @@ case object Options {
           smokeCheckLockInv = false,
         )
       ).text(
-        "Optimizes runtime at the cost of progress logging and readability of error messages. Implies --no-smoke-checks"
+        "Optimizes runtime at the cost of progress logging and readability of error messages. Implies --no-smoke-checks. Skips the typecheck after every transformation pass and the check that the generated silver program reparses to the same AST."
       ),
       opt[Unit]("dev-time-backend").maybeHidden()
         .action((_, c) => c.copy(devTimeBackend = true))
@@ -512,6 +528,7 @@ case object Options {
   */
 case class Options(
     help: Boolean = false,
+    releaseMode: Option[Boolean] = None,
     showHidden: Boolean = false,
     mode: Mode = Mode.Verify,
     inputs: Seq[PathOrStd] = Nil,
@@ -628,6 +645,19 @@ case class Options(
     // Pallas options
     contractImportFile: Option[PathOrStd] = None,
 ) {
+
+  /** Whether to skip internal consistency checks (see --release-mode and
+    * --debug-mode). By default the checks are skipped only in a release build:
+    * a build of a commit with a version tag, without uncommitted changes.
+    */
+  def isReleaseMode: Boolean = releaseMode.getOrElse(Options.isReleaseBuild)
+
+  /** Whether the internal consistency checks run only because this is not a
+    * release build, i.e. neither --release-mode nor --debug-mode was given.
+    */
+  def checksEnabledByDefault: Boolean =
+    releaseMode.isEmpty && !Options.isReleaseBuild
+
   def getParserDebugOptions: vct.parsers.debug.DebugOptions =
     vct.parsers.debug.DebugOptions(
       reportAmbiguities = devParserReportAmbiguities,
