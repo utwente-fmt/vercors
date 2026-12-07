@@ -36,10 +36,12 @@ class CoerceExprVisitor extends AllNodesGenerator {
       source"""
         package vct.col.ast.rewrite
 
+        /** One method per expression node, to coerce that expression. Abstract, so
+          * that a new expression node does not compile until it is handled.
+          */
         trait CoerceExprVisitor[G] {
           ..${definitions.filter(_.family == ExprName).map(node => q"""
-              def ${CoerceExprVisitor.visitName(node)}(e: ${typ(node)}[G])(implicit o: $Origin): $Expr[G] =
-                throw new _root_.scala.MatchError(e)
+              def ${CoerceExprVisitor.visitName(node)}(e: ${typ(node)}[G])(implicit o: $Origin): $Expr[G]
             """).toList}
         }
       """,

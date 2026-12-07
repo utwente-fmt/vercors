@@ -2115,6 +2115,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
         LiteralTuple(ts, values.zip(ts).map { case (v, t) => coerce(v, t) })
     }
 
+  // DummyConstant is only used for type inference and must not appear in the
+  // AST after a rewrite, so coercing it is an error.
+  override def coerceDummyConstant(e: DummyConstant[Pre])(
+      implicit o: Origin
+  ): Expr[Pre] = throw new MatchError(e)
+
   override def coerceLocal(e: Local[Pre])(implicit o: Origin): Expr[Pre] =
     e match { case Local(ref) => Local(ref) }
 

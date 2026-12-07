@@ -127,10 +127,11 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   // Coercions to and from a type that wraps another (unique, const, union, C/C++ primitive): one
   // method per wrapper, where `to...` says whether the wrapper is the target (true) or the source.
 
-  /** The coercion between `other` and `inner` (in the direction given by toWrapper), followed or
-    * preceded by `step`, the coercion that adds or removes the wrapper.
+  /** The coercion between `other` and `inner` (in the direction given by
+    * toWrapper), followed or preceded by `step`, the coercion that adds or
+    * removes the wrapper.
     */
-  private def throughWrapper[G](
+  private def throughSequence[G](
       inner: Type[G],
       other: Type[G],
       step: Coercion[G],
@@ -149,10 +150,13 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
       other: Type[G],
       toUnique: Boolean,
   ): Option[Coercion[G]] =
-    throughWrapper(
+    throughSequence(
       inner,
       other,
-      if (toUnique) CoerceToUnique(inner, unique) else CoerceFromUnique(inner, unique),
+      if (toUnique)
+        CoerceToUnique(inner, unique)
+      else
+        CoerceFromUnique(inner, unique),
       toUnique,
     )
 
@@ -161,19 +165,29 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
       other: Type[G],
       toConst: Boolean,
   ): Option[Coercion[G]] = {
-    if (inner == other)
+    if (inner == other) {
       inner match {
         case _: TRef[G] => return None
         case _: PrimitiveType[G] =>
         case _: CompositeType[G] =>
         case _ => return None
       }
-    throughWrapper(
-      inner,
-      other,
-      if (toConst) CoerceToConst(inner) else CoerceFromConst(inner),
-      toConst,
-    )
+      Some(
+        if (toConst)
+          CoerceToConst(inner)
+        else
+          CoerceFromConst(inner)
+      )
+    } else
+      throughSequence(
+        inner,
+        other,
+        if (toConst)
+          CoerceToConst(inner)
+        else
+          CoerceFromConst(inner),
+        toConst,
+      )
   }
 
   private def unionCoercion[G](
@@ -201,14 +215,18 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
       other: Type[G],
       toPrimitive: Boolean,
   ): Option[Coercion[G]] =
-    primitive.specifiers.collectFirst { case spec: CSpecificationType[G] => spec } match {
+    primitive.specifiers.collectFirst { case spec: CSpecificationType[G] =>
+      spec
+    } match {
       case Some(CSpecificationType(t)) =>
         if (toPrimitive)
-          getAnyCoercion(other, t)
-            .map(c => CoercionSequence(Seq(c, CoerceColToCPrimitive(t, primitive))))
+          getAnyCoercion(other, t).map(c =>
+            CoercionSequence(Seq(c, CoerceColToCPrimitive(t, primitive)))
+          )
         else
-          getAnyCoercion(t, other)
-            .map(c => CoercionSequence(Seq(CoerceCPrimitiveToCol(primitive, t), c)))
+          getAnyCoercion(t, other).map(c =>
+            CoercionSequence(Seq(CoerceCPrimitiveToCol(primitive, t), c))
+          )
       case None => None
     }
 
@@ -217,14 +235,18 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
       other: Type[G],
       toPrimitive: Boolean,
   ): Option[Coercion[G]] =
-    primitive.specifiers.collectFirst { case spec: CPPSpecificationType[G] => spec } match {
+    primitive.specifiers.collectFirst { case spec: CPPSpecificationType[G] =>
+      spec
+    } match {
       case Some(CPPSpecificationType(t)) =>
         if (toPrimitive)
-          getAnyCoercion(other, t)
-            .map(c => CoercionSequence(Seq(c, CoerceColToCPPPrimitive(t, primitive))))
+          getAnyCoercion(other, t).map(c =>
+            CoercionSequence(Seq(c, CoerceColToCPPPrimitive(t, primitive)))
+          )
         else
-          getAnyCoercion(t, other)
-            .map(c => CoercionSequence(Seq(CoerceCPPPrimitiveToCol(primitive, t), c)))
+          getAnyCoercion(t, other).map(c =>
+            CoercionSequence(Seq(CoerceCPPPrimitiveToCol(primitive, t), c))
+          )
       case None => None
     }
 
@@ -260,7 +282,9 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
       case _ => return null
     })
 
-  /** From a pointer array type: to bool, or to another pointer array (dropping or keeping non-nullness). */
+  /** From a pointer array type: to bool, or to another pointer array (dropping
+    * or keeping non-nullness).
+    */
   private def pointerArrayCoercion[G](
       source: Type[G],
       target: Type[G],
@@ -285,7 +309,9 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
       case _ => return null
     })
 
-  /** From a class type: to its unique variant, to a supported class, or to any class. */
+  /** From a class type: to its unique variant, to a supported class, or to any
+    * class.
+    */
   private def classCoercion[G](
       source: Type[G],
       target: Type[G],
@@ -296,8 +322,9 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
         CoerceBetweenUniqueClass(source, target)
       case (source: TClass[G], target: TClass[G])
           if source.typeArgs.isEmpty && target.typeArgs.isEmpty &&
-            source.transSupportArrows()
-              .exists { case (_, supp) => supp.cls.decl == target.cls.decl } =>
+            source.transSupportArrows().exists { case (_, supp) =>
+              supp.cls.decl == target.cls.decl
+            } =>
         CoerceSupports(source.cls, target.cls)
       case (source: TClass[G], TAnyClass()) =>
         CoerceClassAnyClass(source.cls, source.typeArgs)
@@ -324,7 +351,8 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
       case _ => return null
     })
 
-  /** Between C function types and void (function compatibility is not checked). */
+  /** Between C function types and void (function compatibility is not checked).
+    */
   private def functionVoidCoercion[G](
       source: Type[G],
       target: Type[G],
@@ -1029,7 +1057,8 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   override def anyCoercionFromCPrimitiveType[G](
       source: CPrimitiveType[G],
       target: Type[G],
-  ): Option[Coercion[G]] = cPrimitiveCoercion(source, target, toPrimitive = false)
+  ): Option[Coercion[G]] =
+    cPrimitiveCoercion(source, target, toPrimitive = false)
 
   override def anyCoercionFromCTPointer[G](
       source: CTPointer[G],
@@ -1109,7 +1138,8 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   override def anyCoercionFromCPPPrimitiveType[G](
       source: CPPPrimitiveType[G],
       target: Type[G],
-  ): Option[Coercion[G]] = cppPrimitiveCoercion(source, target, toPrimitive = false)
+  ): Option[Coercion[G]] =
+    cppPrimitiveCoercion(source, target, toPrimitive = false)
 
   override def anyCoercionFromCPPTArray[G](
       source: CPPTArray[G],
