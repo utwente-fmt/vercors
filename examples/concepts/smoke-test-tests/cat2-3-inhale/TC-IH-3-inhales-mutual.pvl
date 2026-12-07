@@ -1,0 +1,15 @@
+//:: cases TC_IH_3_InhalesMutual
+//:: tools silicon
+//:: verdict Fail
+
+// Same as TC-AS-3 but via inhale.
+void f(int x) {
+    inhale x > 0;
+    inhale x < 0; // contradicts previous inhale
+    if (x == 5) {
+        x = x - 1;
+        if(x != 5){
+            x = x + 2; 
+        } // dead: mutual contradiction between inhales
+    }
+}

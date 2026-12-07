@@ -1,0 +1,16 @@
+//:: cases TC_CA_1_InhaleOuterSuppressesInner
+//:: tools silicon
+//:: verdict Fail
+
+// Mutual inhale contradiction + an unrelated dead branch; nested if suppressed.
+// Expected errors: 2.
+void f(int x) {
+    inhale x > 0;
+    inhale x < 0; // contradicts previous — post-inhale check fires here
+    if (x == 5) { // outer dead — fires independently of the inhale check
+        x = x - 1;
+        if (x != 5) { // inner dead — suppressed because outer if already fired
+            x = x + 2;
+        }
+    }
+}

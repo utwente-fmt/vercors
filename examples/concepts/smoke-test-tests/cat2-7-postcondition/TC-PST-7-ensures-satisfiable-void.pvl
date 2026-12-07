@@ -1,0 +1,8 @@
+//:: cases TC_PST_7_EnsuresSatisfiableVoid
+//:: tools silicon
+//:: verdict Pass
+
+// Void method (no \result) with a satisfiable postcondition.
+requires n > 0;
+ensures n > 0;
+void f(int n) { }

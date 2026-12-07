@@ -1,0 +1,9 @@
+//:: cases TC_PST_6_EnsuresStricterSatisfiable
+//:: tools silicon
+//:: verdict Pass
+
+// Stricter but still satisfiable postcondition.
+ensures \result > 5;
+int f(int x) {
+    return 6;
+}

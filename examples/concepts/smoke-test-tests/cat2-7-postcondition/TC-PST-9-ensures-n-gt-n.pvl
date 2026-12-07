@@ -1,0 +1,7 @@
+//:: cases TC_PST_9_EnsuresNGtN
+//:: tools silicon
+//:: verdict Fail
+
+// Same as TC-PST-2, parameter name differs.
+ensures \result > 0 && \result < 0;
+int f(int x) { return 1; }

@@ -1,0 +1,10 @@
+//:: cases TC_PST_29_HeapPrecondFilteredPass
+//:: tools silicon
+//:: verdict Pass
+
+// Heap-based precondition is filtered out of postSat entirely.
+class TC_PST_29_Node { int val; }
+
+requires Perm(n.val, write) ** n.val > 0;
+ensures Perm(n.val, write) ** n.val > 0;
+void foo(TC_PST_29_Node n) { }

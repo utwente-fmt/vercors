@@ -100,6 +100,7 @@ class IFM2024VeyMontPermissionsSpec extends VeyMontSpec {
         "--backend-option",
         "2",
         "--veymont-no-branch-unanimity",
+        "--no-smoke-checks",
       ),
     )
 

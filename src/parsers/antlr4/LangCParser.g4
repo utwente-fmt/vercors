@@ -195,17 +195,27 @@ logicalOrExpression
     ;
 
 implicationExpression
-    :   logicalOrExpression implicationOp implicationExpression
-    |   logicalOrExpression
+    :   logicalOrExpression implicationExpressionTail?
+    ;
+
+implicationExpressionTail
+    :   implicationOp implicationExpression
     ;
 
 implicationOp
     :   {specLevel>0}? valImpOp
     ;
 
+// conditionalExpression and implicationExpression are left-factored
+// (`a tail?` instead of `a | a op b`): with two alternatives that share a
+// prefix, ANTLR must scan the entire shared prefix at every level to pick an
+// alternative, which is very slow for long expressions.
 conditionalExpression
-    :   implicationExpression
-    |   implicationExpression '?' expression ':' conditionalExpression
+    :   implicationExpression conditionalExpressionTail?
+    ;
+
+conditionalExpressionTail
+    :   '?' expression ':' conditionalExpression
     ;
 
 assignmentExpression

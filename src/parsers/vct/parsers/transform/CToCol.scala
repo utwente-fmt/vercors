@@ -29,11 +29,11 @@ case class CToCol[G](
   override implicit def origin(implicit node: ParserRuleContext): Origin =
     cOrigin match {
       case None => super.origin(node)
-      case Some((indicatorStream, cOrigin)) =>
+      case Some((_, cOrigin)) =>
         val pos = ctxToOrigin(node.start, node.stop)
         val interpretedOrigin = baseOrigin.withContent(pos)
-        val startOffset = getLineOffset(indicatorStream, pos.startLineIdx)
-        val endOffset = getLineOffset(indicatorStream, pos.endLineIdx)
+        val startOffset = lineDirectiveIndex.lineOffset(pos.startLineIdx)
+        val endOffset = lineDirectiveIndex.lineOffset(pos.endLineIdx)
         val posCOrigin =
           Try((startOffset.get, endOffset.get)).toOption.fold(cOrigin) {
             case (startOffset, endOffset) =>
@@ -47,28 +47,8 @@ case class CToCol[G](
         Origin(interpretedOrigin.originContents ++ posCOrigin.originContents)
     }
 
-  private def getLineOffset(
-      indicatorStream: TokenStream,
-      lineIdx: Int,
-  ): Option[Int] = {
-    val firstTokenAtOrPastLine = (0 until indicatorStream.size())
-      .find(i => indicatorStream.get(i).getLine - 1 >= lineIdx)
-      .getOrElse(return None)
-
-    // TODO: This will actually always assume that the file is the input file whereas it may be in a library
-    //       we should look at the path that is given here, because this can cause confusing errors
-    for (tokIdx <- firstTokenAtOrPastLine to 0 by -1) {
-      val markerToken = indicatorStream.get(tokIdx)
-      if (markerToken.getChannel == LangCLexer.LINE_DIRECTIVE_CHANNEL) {
-        val lineDirectiveLine = Integer
-          .parseInt(markerToken.getText.split(' ')(1))
-        val tokenLine = markerToken.getLine
-        return Some(lineDirectiveLine - tokenLine - 1)
-      }
-    }
-
-    None
-  }
+  private lazy val lineDirectiveIndex: LineDirectiveIndex =
+    new LineDirectiveIndex(cOrigin.get._1, LangCLexer.LINE_DIRECTIVE_CHANNEL)
 
   def convert(unit: CompilationUnitContext): Seq[GlobalDeclaration[G]] =
     unit match {
@@ -717,16 +697,22 @@ case class CToCol[G](
 
   def convert(implicit expr: ConditionalExpressionContext): Expr[G] =
     expr match {
-      case ConditionalExpression0(inner) => convert(inner)
-      case ConditionalExpression1(cond, _, whenTrue, _, whenFalse) =>
+      case ConditionalExpression0(inner, None) => convert(inner)
+      case ConditionalExpression0(
+            cond,
+            Some(ConditionalExpressionTail0(_, whenTrue, _, whenFalse)),
+          ) =>
         Select(convert(cond), convert(whenTrue), convert(whenFalse))
     }
 
   def convert(implicit expr: ImplicationExpressionContext): Expr[G] =
     expr match {
-      case ImplicationExpression0(left, ImplicationOp0(specOp), right) =>
+      case ImplicationExpression0(
+            left,
+            Some(ImplicationExpressionTail0(ImplicationOp0(specOp), right)),
+          ) =>
         convert(expr, specOp, convert(left), convert(right))
-      case ImplicationExpression1(inner) => convert(inner)
+      case ImplicationExpression0(inner, None) => convert(inner)
     }
 
   def convert(implicit expr: LogicalOrExpressionContext): Expr[G] =

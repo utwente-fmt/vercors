@@ -1,0 +1,10 @@
+//:: cases TC_PST_5_EnsuresPermFalse
+//:: tools silicon
+//:: verdict Fail
+
+// Postcondition claims 200% write permission to the same field.
+class TC_PST_5_EnsuresPermFalse {
+    int val;
+    ensures Perm(val, write) ** Perm(val, write);
+    void f() { }
+}
