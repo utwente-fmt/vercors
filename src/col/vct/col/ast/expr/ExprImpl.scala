@@ -6,12 +6,13 @@ import vct.col.check.{CheckError, TypeError}
 import vct.col.print._
 import vct.col.typerules.CoercionUtils
 import vct.col.ast.ops.ExprFamilyOps
+import vct.col.ast.rewrite.CoerceExprVisitor
 
 trait ExprImpl[G] extends NodeFamilyImpl[G] with ExprFamilyOps[G] {
   this: Expr[G] =>
 
   /** Dispatches to the visitor method for this node (generated per node). */
-  def coerceVisit(v: vct.col.ast.rewrite.CoerceExprVisitor[G])(
+  def coerceVisit(v: CoerceExprVisitor[G])(
       implicit o: vct.col.origin.Origin
   ): Expr[G]
 

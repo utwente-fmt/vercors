@@ -39,9 +39,8 @@ class Ops extends NodeGenerator {
       """)
     else if (node.family == CoerceExprVisitor.TypeName)
       List(q"""
-        def anyCoercionVisit(v: _root_.vct.col.ast.rewrite.TypeCoercionVisitor, target: ${CoerceExprVisitor
-          .TypeT}[G]): _root_.scala.Option[$Coercion[G]] =
-          v.${CoerceExprVisitor.anyCoercionName(node)}[G](this, target)
+        def anyCoercionVisit(v: _root_.vct.col.ast.rewrite.TypeCoercionVisitor, target: ${CoerceExprVisitor.TypeT}[G], otherwise: => _root_.scala.Option[$Coercion[G]]): _root_.scala.Option[$Coercion[G]] =
+          v.${CoerceExprVisitor.anyCoercionName(node)}[G](this, target, otherwise)
       """)
     else
       Nil

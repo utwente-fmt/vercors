@@ -6,10 +6,11 @@ import vct.col.origin.{DiagnosticOrigin, Origin}
 import vct.col.ref.Ref
 import vct.col.resolve.lang.{C, CPP}
 import vct.col.resolve.lang.CPP.getBaseTypeFromSpecs
+import vct.col.ast.rewrite.TypeCoercionVisitor
 
 import scala.annotation.tailrec
 
-case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
+case object CoercionUtils extends TypeCoercionVisitor {
   private implicit val o: Origin = DiagnosticOrigin
 
   // We only want Coercions that are promoting in C
@@ -73,56 +74,51 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   // Coercions are looked up in three steps: firstCoercions (the rules that come before everything
   // else), then the rules for the specific source type (the source type dispatches, with one virtual call
   // through the generated TypeCoercionVisitor, to its method below), then lastCoercions (the rules that
-  // apply to every source type). Each step returns null when none of its rules match.
-  def getAnyCoercion[G](
-      source: Type[G],
-      target: Type[G],
-  ): Option[Coercion[G]] = {
-    val first = firstCoercions(source, target)
-    if (first ne null)
-      return first
-    val specific = source.anyCoercionVisit(this, target)
-    if (specific ne null)
-      return specific
-    lastCoercions(source, target)
-  }
+  // apply to every source type). Each step gets the rest of the lookup as `otherwise`, which it
+  // returns when none of its rules match.
+  def getAnyCoercion[G](source: Type[G], target: Type[G]): Option[Coercion[G]] =
+    firstCoercions(
+      source,
+      target,
+      source.anyCoercionVisit(this, target, lastCoercions(source, target)),
+    )
 
   private def firstCoercions[G](
       source: Type[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (_, _: TNotAValue[_]) => return None
-      case (source, target) if source == target =>
-        return Some(CoerceIdentity(source))
-      case (TNothing(), _) => CoerceNothingSomething(target)
+    (source, target) match {
+      case (_, _: TNotAValue[_]) => None
+      case (source, target) if source == target => Some(CoerceIdentity(source))
+      case (TNothing(), _) => Some(CoerceNothingSomething(target))
       case (_, TAny()) if !source.isInstanceOf[TNotAValue[_]] =>
-        CoerceSomethingAny(source)
-      case _ => return null
-    })
+        Some(CoerceSomethingAny(source))
+      case _ => otherwise
+    }
 
   // The rules that apply to every source type. The last one matches everything.
   private def lastCoercions[G](
       source: Type[G],
       target: Type[G],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (source, TUnique(inner, unique)) =>
-        return uniqueCoercion(inner, unique, source, toUnique = true)
+        uniqueCoercion(inner, unique, source, toUnique = true)
       case (t, s: CTStructUnique[G])
           if C.stripUniqueType(t) == C.stripUniqueType(s) =>
-        CoerceBetweenUniqueStruct(t, s)
+        Some(CoerceBetweenUniqueStruct(t, s))
       case (source, TConst(inner)) =>
-        return constCoercion(inner, source, toConst = true)
-      case (_, TAnyValue()) => CoerceSomethingAnyValue(source)
+        constCoercion(inner, source, toConst = true)
+      case (_, TAnyValue()) => Some(CoerceSomethingAnyValue(source))
       case (source, target: TUnion[G]) =>
-        return unionCoercion(target, source, toUnion = true)
+        unionCoercion(target, source, toUnion = true)
       case (source, target: CPrimitiveType[G]) =>
-        return cPrimitiveCoercion(target, source, toPrimitive = true)
+        cPrimitiveCoercion(target, source, toPrimitive = true)
       case (source, target: CPPPrimitiveType[G]) =>
-        return cppPrimitiveCoercion(target, source, toPrimitive = true)
-      case (_, _) => return None
-    })
+        cppPrimitiveCoercion(target, source, toPrimitive = true)
+      case (_, _) => None
+    }
 
   // Coercions to and from a type that wraps another (unique, const, union, C/C++ primitive): one
   // method per wrapper, where `to...` says whether the wrapper is the target (true) or the source.
@@ -257,30 +253,37 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   private def pointerCoercion[G](
       source: Type[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (_: PointerType[G], TBool()) => CoercePointerBool(source)
+    (source, target) match {
+      case (_: PointerType[G], TBool()) => Some(CoercePointerBool(source))
       case (pt: PointerType[G], CTArray(_, elementR)) =>
-        getPointerCoercion(source, target, pt.element, unwrapCArray(elementR))
-          .getOrElse(return None)
+        Some {
+          getPointerCoercion(source, target, pt.element, unwrapCArray(elementR))
+            .getOrElse(return None)
+        }
       case (l: PointerType[G], r: PointerArrayType[G])
           if l.isConst == r.isConst && !r.isNonNull && l.unique == r.unique &&
             r.dimensions.length == 1 =>
-        CoercionSequence(Seq(
-          getPointerCoercion(source, target, l.element, r.element)
-            .getOrElse(return None),
-          CoercePointerPointerArray(r.element, r.dimensions, r.unique),
-        ))
+        Some {
+          CoercionSequence(Seq(
+            getPointerCoercion(source, target, l.element, r.element)
+              .getOrElse(return None),
+            CoercePointerPointerArray(r.element, r.dimensions, r.unique),
+          ))
+        }
       case (l: PointerType[G], r: PointerArrayType[G])
           if l.isConst == r.isConst && r.isNonNull && l.unique == r.unique &&
             r.dimensions.length == 1 =>
-        CoercionSequence(Seq(
-          getPointerCoercion(source, target, l.element, r.element)
-            .getOrElse(return None),
-          CoercePointerNonNullPointerArray(r.element, r.dimensions, r.unique),
-        ))
-      case _ => return null
-    })
+        Some {
+          CoercionSequence(Seq(
+            getPointerCoercion(source, target, l.element, r.element)
+              .getOrElse(return None),
+            CoercePointerNonNullPointerArray(r.element, r.dimensions, r.unique),
+          ))
+        }
+      case _ => otherwise
+    }
 
   /** From a pointer array type: to bool, or to another pointer array (dropping
     * or keeping non-nullness).
@@ -288,26 +291,31 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   private def pointerArrayCoercion[G](
       source: Type[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (_: PointerArrayType[G], TBool()) => CoercePointerBool(source)
+    (source, target) match {
+      case (_: PointerArrayType[G], TBool()) => Some(CoercePointerBool(source))
       case (l: PointerArrayType[G], r: PointerArrayType[G])
           if (l.isNonNull && !r.isNonNull) && l.isConst == r.isConst &&
             l.unique == r.unique &&
             l.dimensions.length == r.dimensions.length =>
-        CoercionSequence(Seq(
-          getPointerCoercion(source, target, l.element, r.element)
-            .getOrElse(return None),
-          CoerceNonNullPointerArray(target),
-        ))
+        Some {
+          CoercionSequence(Seq(
+            getPointerCoercion(source, target, l.element, r.element)
+              .getOrElse(return None),
+            CoerceNonNullPointerArray(target),
+          ))
+        }
       case (l: PointerArrayType[G], r: PointerArrayType[G])
           if (l.isNonNull && r.isNonNull) && l.isConst == r.isConst &&
             l.unique == r.unique &&
             l.dimensions.length == r.dimensions.length =>
-        getPointerCoercion(source, target, l.element, r.element)
-          .getOrElse(return None)
-      case _ => return null
-    })
+        Some {
+          getPointerCoercion(source, target, l.element, r.element)
+            .getOrElse(return None)
+        }
+      case _ => otherwise
+    }
 
   /** From a class type: to its unique variant, to a supported class, or to any
     * class.
@@ -315,1022 +323,1182 @@ case object CoercionUtils extends vct.col.ast.rewrite.TypeCoercionVisitor {
   private def classCoercion[G](
       source: Type[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (source: TClass[G], target: TClassUnique[G])
           if source.cls == target.cls =>
-        CoerceBetweenUniqueClass(source, target)
+        Some(CoerceBetweenUniqueClass(source, target))
       case (source: TClass[G], target: TClass[G])
           if source.typeArgs.isEmpty && target.typeArgs.isEmpty &&
             source.transSupportArrows().exists { case (_, supp) =>
               supp.cls.decl == target.cls.decl
             } =>
-        CoerceSupports(source.cls, target.cls)
+        Some(CoerceSupports(source.cls, target.cls))
       case (source: TClass[G], TAnyClass()) =>
-        CoerceClassAnyClass(source.cls, source.typeArgs)
-      case _ => return null
-    })
+        Some(CoerceClassAnyClass(source.cls, source.typeArgs))
+      case _ => otherwise
+    }
 
   /** From an integer type to rational. */
   private def intRationalCoercion[G](
       source: Type[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (_: IntType[G], TRational()) => CoerceIntRat()
-      case _ => return null
-    })
+    (source, target) match {
+      case (_: IntType[G], TRational()) => Some(CoerceIntRat())
+      case _ => otherwise
+    }
 
   /** From a float type to rational. */
   private def floatRationalCoercion[G](
       source: Type[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (source: FloatType[G], TRational()) => CoerceFloatRat(source)
-      case _ => return null
-    })
+    (source, target) match {
+      case (source: FloatType[G], TRational()) => Some(CoerceFloatRat(source))
+      case _ => otherwise
+    }
 
   /** Between C function types and void (function compatibility is not checked).
     */
   private def functionVoidCoercion[G](
       source: Type[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (CTFunction(_, _) | TVoid(), CTFunction(_, _) | TVoid()) =>
-        // Function compatibility left unchecked
-        CoerceIdentity(target)
-      case _ => return null
-    })
+        Some {
+// Function compatibility left unchecked
+          CoerceIdentity(target)
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTNotAValue[G](
       source: TNotAValue[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] = None
 
   override def anyCoercionFromTUnion[G](
       source: TUnion[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] = unionCoercion(source, target, toUnion = false)
 
   override def anyCoercionFromTArray[G](
       source: TArray[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTPointerArray[G](
       source: TPointerArray[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (
             TPointerArray(elementL, dimensions, uniqueL),
             TPointer(elementR, uniqueR),
           ) if uniqueL == uniqueR =>
-        CoercionSequence(Seq(
-          CoercePointerArrayPointer(elementL, dimensions.length, uniqueL),
-          getPointerCoercion(source, target, elementL, elementR)
-            .getOrElse(return None),
-        ))
-      case _ => return pointerArrayCoercion(source, target)
-    })
+        Some {
+          CoercionSequence(Seq(
+            CoercePointerArrayPointer(elementL, dimensions.length, uniqueL),
+            getPointerCoercion(source, target, elementL, elementR)
+              .getOrElse(return None),
+          ))
+        }
+      case _ => pointerArrayCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTNonNullPointerArray[G](
       source: TNonNullPointerArray[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (
             TNonNullPointerArray(elementL, dimensions, uniqueL),
             TPointer(elementR, uniqueR),
           ) if uniqueL == uniqueR =>
-        CoercionSequence(Seq(
-          CoercePointerArrayPointer(elementL, dimensions.length, uniqueL),
-          CoerceNonNullPointer(TPointer(elementL, uniqueL)),
-          getPointerCoercion(source, target, elementL, elementR)
-            .getOrElse(return None),
-        ))
-      case _ => return pointerArrayCoercion(source, target)
-    })
+        Some {
+          CoercionSequence(Seq(
+            CoercePointerArrayPointer(elementL, dimensions.length, uniqueL),
+            CoerceNonNullPointer(TPointer(elementL, uniqueL)),
+            getPointerCoercion(source, target, elementL, elementR)
+              .getOrElse(return None),
+          ))
+        }
+      case _ => pointerArrayCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTConstPointerArray[G](
       source: TConstPointerArray[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (
             TConstPointerArray(elementL, dimensions),
             TConstPointer(elementR),
           ) =>
-        CoercionSequence(Seq(
-          CoerceConstPointerArrayPointer(elementL, dimensions.length),
-          getPointerCoercion(source, target, elementL, elementR)
-            .getOrElse(return None),
-        ))
-      case _ => return pointerArrayCoercion(source, target)
-    })
+        Some {
+          CoercionSequence(Seq(
+            CoerceConstPointerArrayPointer(elementL, dimensions.length),
+            getPointerCoercion(source, target, elementL, elementR)
+              .getOrElse(return None),
+          ))
+        }
+      case _ => pointerArrayCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTNonNullConstPointerArray[G](
       source: TNonNullConstPointerArray[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (
             TNonNullConstPointerArray(elementL, dimensions),
             TConstPointer(elementR),
           ) =>
-        CoercionSequence(Seq(
-          CoerceConstPointerArrayPointer(elementL, dimensions.length),
-          getPointerCoercion(source, target, elementL, elementR)
-            .getOrElse(return None),
-        ))
-      case _ => return pointerArrayCoercion(source, target)
-    })
+        Some {
+          CoercionSequence(Seq(
+            CoerceConstPointerArrayPointer(elementL, dimensions.length),
+            getPointerCoercion(source, target, elementL, elementR)
+              .getOrElse(return None),
+          ))
+        }
+      case _ => pointerArrayCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTPointerBlock[G](
       source: TPointerBlock[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTType[G](
       source: TType[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TType(innerSource), TType(innerTarget)) =>
-        CoerceMapType(
-          getAnyCoercion(innerSource, innerTarget).getOrElse(return None),
-          innerSource,
-          innerTarget,
-        )
-      case _ => return null
-    })
+        Some {
+          CoerceMapType(
+            getAnyCoercion(innerSource, innerTarget).getOrElse(return None),
+            innerSource,
+            innerTarget,
+          )
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTVar[G](
       source: TVar[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTConst[G](
       source: TConst[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (TConst(source), TConst(target)) =>
-        getAnyCoercion(source, target).getOrElse(return None)
+    (source, target) match {
+      case (TConst(source), TConst(target)) => getAnyCoercion(source, target)
       case (TConst(inner), target) =>
-        return constCoercion(inner, target, toConst = false)
-    })
+        constCoercion(inner, target, toConst = false)
+    }
 
   override def anyCoercionFromTUnique[G](
       source: TUnique[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TUnique(source, si), TUnique(target, ti)) =>
-        val coercion = getAnyCoercion(source, target).getOrElse(return None)
-        if (si == ti) { coercion }
-        else { CoerceBetweenUnique(si, ti, coercion) }
+        Some {
+          val coercion = getAnyCoercion(source, target).getOrElse(return None)
+          if (si == ti) { coercion }
+          else { CoerceBetweenUnique(si, ti, coercion) }
+        }
       case (TUnique(inner, unique), target) =>
-        return uniqueCoercion(inner, unique, target, toUnique = false)
-    })
+        uniqueCoercion(inner, unique, target, toUnique = false)
+    }
 
   override def anyCoercionFromCTStructUnique[G](
       source: CTStructUnique[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (t: CTStructUnique[G], s)
           if C.stripUniqueType(t) == C.stripUniqueType(s) =>
-        CoerceBetweenUniqueStruct(t, s)
-      case _ => return null
-    })
+        Some(CoerceBetweenUniqueStruct(t, s))
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTPointer[G](
       source: TPointer[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (s @ TPointer(innerLeft, uniqueL), t @ TPointer(innerRight, uniqueR))
           if uniqueL == uniqueR =>
-        getPointerCoercion(s, t, innerLeft, innerRight).getOrElse(return None)
+        getPointerCoercion(s, t, innerLeft, innerRight)
       case (s @ TPointer(innerLeft, None), t @ CTPointer(innerRight)) =>
-        getPointerCoercion(s, t, innerLeft, innerRight).getOrElse(return None)
+        getPointerCoercion(s, t, innerLeft, innerRight)
       case (
             TPointer(elementL, uniqueL),
             TPointerArray(elementR, dimensions, uniqueR),
           ) if uniqueL == uniqueR && dimensions.length == 1 =>
-        CoercionSequence(Seq(
-          getPointerCoercion(source, target, elementL, elementR)
-            .getOrElse(return None),
-          CoercePointerPointerArray(elementL, dimensions, uniqueL),
-        ))
+        Some {
+          CoercionSequence(Seq(
+            getPointerCoercion(source, target, elementL, elementR)
+              .getOrElse(return None),
+            CoercePointerPointerArray(elementL, dimensions, uniqueL),
+          ))
+        }
       case (TPointer(TAny(), uniqueL), TPointer(any, uniqueR))
           if uniqueL == uniqueR =>
-        CoerceIdentity(TPointer(any, uniqueR))
+        Some(CoerceIdentity(TPointer(any, uniqueR)))
       case (TPointer(any, uniqueL), TPointer(TAny(), uniqueR))
           if uniqueL == uniqueR =>
-        CoerceIdentity(TPointer(any, uniqueR))
-      case _ => return pointerCoercion(source, target)
-    })
+        Some(CoerceIdentity(TPointer(any, uniqueR)))
+      case _ => pointerCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTNonNullPointer[G](
       source: TNonNullPointer[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TNonNullPointer(innerType, uniqueL), TPointer(element, uniqueR))
           if uniqueL == uniqueR && innerType == element =>
-        CoerceNonNullPointer(target)
+        Some(CoerceNonNullPointer(target))
       case (TNonNullPointer(a, uniqueL), TNonNullPointer(b, uniqueR))
           if uniqueL == uniqueR && getAnyCoercion(a, b).isDefined =>
-        CoerceIdentity(target)
+        Some(CoerceIdentity(target))
       case (TNonNullPointer(_, _), TNonNullPointer(TVoid(), _)) =>
-        CoerceIdentity(target)
+        Some(CoerceIdentity(target))
       case (TNonNullPointer(TVoid(), _), TNonNullPointer(_, _)) =>
-        CoerceIdentity(target)
+        Some(CoerceIdentity(target))
       // Below two cases are for AddrOf struct fields which return unique non-null pointers before the TUnique qualifier is removed by the TypeQualifierCoercion
       case (
             s @ TNonNullPointer(a, Some(uniqueA)),
             t @ TPointer(TUnique(b, uniqueB), None),
           ) if uniqueA == uniqueB =>
-        getPointerCoercion(s, t, a, b).getOrElse(return None)
+        getPointerCoercion(s, t, a, b)
       case (
             s @ TNonNullPointer(a, Some(uniqueA)),
             t @ CTPointer(TUnique(b, uniqueB)),
           ) if uniqueA == uniqueB =>
-        getPointerCoercion(s, t, a, b).getOrElse(return None)
-      case _ => return pointerCoercion(source, target)
-    })
+        getPointerCoercion(s, t, a, b)
+      case _ => pointerCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTConstPointer[G](
       source: TConstPointer[G],
       target: Type[G],
-  ): Option[Coercion[G]] = pointerCoercion(source, target)
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = pointerCoercion(source, target, otherwise)
 
   override def anyCoercionFromTNonNullConstPointer[G](
       source: TNonNullConstPointer[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TNonNullConstPointer(innerType), TConstPointer(element))
           if innerType == element =>
-        CoerceNonNullPointer(target)
-      case _ => return pointerCoercion(source, target)
-    })
+        Some(CoerceNonNullPointer(target))
+      case _ => pointerCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTSeq[G](
       source: TSeq[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TSeq(innerSource), TSeq(innerTarget)) =>
-        CoerceMapSeq(
-          getAnyCoercion(innerSource, innerTarget).getOrElse(return None),
-          innerSource,
-          innerTarget,
-        )
-      case _ => return null
-    })
+        Some {
+          CoerceMapSeq(
+            getAnyCoercion(innerSource, innerTarget).getOrElse(return None),
+            innerSource,
+            innerTarget,
+          )
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTSet[G](
       source: TSet[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TSet(innerSource), TSet(innerTarget)) =>
-        CoerceMapSet(
-          getPromotion(innerSource, innerTarget).getOrElse(return None),
-          innerSource,
-          innerTarget,
-        )
-      case _ => return null
-    })
+        Some {
+          CoerceMapSet(
+            getPromotion(innerSource, innerTarget).getOrElse(return None),
+            innerSource,
+            innerTarget,
+          )
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTBag[G](
       source: TBag[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TBag(innerSource), TBag(innerTarget)) =>
-        CoerceMapBag(
-          getPromotion(innerSource, innerTarget).getOrElse(return None),
-          innerSource,
-          innerTarget,
-        )
-      case _ => return null
-    })
+        Some {
+          CoerceMapBag(
+            getPromotion(innerSource, innerTarget).getOrElse(return None),
+            innerSource,
+            innerTarget,
+          )
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTMap[G](
       source: TMap[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TMap(sourceKey, innerSource), TMap(targetKey, innerTarget))
           if sourceKey == targetKey =>
-        CoerceMapMap(
-          getAnyCoercion(innerSource, innerTarget).getOrElse(return None),
-          (sourceKey, innerSource),
-          (sourceKey, innerTarget),
-        )
-      case _ => return null
-    })
+        Some {
+          CoerceMapMap(
+            getAnyCoercion(innerSource, innerTarget).getOrElse(return None),
+            (sourceKey, innerSource),
+            (sourceKey, innerTarget),
+          )
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTOption[G](
       source: TOption[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (source @ TOption(innerSource), target @ TOption(innerTarget)) =>
-        CoerceMapOption(
-          getAnyCoercion(innerSource, innerTarget).getOrElse(return None),
-          innerSource,
-          innerTarget,
-        )
-      case _ => return null
-    })
+        Some {
+          CoerceMapOption(
+            getAnyCoercion(innerSource, innerTarget).getOrElse(return None),
+            innerSource,
+            innerTarget,
+          )
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTTuple[G](
       source: TTuple[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (
             source @ TTuple(Seq(leftSource, rightSource)),
             target @ TTuple(Seq(leftTarget, rightTarget)),
           ) =>
-        CoerceMapTuple(
-          inner = Seq(
-            getAnyCoercion(leftSource, leftTarget).getOrElse(return None),
-            getAnyCoercion(rightSource, rightTarget).getOrElse(return None),
-          ),
-          sourceTypes = Seq(leftSource, rightSource),
-          targetTypes = Seq(leftTarget, rightTarget),
-        )
-      case _ => return null
-    })
+        Some {
+          CoerceMapTuple(
+            inner = Seq(
+              getAnyCoercion(leftSource, leftTarget).getOrElse(return None),
+              getAnyCoercion(rightSource, rightTarget).getOrElse(return None),
+            ),
+            sourceTypes = Seq(leftSource, rightSource),
+            targetTypes = Seq(leftTarget, rightTarget),
+          )
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTEither[G](
       source: TEither[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (
             source @ TEither(leftSource, rightSource),
             target @ TEither(leftTarget, rightTarget),
           ) =>
-        CoerceMapEither(
-          (
-            getAnyCoercion(leftSource, leftTarget).getOrElse(return None),
-            getAnyCoercion(rightSource, rightTarget).getOrElse(return None),
-          ),
-          (leftSource, rightSource),
-          (leftTarget, rightTarget),
-        )
-      case _ => return null
-    })
+        Some {
+          CoerceMapEither(
+            (
+              getAnyCoercion(leftSource, leftTarget).getOrElse(return None),
+              getAnyCoercion(rightSource, rightTarget).getOrElse(return None),
+            ),
+            (leftSource, rightSource),
+            (leftTarget, rightTarget),
+          )
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTMatrix[G](
       source: TMatrix[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TMatrix(innerSource), TMatrix(innerTarget)) =>
-        CoerceMapMatrix(
-          getAnyCoercion(innerSource, innerTarget).getOrElse(return None),
-          innerSource,
-          innerTarget,
-        )
-      case _ => return null
-    })
+        Some {
+          CoerceMapMatrix(
+            getAnyCoercion(innerSource, innerTarget).getOrElse(return None),
+            innerSource,
+            innerTarget,
+          )
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTVector[G](
       source: TVector[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TVector(sizeSource, innerSource), TVector(sizeTarget, innerTarget))
           if sizeSource == sizeTarget =>
-        CoerceMapVector(
-          getPromotion(innerSource, innerTarget).getOrElse(return None),
-          innerSource,
-          innerTarget,
-          sizeTarget,
-        )
-      case _ => return null
-    })
+        Some {
+          CoerceMapVector(
+            getPromotion(innerSource, innerTarget).getOrElse(return None),
+            innerSource,
+            innerTarget,
+            sizeTarget,
+          )
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTAny[G](
       source: TAny[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTNothing[G](
       source: TNothing[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTAnyValue[G](
       source: TAnyValue[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTVoid[G](
       source: TVoid[G],
       target: Type[G],
-  ): Option[Coercion[G]] = functionVoidCoercion(source, target)
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = functionVoidCoercion(source, target, otherwise)
 
   override def anyCoercionFromTNull[G](
       source: TNull[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (TNull(), TRef()) => CoerceNullRef()
-      case (TNull(), TArray(target)) => CoerceNullArray(target)
+    (source, target) match {
+      case (TNull(), TRef()) => Some(CoerceNullRef())
+      case (TNull(), TArray(target)) => Some(CoerceNullArray(target))
       case (TNull(), TByReferenceClass(target, typeArgs)) =>
-        CoerceNullClass(target, typeArgs)
+        Some(CoerceNullClass(target, typeArgs))
       case (TNull(), target @ TClassUnique(_, _)) =>
-        getAnyCoercion(TNull(), target.inner).getOrElse(return None)
-      case (TNull(), JavaTClass(target, _)) => CoerceNullJavaClass(target)
-      case (TNull(), TAnyClass()) => CoerceNullAnyClass()
+        getAnyCoercion(TNull(), target.inner)
+      case (TNull(), JavaTClass(target, _)) => Some(CoerceNullJavaClass(target))
+      case (TNull(), TAnyClass()) => Some(CoerceNullAnyClass())
       case (TNull(), target: PointerType[G]) if !target.isNonNull =>
-        CoerceNullPointer(target)
-      case (TNull(), target: CPointerType[G]) => CoerceNullPointer(target)
+        Some(CoerceNullPointer(target))
+      case (TNull(), target: CPointerType[G]) => Some(CoerceNullPointer(target))
       case (TNull(), target: PointerArrayType[G]) if !target.isNonNull =>
-        CoerceNullPointerArray(target)
-      case (TNull(), TEnum(target)) => CoerceNullEnum(target)
-      case (TNull(), LLVMTPointer(target)) => CoerceNullLLVMPointer(target)
-      case _ => return null
-    })
+        Some(CoerceNullPointerArray(target))
+      case (TNull(), TEnum(target)) => Some(CoerceNullEnum(target))
+      case (TNull(), LLVMTPointer(target)) =>
+        Some(CoerceNullLLVMPointer(target))
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTBool[G](
       source: TBool[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (TBool(), TResource()) => CoerceBoolResource()
+    (source, target) match {
+      case (TBool(), TResource()) => Some(CoerceBoolResource())
       case (TBool(), TResourceVal()) =>
-        CoercionSequence(Seq(CoerceBoolResource(), CoerceResourceResourceVal()))
-      case (TBool(), TCInt()) => CoerceBoolCInt(target)
-      case _ => return null
-    })
+        Some(CoercionSequence(
+          Seq(CoerceBoolResource(), CoerceResourceResourceVal())
+        ))
+      case (TBool(), TCInt()) => Some(CoerceBoolCInt(target))
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTResource[G](
       source: TResource[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TResource(), TAnyValue()) =>
-        CoercionSequence(Seq(
-          CoerceResourceResourceVal(),
-          CoerceSomethingAnyValue(TResourceVal()),
-        ))
-      case (TResource(), TResourceVal()) => CoerceResourceResourceVal()
-      case _ => return null
-    })
+        Some {
+          CoercionSequence(Seq(
+            CoerceResourceResourceVal(),
+            CoerceSomethingAnyValue(TResourceVal()),
+          ))
+        }
+      case (TResource(), TResourceVal()) => Some(CoerceResourceResourceVal())
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTResourceVal[G](
       source: TResourceVal[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (TResourceVal(), TResource()) => CoerceResourceValResource()
-      case _ => return null
-    })
+    (source, target) match {
+      case (TResourceVal(), TResource()) => Some(CoerceResourceValResource())
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTChar[G](
       source: TChar[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTString[G](
       source: TString[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTRef[G](
       source: TRef[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTProcess[G](
       source: TProcess[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTInt[G](
       source: TInt[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (TInt(), LLVMTInt(_)) => CoerceIdentity(target)
-      case _ => return intRationalCoercion(source, target)
-    })
+    (source, target) match {
+      case (TInt(), LLVMTInt(_)) => Some(CoerceIdentity(target))
+      case _ => intRationalCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTCheckedInt[G](
       source: TCheckedInt[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (TCheckedInt(_, _), TInt()) => CoerceCheckedIntInt()
-      case _ => return intRationalCoercion(source, target)
-    })
+    (source, target) match {
+      case (TCheckedInt(_, _), TInt()) => Some(CoerceCheckedIntInt())
+      case _ => intRationalCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTBoundedInt[G](
       source: TBoundedInt[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (TBoundedInt(gte, lt), TFraction()) if gte >= 1 && lt <= 2 =>
-        CoerceBoundIntFrac()
+        Some(CoerceBoundIntFrac())
       case (source @ TBoundedInt(gte, lt), TZFraction())
           if gte >= 0 && lt <= 2 =>
-        CoerceBoundIntZFrac(source)
+        Some(CoerceBoundIntZFrac(source))
       case (source @ TBoundedInt(_, _), target: TFloat[G]) =>
-        CoerceBoundIntFloat(source, target)
+        Some(CoerceBoundIntFloat(source, target))
       case (source @ TBoundedInt(gte, lt), target @ TBoundedInt(t_gte, t_lt))
           if t_gte <= gte && t_lt >= lt =>
-        CoerceWidenBound(source, target)
+        Some(CoerceWidenBound(source, target))
       case (source: TBoundedInt[G], target: TInt[G]) =>
-        CoerceUnboundInt(source, target)
+        Some(CoerceUnboundInt(source, target))
       case (source: TBoundedInt[G], TRational()) =>
-        CoercionSequence(Seq(CoerceUnboundInt(source, TInt()), CoerceIntRat()))
-      case _ => return intRationalCoercion(source, target)
-    })
+        Some(CoercionSequence(
+          Seq(CoerceUnboundInt(source, TInt()), CoerceIntRat())
+        ))
+      case _ => intRationalCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTFloat[G](
       source: TFloat[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (
             source @ TFloat(exponentL, mantissaL),
             target @ TFloat(exponentR, mantissaR),
           ) if exponentL <= exponentR && mantissaL <= mantissaR =>
-        CoerceIncreasePrecision(source, target)
+        Some(CoerceIncreasePrecision(source, target))
       case (TFloat(mantissa, exponent), r @ LLVMTFloat(_))
           if r.mantissa == mantissa && r.exponent == exponent =>
-        CoerceIdentity(target)
-      case _ => return floatRationalCoercion(source, target)
-    })
+        Some(CoerceIdentity(target))
+      case _ => floatRationalCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTRational[G](
       source: TRational[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       // Something with TVar?
 
       // Unsafe coercions
-      case (TRational(), TZFraction()) => CoerceRatZFrac()
+      case (TRational(), TZFraction()) => Some(CoerceRatZFrac())
       case (TRational(), TFraction()) =>
-        CoercionSequence(Seq(CoerceRatZFrac(), CoerceZFracFrac()))
-      case _ => return null
-    })
+        Some(CoercionSequence(Seq(CoerceRatZFrac(), CoerceZFracFrac())))
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTFraction[G](
       source: TFraction[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (TFraction(), TZFraction()) => CoerceFracZFrac()
+    (source, target) match {
+      case (TFraction(), TZFraction()) => Some(CoerceFracZFrac())
       case (TFraction(), TRational()) =>
-        CoercionSequence(Seq(CoerceFracZFrac(), CoerceZFracRat()))
-      case _ => return null
-    })
+        Some(CoercionSequence(Seq(CoerceFracZFrac(), CoerceZFracRat())))
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTZFraction[G](
       source: TZFraction[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (TZFraction(), TRational()) => CoerceZFracRat()
-      case (TZFraction(), TFraction()) => CoerceZFracFrac()
-      case _ => return null
-    })
+    (source, target) match {
+      case (TZFraction(), TRational()) => Some(CoerceZFracRat())
+      case (TZFraction(), TFraction()) => Some(CoerceZFracFrac())
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTModel[G](
       source: TModel[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTByReferenceClass[G](
       source: TByReferenceClass[G],
       target: Type[G],
-  ): Option[Coercion[G]] = classCoercion(source, target)
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = classCoercion(source, target, otherwise)
 
   override def anyCoercionFromTByValueClass[G](
       source: TByValueClass[G],
       target: Type[G],
-  ): Option[Coercion[G]] = classCoercion(source, target)
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = classCoercion(source, target, otherwise)
 
   override def anyCoercionFromTClassUnique[G](
       source: TClassUnique[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (source: TClassUnique[G], target: TClass[G])
           if source.cls == target.cls =>
-        CoerceBetweenUniqueClass(source, target)
+        Some(CoerceBetweenUniqueClass(source, target))
       case (source: TClassUnique[G], TAnyClass()) =>
-        CoerceClassAnyClass(source.cls, Seq())
-      case _ => return classCoercion(source, target)
-    })
+        Some(CoerceClassAnyClass(source.cls, Seq()))
+      case _ => classCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTAnyClass[G](
       source: TAnyClass[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTAxiomatic[G](
       source: TAxiomatic[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTEnum[G](
       source: TEnum[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTProverType[G](
       source: TProverType[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTVeyMontChannel[G](
       source: TVeyMontChannel[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTSmtlibArray[G](
       source: TSmtlibArray[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTSmtlibBitVector[G](
       source: TSmtlibBitVector[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTSmtlibRoundingMode[G](
       source: TSmtlibRoundingMode[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTSmtlibFloatingPoint[G](
       source: TSmtlibFloatingPoint[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTSmtlibString[G](
       source: TSmtlibString[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTSmtlibRegLan[G](
       source: TSmtlibRegLan[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTSmtlibSeq[G](
       source: TSmtlibSeq[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTCInt[G](
       source: TCInt[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (TCInt(), TInt()) => CoerceCIntInt(source)
-      case (l @ TCInt(), TBool()) => CoerceCIntBool()
-      case (TCInt(), target @ TCFloat(_, _)) => CoerceCIntCFloat(target)
+    (source, target) match {
+      case (TCInt(), TInt()) => Some(CoerceCIntInt(source))
+      case (l @ TCInt(), TBool()) => Some(CoerceCIntBool())
+      case (TCInt(), target @ TCFloat(_, _)) => Some(CoerceCIntCFloat(target))
       case (TCInt(), target @ TFloat(exponent, mantissa)) =>
-        val coercedCFloat = TCFloat[G](exponent, mantissa)
-        CoercionSequence(Seq(
-          CoerceCIntCFloat(coercedCFloat),
-          CoerceCFloatFloat(coercedCFloat, target),
-        ))
-      case _ => return intRationalCoercion(source, target)
-    })
+        Some {
+          val coercedCFloat = TCFloat[G](exponent, mantissa)
+          CoercionSequence(Seq(
+            CoerceCIntCFloat(coercedCFloat),
+            CoerceCFloatFloat(coercedCFloat, target),
+          ))
+        }
+      case _ => intRationalCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromTCFloat[G](
       source: TCFloat[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (
             source @ TCFloat(exponentL, mantissaL),
             target @ TCFloat(exponentR, mantissaR),
           ) if exponentL <= exponentR && mantissaL <= mantissaR =>
-        CoerceIncreasePrecision(source, target)
+        Some(CoerceIncreasePrecision(source, target))
       case (source @ TCFloat(_, _), target @ TCFloat(_, _)) =>
-        CoerceDecreasePrecision(source, target)
+        Some(CoerceDecreasePrecision(source, target))
       // Allow to go from C float to normal float and C Int to Int
       case (
             source @ TCFloat(exponentL, mantissaL),
             target @ TFloat(exponentR, mantissaR),
           ) if exponentL == exponentR && mantissaL == mantissaR =>
-        CoerceCFloatFloat(source, target)
+        Some(CoerceCFloatFloat(source, target))
       case (
             source @ TCFloat(exponentL, mantissaL),
             target @ TFloat(exponentR, mantissaR),
           ) if exponentL < exponentR && mantissaL < mantissaR =>
-        val coercedCFloat = TCFloat[G](exponentR, mantissaR)
-        CoercionSequence(Seq(
-          CoerceIncreasePrecision(source, coercedCFloat),
-          CoerceCFloatFloat(coercedCFloat, target),
-        ))
+        Some {
+          val coercedCFloat = TCFloat[G](exponentR, mantissaR)
+          CoercionSequence(Seq(
+            CoerceIncreasePrecision(source, coercedCFloat),
+            CoerceCFloatFloat(coercedCFloat, target),
+          ))
+        }
       case (source @ TCFloat(_, _), target @ TFloat(exponentR, mantissaR)) =>
-        val coercedCFloat = TCFloat[G](exponentR, mantissaR)
-        CoercionSequence(Seq(
-          CoerceDecreasePrecision(source, coercedCFloat),
-          CoerceCFloatFloat(coercedCFloat, target),
-        ))
-      case (source @ TCFloat(_, _), TCInt()) => CoerceCFloatCInt(source)
+        Some {
+          val coercedCFloat = TCFloat[G](exponentR, mantissaR)
+          CoercionSequence(Seq(
+            CoerceDecreasePrecision(source, coercedCFloat),
+            CoerceCFloatFloat(coercedCFloat, target),
+          ))
+        }
+      case (source @ TCFloat(_, _), TCInt()) => Some(CoerceCFloatCInt(source))
       case (source @ TCFloat(_, _), TInt()) =>
-        CoercionSequence(Seq(CoerceCFloatCInt(source), CoerceCIntInt(TCInt())))
-      case _ => return floatRationalCoercion(source, target)
-    })
+        Some(CoercionSequence(
+          Seq(CoerceCFloatCInt(source), CoerceCIntInt(TCInt()))
+        ))
+      case _ => floatRationalCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromCPrimitiveType[G](
       source: CPrimitiveType[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
     cPrimitiveCoercion(source, target, toPrimitive = false)
 
   override def anyCoercionFromCTPointer[G](
       source: CTPointer[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (CTPointer(_), TBool()) => CoercePointerBool(source)
+    (source, target) match {
+      case (CTPointer(_), TBool()) => Some(CoercePointerBool(source))
       case (s @ CTPointer(innerLeft), t @ CTPointer(innerRight)) =>
-        getPointerCoercion(s, t, innerLeft, innerRight).getOrElse(return None)
+        getPointerCoercion(s, t, innerLeft, innerRight)
       case (s @ CTPointer(innerLeft), t @ CTPointer(innerRight)) =>
-        getPointerCoercion(s, t, innerLeft, innerRight).getOrElse(return None)
+        getPointerCoercion(s, t, innerLeft, innerRight)
       case (s @ CTPointer(innerLeft), t @ TPointer(innerRight, None)) =>
-        getPointerCoercion(s, t, innerLeft, innerRight).getOrElse(return None)
-      case _ => return null
-    })
+        getPointerCoercion(s, t, innerLeft, innerRight)
+      case _ => otherwise
+    }
 
   override def anyCoercionFromCTFunction[G](
       source: CTFunction[G],
       target: Type[G],
-  ): Option[Coercion[G]] = functionVoidCoercion(source, target)
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = functionVoidCoercion(source, target, otherwise)
 
   override def anyCoercionFromCTArray[G](
       source: CTArray[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (t: CTArray[G], TArray(element)) if element == t.innerMostType =>
-        CoerceCArrayPointer(element)
+        Some(CoerceCArrayPointer(element))
       case (CTArray(_, elementL), pt: PointerType[G]) =>
-        getPointerCoercion(source, target, unwrapCArray(elementL), pt.element)
-          .getOrElse(return None)
-      case (at: CTArray[G], t @ CTPointer(element)) =>
-        val innerType = at.innerMostType
-        if (element == innerType) { CoerceCArrayPointer(innerType) }
-        else {
-          CoercionSequence(Seq(
-            CoerceCArrayPointer(element),
-            getPointerCoercion(CTPointer(innerType), t, innerType, element)
-              .getOrElse(return None),
-          ))
+        Some {
+          getPointerCoercion(source, target, unwrapCArray(elementL), pt.element)
+            .getOrElse(return None)
         }
-      case _ => return null
-    })
+      case (at: CTArray[G], t @ CTPointer(element)) =>
+        Some {
+          val innerType = at.innerMostType
+          if (element == innerType) { CoerceCArrayPointer(innerType) }
+          else {
+            CoercionSequence(Seq(
+              CoerceCArrayPointer(element),
+              getPointerCoercion(CTPointer(innerType), t, innerType, element)
+                .getOrElse(return None),
+            ))
+          }
+        }
+      case _ => otherwise
+    }
 
   override def anyCoercionFromCTStruct[G](
       source: CTStruct[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromCTVector[G](
       source: CTVector[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (source @ CTVector(_, innerType), TVector(rSize, element))
           if element == innerType && source.intSize == rSize =>
-        CoerceCVectorVector(rSize, element)
-      case _ => return null
-    })
+        Some(CoerceCVectorVector(rSize, element))
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTOpenCLVector[G](
       source: TOpenCLVector[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (source @ TOpenCLVector(lSize, innerType), TVector(rSize, element))
           if element == innerType && lSize == rSize =>
-        CoerceCVectorVector(rSize, element)
-      case _ => return null
-    })
+        Some(CoerceCVectorVector(rSize, element))
+      case _ => otherwise
+    }
 
   override def anyCoercionFromCTCudaVec[G](
       source: CTCudaVec[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromCPPPrimitiveType[G](
       source: CPPPrimitiveType[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
     cppPrimitiveCoercion(source, target, toPrimitive = false)
 
   override def anyCoercionFromCPPTArray[G](
       source: CPPTArray[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (CPPTArray(_, innerType), TArray(element)) if element == innerType =>
-        CoerceCPPArrayPointer(element)
+        Some(CoerceCPPArrayPointer(element))
       case (CPPTArray(_, innerType), TPointer(element, None)) =>
-        if (element == innerType) { CoerceCPPArrayPointer(innerType) }
-        else {
-          CoercionSequence(Seq(
-            CoerceCPPArrayPointer(element),
-            getAnyCoercion(element, innerType).getOrElse(return None),
-          ))
+        Some {
+          if (element == innerType) { CoerceCPPArrayPointer(innerType) }
+          else {
+            CoercionSequence(Seq(
+              CoerceCPPArrayPointer(element),
+              getAnyCoercion(element, innerType).getOrElse(return None),
+            ))
+          }
         }
-      case _ => return null
-    })
+      case _ => otherwise
+    }
 
   override def anyCoercionFromCPPTLambda[G](
       source: CPPTLambda[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTEvent[G](
       source: SYCLTEvent[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTHandler[G](
       source: SYCLTHandler[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTQueue[G](
       source: SYCLTQueue[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTItem[G](
       source: SYCLTItem[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTNDItem[G](
       source: SYCLTNDItem[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTRange[G](
       source: SYCLTRange[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTNDRange[G](
       source: SYCLTNDRange[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTBuffer[G](
       source: SYCLTBuffer[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTAccessor[G](
       source: SYCLTAccessor[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTLocalAccessor[G](
       source: SYCLTLocalAccessor[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSYCLTAccessMode[G](
       source: SYCLTAccessMode[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromJavaNamedType[G](
       source: JavaNamedType[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromJavaTClass[G](
       source: JavaTClass[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (
             source @ JavaTClass(sourceClass, Nil),
             target @ JavaTClass(targetClass, Nil),
           ) if sourceClass.decl.transSupportArrows(Set.empty).exists {
             case (_, supp) => supp == targetClass.decl
           } =>
-        CoerceJavaSupports(sourceClass, targetClass)
+        Some(CoerceJavaSupports(sourceClass, targetClass))
       case (source @ JavaTClass(sourceClass, Nil), TAnyClass()) =>
-        CoerceJavaClassAnyClass(sourceClass)
-      case _ => return null
-    })
+        Some(CoerceJavaClassAnyClass(sourceClass))
+      case _ => otherwise
+    }
 
   override def anyCoercionFromJavaWildcard[G](
       source: JavaWildcard[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromLLVMTInt[G](
       source: LLVMTInt[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
-      case (LLVMTInt(_), TInt()) => CoerceLLVMIntInt()
-      case (LLVMTInt(_), TBool()) => CoerceLLVMIntBool()
-      case _ => return intRationalCoercion(source, target)
-    })
+    (source, target) match {
+      case (LLVMTInt(_), TInt()) => Some(CoerceLLVMIntInt())
+      case (LLVMTInt(_), TBool()) => Some(CoerceLLVMIntBool())
+      case _ => intRationalCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromLLVMTFloat[G](
       source: LLVMTFloat[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       case (l @ LLVMTFloat(_), TFloat(mantissa, exponent))
           if l.mantissa == mantissa && l.exponent == exponent =>
-        CoerceIdentity(target)
-      case _ => return floatRationalCoercion(source, target)
-    })
+        Some(CoerceIdentity(target))
+      case _ => floatRationalCoercion(source, target, otherwise)
+    }
 
   override def anyCoercionFromLLVMTFunction[G](
       source: LLVMTFunction[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromLLVMTPointer[G](
       source: LLVMTPointer[G],
       target: Type[G],
+      otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    Some((source, target) match {
+    (source, target) match {
       // We do not check correct typing on the LLVMTPointers yet, leaving this for after type inference
-      case (LLVMTPointer(_), LLVMTPointer(_)) => CoerceIdentity(source)
-      case _ => return null
-    })
+      case (LLVMTPointer(_), LLVMTPointer(_)) => Some(CoerceIdentity(source))
+      case _ => otherwise
+    }
 
   override def anyCoercionFromLLVMTMetadata[G](
       source: LLVMTMetadata[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromLLVMTStruct[G](
       source: LLVMTStruct[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromLLVMTArray[G](
       source: LLVMTArray[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromLLVMTVector[G](
       source: LLVMTVector[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromPVLNamedType[G](
       source: PVLNamedType[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTChoreography[G](
       source: TChoreography[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTPVLChoreography[G](
       source: TPVLChoreography[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTEndpoint[G](
       source: TEndpoint[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromSilverPartialTAxiomatic[G](
       source: SilverPartialTAxiomatic[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   override def anyCoercionFromTIsarType[G](
       source: TIsarType[G],
       target: Type[G],
-  ): Option[Coercion[G]] = null
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
 
   def getPromotion[G](source: Type[G], target: Type[G]): Option[Coercion[G]] =
     getCoercion(source, target) match {
