@@ -71,6 +71,8 @@ case object Backend {
             None,
           options.skipBackend,
           options.devTimeBackend,
+          checkSilverReparse =
+            !options.isReleaseMode && !options.devUnsafeOptimization,
         )
 
       case types.Backend.Carbon =>
@@ -89,6 +91,8 @@ case object Backend {
             None,
           options.skipBackend,
           options.devTimeBackend,
+          checkSilverReparse =
+            !options.isReleaseMode && !options.devUnsafeOptimization,
         )
     }
 }
@@ -192,6 +196,7 @@ case class SilverBackend(
     cacheDirectory: Option[Path] = None,
     override val skipVerification: Boolean = false,
     override val timeVerification: Boolean = false,
+    checkSilverReparse: Boolean = true,
 ) extends Backend {
   override def transform(
       program: Program[_ <: Generation],
@@ -200,6 +205,7 @@ case class SilverBackend(
     SilverIntermediate(backend.transform(
       program,
       output.map(p => p.resolveSibling(p.getFileName.toString + s"-$idx.vpr")),
+      checkSilverReparse,
     ))
 
   override def verify(intermediate: Intermediate): Boolean = {

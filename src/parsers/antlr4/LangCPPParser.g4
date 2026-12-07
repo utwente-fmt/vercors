@@ -181,6 +181,10 @@ pointerMemberExpression:
 	| pointerMemberExpression DotStar prependExpression
 	| pointerMemberExpression ArrowStar prependExpression;
 
+// The expression rules below are left-factored (`a tail?` instead of
+// `a | a op b`): with two alternatives that share a prefix, ANTLR must scan the
+// entire shared prefix (e.g. a whole lambda expression) at every level to pick
+// an alternative, which made parsing SYCL/C++ code very slow.
 prependExpression:
 		castExpression
     | castExpression prependOp prependExpression;
@@ -245,14 +249,16 @@ logicalOrExpression:
 	| logicalOrExpression OrOr logicalAndExpression;
 
 implicationExpression:
-		logicalOrExpression
-    | logicalOrExpression implicationOp implicationExpression;
+    logicalOrExpression implicationExpressionTail?;
+
+implicationExpressionTail: implicationOp implicationExpression;
 
 implicationOp: {specLevel>0}? valImpOp;
 
 conditionalExpression:
-	implicationExpression
-	| implicationExpression Question oneOrMoreExpressions Colon expression;
+    implicationExpression conditionalExpressionTail?;
+
+conditionalExpressionTail: Question oneOrMoreExpressions Colon expression;
 
 assignmentExpression:
   valEmbedWith? pointerMemberExpression assignmentOperator initializerClause valEmbedThen?;
