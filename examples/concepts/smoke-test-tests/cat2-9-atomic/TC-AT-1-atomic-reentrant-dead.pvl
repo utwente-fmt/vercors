@@ -1,0 +1,20 @@
+//:: cases TC_AT_1_AtomicReentrantDead
+//:: tools silicon
+//:: verdict Fail
+
+// Nested atomic on the same invariant duplicates its permission.
+class TC_AT_1_Cell {
+    int f;
+}
+
+context Perm(c.f, write);
+void test(TC_AT_1_Cell c) {
+    invariant inv (Perm(c.f, write)) {
+        atomic (inv) {
+            atomic (inv) {
+                // dead: Perm(c.f, write) is now held twice
+                c.f = c.f + 1;
+            }
+        }
+    }
+}

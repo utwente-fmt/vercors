@@ -678,9 +678,9 @@ void llvm2col::transformPallasSpecResult(llvm::CallInst &callInstruction,
     }
 }
 
-void llvm2col::transformPallasSpecResultRef(llvm::CallInst &callInstruction,
-                                         col::LlvmBasicBlock &colBlock,
-                                         pallas::FunctionCursor &funcCursor) {
+void llvm2col::transformPallasSpecResultRef(
+    llvm::CallInst &callInstruction, col::LlvmBasicBlock &colBlock,
+    pallas::FunctionCursor &funcCursor) {
     auto *llvmSpecFunc = callInstruction.getCalledFunction();
 
     // Get the function to whose contract this call instuction belongs to.

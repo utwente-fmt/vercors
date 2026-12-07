@@ -1,0 +1,10 @@
+//:: cases TC_PST_18_EnsuresFunctionCallUnsat
+//:: tools silicon
+//:: verdict Fail
+
+// Postcondition calls a function that's always false.
+
+pure boolean neverTrue(int n) = n > 0 && n < 0;
+
+ensures neverTrue(n);
+void foo(int n) { }

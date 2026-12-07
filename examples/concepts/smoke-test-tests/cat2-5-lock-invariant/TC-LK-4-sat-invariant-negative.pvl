@@ -1,0 +1,23 @@
+//:: cases TC_LK_4_SatInvariantNegative
+//:: tools silicon
+//:: verdict Pass
+
+// Negative: satisfiable lock invariant, no dead code anywhere.
+lock_invariant Perm(val, write) ** val > 0;
+class SatInvClass {
+    int val;
+
+    ensures committed(this);
+    constructor() {
+        val = 1;
+        commit this;  // fold lockInv
+    }
+
+    requires committed(this);
+    void method() {
+        lock this;
+        assert val > 0;  // holds: invariant guarantees it
+        val = val + 1;
+        unlock this;
+    }
+}

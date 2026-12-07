@@ -1,0 +1,8 @@
+//:: cases TC_PST_3_EnsuresFalseIntentional
+//:: tools silicon
+//:: verdict Fail
+
+// ensures false is recognized and skipped by postSat itself.
+
+ensures false;
+void f(int x) { }
