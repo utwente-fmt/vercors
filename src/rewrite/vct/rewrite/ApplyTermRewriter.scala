@@ -255,15 +255,23 @@ case class ApplyTermRewriter[Rule, Pre <: Generation](
 
           matches
         case None =>
-          val freeRight =
-            FreeVariables.freeVariables(right).collect {
-              case FreeVariables.ReadFreeVar(Local(Ref(v))) => v
-            }.toSet
+          // Only free variables that are bound within the pattern matter, so
+          // skip computing the free variables (which is expensive for large
+          // expressions) when the pattern has bound nothing so far.
+          val extraBindingDeps =
+            if (bindingInst.isEmpty)
+              Set.empty[Variable[Pre]]
+            else {
+              val freeRight =
+                FreeVariables.freeVariables(right).collect {
+                  case FreeVariables.ReadFreeVar(Local(Ref(v))) => v
+                }.toSet
 
-          val freeRightOfBindings = freeRight
-            .intersect(bindingInst.values.toSet)
-          val declaredAllowedBindings = leftBindings.map(bindingInst).toSet
-          val extraBindingDeps = freeRightOfBindings -- declaredAllowedBindings
+              val freeRightOfBindings = freeRight
+                .intersect(bindingInst.values.toSet)
+              val declaredAllowedBindings = leftBindings.map(bindingInst).toSet
+              freeRightOfBindings -- declaredAllowedBindings
+            }
 
           if (extraBindingDeps.nonEmpty) {
             if (debugNoMatch && debugFilter)
