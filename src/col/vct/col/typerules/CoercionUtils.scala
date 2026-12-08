@@ -73,14 +73,14 @@ case object CoercionUtils extends TypeCoercionVisitor {
 
   // Coercions are looked up in three steps: firstCoercions (the rules that come before everything
   // else), then the rules for the specific source type (the source type dispatches, with one virtual call
-  // through the generated TypeCoercionVisitor, to its method below), then lastCoercions (the rules that
-  // apply to every source type). Each step gets the rest of the lookup as `otherwise`, which it
+  // through the generated TypeCoercionVisitor, to its method below), then coercionToTarget (the rules that
+  // only look at the target type). Each step gets the rest of the lookup as `otherwise`, which it
   // returns when none of its rules match.
   def getAnyCoercion[G](source: Type[G], target: Type[G]): Option[Coercion[G]] =
     firstCoercions(
       source,
       target,
-      source.anyCoercionVisit(this, target, lastCoercions(source, target)),
+      source.anyCoercionVisit(this, target, coercionToTarget(source, target)),
     )
 
   private def firstCoercions[G](
@@ -97,8 +97,9 @@ case object CoercionUtils extends TypeCoercionVisitor {
       case _ => otherwise
     }
 
-  // The rules that apply to every source type. The last one matches everything.
-  private def lastCoercions[G](
+  // The rules that only look at the target type, so they apply to every source type. The last one
+  // matches everything.
+  private def coercionToTarget[G](
       source: Type[G],
       target: Type[G],
   ): Option[Coercion[G]] =
@@ -388,7 +389,12 @@ case object CoercionUtils extends TypeCoercionVisitor {
       source: TUnion[G],
       target: Type[G],
       otherwise: => Option[Coercion[G]],
-  ): Option[Coercion[G]] = unionCoercion(source, target, toUnion = false)
+  ): Option[Coercion[G]] =
+    target match {
+      // As on dev, these rules for the target come before the rules for a union source.
+      case _: TUnique[G] | _: TConst[G] | _: TAnyValue[G] => otherwise
+      case _ => unionCoercion(source, target, toUnion = false)
+    }
 
   override def anyCoercionFromTArray[G](
       source: TArray[G],
@@ -512,6 +518,9 @@ case object CoercionUtils extends TypeCoercionVisitor {
       otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
     (source, target) match {
+      // As on dev, "to unique" comes before the const rules.
+      case (_, TUnique(inner, unique)) =>
+        uniqueCoercion(inner, unique, source, toUnique = true)
       case (TConst(source), TConst(target)) => getAnyCoercion(source, target)
       case (TConst(inner), target) =>
         constCoercion(inner, target, toConst = false)
@@ -1182,7 +1191,12 @@ case object CoercionUtils extends TypeCoercionVisitor {
       target: Type[G],
       otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    cPrimitiveCoercion(source, target, toPrimitive = false)
+    target match {
+      // As on dev, these rules for the target come before the rules for a C primitive source.
+      case _: TUnique[G] | _: TConst[G] | _: TAnyValue[G] | _: TUnion[G] =>
+        otherwise
+      case _ => cPrimitiveCoercion(source, target, toPrimitive = false)
+    }
 
   override def anyCoercionFromCTPointer[G](
       source: CTPointer[G],
@@ -1275,7 +1289,13 @@ case object CoercionUtils extends TypeCoercionVisitor {
       target: Type[G],
       otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
-    cppPrimitiveCoercion(source, target, toPrimitive = false)
+    target match {
+      // As on dev, these rules for the target come before the rules for a C++ primitive source.
+      case _: TUnique[G] | _: TConst[G] | _: TAnyValue[G] | _: TUnion[G] |
+          _: CPrimitiveType[G] =>
+        otherwise
+      case _ => cppPrimitiveCoercion(source, target, toPrimitive = false)
+    }
 
   override def anyCoercionFromCPPTArray[G](
       source: CPPTArray[G],
