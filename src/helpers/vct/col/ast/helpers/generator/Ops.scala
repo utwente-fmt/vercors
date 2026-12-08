@@ -34,7 +34,7 @@ class Ops extends NodeGenerator {
   def coerceVisit(node: NodeDefinition): List[Stat] =
     if (node.family == ExprName)
       List(q"""
-        def coerceVisit(v: _root_.vct.col.ast.rewrite.CoerceExprVisitor[G])(implicit o: $Origin): $Expr[G] =
+        def coerceVisit(v: _root_.vct.col.ast.rewrite.CoerceExprVisitor[G]): $Expr[G] =
           v.${CoerceExprVisitor.visitName(node)}(this)
       """)
     else if (node.family == CoerceExprVisitor.TypeName)

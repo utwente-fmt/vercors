@@ -41,7 +41,7 @@ class CoerceExprVisitor extends AllNodesGenerator {
           */
         trait CoerceExprVisitor[G] {
           ..${definitions.filter(_.family == ExprName).map(node => q"""
-              def ${CoerceExprVisitor.visitName(node)}(e: ${typ(node)}[G])(implicit o: $Origin): $Expr[G]
+              def ${CoerceExprVisitor.visitName(node)}(e: ${typ(node)}[G]): $Expr[G]
             """).toList}
         }
       """,

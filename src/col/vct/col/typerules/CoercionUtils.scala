@@ -391,7 +391,6 @@ case object CoercionUtils extends TypeCoercionVisitor {
       otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
     target match {
-      // As on dev, these rules for the target come before the rules for a union source.
       case _: TUnique[G] | _: TConst[G] | _: TAnyValue[G] => otherwise
       case _ => unionCoercion(source, target, toUnion = false)
     }
@@ -518,7 +517,6 @@ case object CoercionUtils extends TypeCoercionVisitor {
       otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
     (source, target) match {
-      // As on dev, "to unique" comes before the const rules.
       case (_, TUnique(inner, unique)) =>
         uniqueCoercion(inner, unique, source, toUnique = true)
       case (TConst(source), TConst(target)) => getAnyCoercion(source, target)
@@ -1192,7 +1190,6 @@ case object CoercionUtils extends TypeCoercionVisitor {
       otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
     target match {
-      // As on dev, these rules for the target come before the rules for a C primitive source.
       case _: TUnique[G] | _: TConst[G] | _: TAnyValue[G] | _: TUnion[G] =>
         otherwise
       case _ => cPrimitiveCoercion(source, target, toPrimitive = false)
@@ -1290,7 +1287,6 @@ case object CoercionUtils extends TypeCoercionVisitor {
       otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] =
     target match {
-      // As on dev, these rules for the target come before the rules for a C++ primitive source.
       case _: TUnique[G] | _: TConst[G] | _: TAnyValue[G] | _: TUnion[G] |
           _: CPrimitiveType[G] =>
         otherwise
