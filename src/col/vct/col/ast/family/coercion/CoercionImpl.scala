@@ -14,6 +14,7 @@ trait CoercionImpl[G] extends CoercionFamilyOps[G] {
       case CoercionSequence(coercions) => coercions.forall(_.isCPromoting)
       case CoerceJoinUnion(inner, _, _) => inner.forall(_.isPromoting)
       case CoerceSelectUnion(inner, _, _, _) => inner.isPromoting
+      case CoerceBetweenUnique(_, _, inner) => inner.isCPromoting
       case CoerceMapOption(inner, _, _) => inner.isCPromoting
       case CoerceMapTuple(inner, _, _) => inner.forall(_.isCPromoting)
       case CoerceMapEither(inner, _, _) =>
