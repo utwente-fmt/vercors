@@ -198,7 +198,7 @@ class VeyMontSpec extends VercorsSpec with LazyLogging {
           } else
             Seq()
 
-        HardTestTimeout(Span(405, Seconds), fullDesc) {
+        HardTestTimeout(Span(435, Seconds), fullDesc) {
           failAfter(Span(400, Seconds)) {
             val expectedResult = ResultModel.ofTestSpec(fail, fails, error)
             val (actualResult, humanReadableResult) = ResultModel

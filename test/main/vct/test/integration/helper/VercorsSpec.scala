@@ -83,7 +83,7 @@ abstract class VercorsSpec extends AnyFlatSpec {
       LoggerFactory.getLogger("viper").asInstanceOf[Logger].setLevel(Level.OFF)
       LoggerFactory.getLogger("vct").asInstanceOf[Logger].setLevel(Level.INFO)
 
-      HardTestTimeout(Span(305, Seconds), fullDesc) {
+      HardTestTimeout(Span(335, Seconds), fullDesc) {
         failAfter(Span(300, Seconds)) {
           matchVerdict(verdict, backend match {
             case types.Backend.Silicon =>
