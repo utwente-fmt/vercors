@@ -83,19 +83,21 @@ abstract class VercorsSpec extends AnyFlatSpec {
       LoggerFactory.getLogger("viper").asInstanceOf[Logger].setLevel(Level.OFF)
       LoggerFactory.getLogger("vct").asInstanceOf[Logger].setLevel(Level.INFO)
 
-      failAfter(Span(300, Seconds)) {
-        matchVerdict(verdict, backend match {
-          case types.Backend.Silicon =>
-            Verify.verifyWithOptions(
-              Options.parse((Seq("--backend", "silicon", "--debug-mode") ++ flags).toArray).get,
-              inputs
-            )
-          case types.Backend.Carbon =>
-            Verify.verifyWithOptions(
-              Options.parse((Seq("--backend", "carbon", "--debug-mode") ++ flags).toArray).get,
-              inputs
-            )
-        })
+      HardTestTimeout(Span(335, Seconds), fullDesc) {
+        failAfter(Span(300, Seconds)) {
+          matchVerdict(verdict, backend match {
+            case types.Backend.Silicon =>
+              Verify.verifyWithOptions(
+                Options.parse((Seq("--backend", "silicon", "--debug-mode") ++ flags).toArray).get,
+                inputs
+              )
+            case types.Backend.Carbon =>
+              Verify.verifyWithOptions(
+                Options.parse((Seq("--backend", "carbon", "--debug-mode") ++ flags).toArray).get,
+                inputs
+              )
+          })
+        }
       }
     }
   }

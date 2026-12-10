@@ -198,20 +198,22 @@ class VeyMontSpec extends VercorsSpec with LazyLogging {
           } else
             Seq()
 
-        failAfter(Span(400, Seconds)) {
-          val expectedResult = ResultModel.ofTestSpec(fail, fails, error)
-          val (actualResult, humanReadableResult) = ResultModel
-            .ofFrontendOutput(VeyMont.ofOptions(
-              Options.parse(
-                (Seq("--veymont") ++ outputFlags ++ flags ++ Option(flag).toSeq)
-                  .toArray
-              ).get,
-              actualInputs,
-            ))
+        HardTestTimeout(Span(435, Seconds), fullDesc) {
+          failAfter(Span(400, Seconds)) {
+            val expectedResult = ResultModel.ofTestSpec(fail, fails, error)
+            val (actualResult, humanReadableResult) = ResultModel
+              .ofFrontendOutput(VeyMont.ofOptions(
+                Options.parse(
+                  (Seq("--veymont") ++ outputFlags ++ flags ++ Option(flag).toSeq)
+                    .toArray
+                ).get,
+                actualInputs,
+              ))
 
-          processResult(expectedResult, actualResult, humanReadableResult)
+            processResult(expectedResult, actualResult, humanReadableResult)
 
-          Option(processImplementation).foreach(f => f(tempSource))
+            Option(processImplementation).foreach(f => f(tempSource))
+          }
         }
       }
     }
