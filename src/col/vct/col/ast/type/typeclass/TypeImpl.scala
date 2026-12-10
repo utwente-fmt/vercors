@@ -7,10 +7,19 @@ import vct.col.rewrite.NonLatchingRewriter
 import vct.col.typerules.{CoercionUtils, TypeSize}
 import vct.col.print._
 import vct.col.ast.ops.TypeFamilyOps
+import vct.col.ast.rewrite.TypeCoercionVisitor
 import vct.col.util.IdentitySuccessorsProvider
 
 trait TypeImpl[G] extends TypeFamilyOps[G] {
   this: Type[G] =>
+
+  /** Dispatches to the visitor method for this type (generated per node). */
+  def anyCoercionVisit(
+      v: TypeCoercionVisitor,
+      target: Type[G],
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]]
+
   var storedBits: TypeSize = TypeSize.Unknown()
 
   def bits: TypeSize = storedBits
