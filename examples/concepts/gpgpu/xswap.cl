@@ -58,6 +58,7 @@ inline pure int ceil_div(int a, int b) = (a + b - 1) / b;
         {:ygm[acc1d(\gtid + i*get_global_size(0), y_offset, n, y_inc)]:});
 @*/
 // Full version of the kernel with offsets and strided accesses
+//@ kernel_dim 1;
 __kernel void Xswap(const int n,
            /*@unique<1>*/ __global float* xgm, const int x_offset, const int x_inc,
            /*@unique<2>*/ __global float* ygm, const int y_offset, const int y_inc) {

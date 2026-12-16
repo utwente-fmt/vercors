@@ -60,6 +60,30 @@ case object LangCToCol {
       )
   }
 
+  private case class MissingKernelDim(kernel: CGpgpuKernelSpecifier[_])
+      extends UserError {
+    override def code: String = "missingKernelDim"
+    override def text: String =
+      kernel.o.messageInContext(
+        "This kernel has no `kernel_dim` clause. Add e.g. `kernel_dim 1;` to its contract to state how many dimensions (1, 2 or 3) of the grid and blocks it uses."
+      )
+  }
+
+  private case class WrongKernelDim(dim: CGpuKernelDim[_]) extends UserError {
+    override def code: String = "wrongKernelDim"
+    override def text: String =
+      dim.o.messageInContext("The kernel dimension must be 1, 2 or 3.")
+  }
+
+  private case class KernelDimOnNonKernel(dim: CGpuKernelDim[_])
+      extends UserError {
+    override def code: String = "kernelDimOnNonKernel"
+    override def text: String =
+      dim.o.messageInContext(
+        "`kernel_dim` can only be used in the contract of a GPU kernel."
+      )
+  }
+
   private case class SharedMemSizeBlame(
       inv: GpgpuCudaKernelInvocation[_],
       elementType: Type[_],
@@ -730,6 +754,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             k,
             func.blame,
             extractBody = extract,
+            specs = func.specs,
           ))
           cKernelSuccessor(func) = kernel
           func.ref match {
@@ -740,6 +765,9 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case None =>
           func.specs.collectFirst { case k: CExtractGPUKernelBody[_] =>
             throw WrongExtractBody(k)
+          }
+          func.specs.collectFirst { case d: CGpuKernelDim[_] =>
+            throw KernelDimOnNonKernel(d)
           }
           val params =
             rw.variables.collect { info.params.get.foreach(rw.dispatch) }._1
@@ -774,7 +802,14 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       kernelSpec: CGpgpuKernelSpecifier[Pre],
       blame: Blame[CallableFailure],
       extractBody: Boolean,
+      specs: Seq[CDeclarationSpecifier[Pre]],
   ): GpuKernel[Post] = {
+    val kernelDim =
+      specs.collectFirst { case d: CGpuKernelDim[Pre] => d } match {
+        case None => throw MissingKernelDim(kernelSpec)
+        case Some(d) if d.dim < 1 || d.dim > 3 => throw WrongKernelDim(d)
+        case Some(d) => d.dim.toInt
+      }
     dynamicSharedMemNames.clear()
     staticSharedMemNames.clear()
     globalMemNames.clear()
@@ -800,6 +835,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           params = params,
           sharedMemory = sharedMemory,
           body = implFiltered.map(rw.dispatch),
+          kernelDim = kernelDim,
           contract = contract.rewrite(requires = {
             // \old in the precondition of a kernel refers to the state at
             // kernel launch, which is the current state.
@@ -1118,6 +1154,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                   k,
                   AbstractApplicable,
                   extractBody = false,
+                  specs = decl.decl.specs,
                 ))
             case None =>
               cFunctionDeclSuccessor((decl, idx)) = rw.globalDeclarations

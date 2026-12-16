@@ -21,6 +21,7 @@
 
   ensures \gtid<n ==> {:out[\gtid]:} == \old(out[\gtid]) + in[0];
 @*/
+//@ kernel_dim 1;
 __kernel void blur_x(global int* in, global int* out, int n, global int* s) {
   int tid = get_group_id(0) * get_local_size(0) + get_local_id(0);
   if(get_local_id(0) == 0) {

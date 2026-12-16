@@ -86,6 +86,11 @@ case class LLVMContractToCol[G](
       // case ValContractClause11(_, invariant, _) => collector.lock_invariant += ((contract, convert(invariant)))
       case ValContractClause12(decreases, _) =>
         collector.decreases += ((contract, convert(decreases)))
+      case ValContractClause13(_, _, _) =>
+        fail(
+          contract,
+          "kernel_dim is only supported for CUDA and OpenCL kernels.",
+        )
     }
 
   def convert(implicit decreases: ValDecreasesContext): DecreasesClause[G] =

@@ -15,6 +15,7 @@
     context_everywhere \pointer_length(out) >= 1;
     context_everywhere (\forall* int i; 0<=i && i < len ; Perm({:in[i]:}, read));
 @*/
+//@ kernel_dim 1;
 __global__ void example(int in[], int len, int* out) {
     int tid = threadIdx.x;
     int tmp = in[tid];

@@ -12,6 +12,7 @@
   ensures \gtid*2 < size ==> {:c[\gtid*2]:} == a[\gtid*2] + b[\gtid*2];
   ensures \gtid*2+1 < size ==> {:c[\gtid*2+1]:} == a[\gtid*2+1] + b[\gtid*2+1];
 @*/
+//@ kernel_dim 1;
 __global__ void addArrays(int* a, int* b, int* c, int size) {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (2*tid+1 < size) {

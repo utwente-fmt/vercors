@@ -3059,6 +3059,12 @@ final case class OpenCLKernel[G]()(val blame: Blame[KernelFailure])(
 final case class CExtractGPUKernelBody[G]()(implicit val o: Origin)
     extends CDeclarationSpecifier[G] with CExtractGPUKernelBodyImpl[G]
 
+/** The `kernel_dim d` clause of a GPU kernel: the kernel only uses the first
+  * `d` dimensions.
+  */
+final case class CGpuKernelDim[G](dim: BigInt)(implicit val o: Origin)
+    extends CDeclarationSpecifier[G] with CGpuKernelDimImpl[G]
+
 @family
 final case class CPointer[G](qualifiers: Seq[CTypeQualifier[G]])(
     implicit val o: Origin
@@ -3222,6 +3228,7 @@ final class GpuKernel[G](
     val body: Option[Statement[G]],
     val contract: ApplicableContract[G],
     val extractBody: Boolean,
+    val kernelDim: Int,
 )(val blame: Blame[KernelFailure])(implicit val o: Origin)
     extends GlobalDeclaration[G] with GpuKernelImpl[G]
 

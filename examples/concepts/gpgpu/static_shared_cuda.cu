@@ -20,6 +20,7 @@
 
   ensures \gtid<n ==> {:out[\gtid]:} == \old(out[\gtid]) + in[0];
 @*/
+//@ kernel_dim 1;
 __global__ void blur_x(int* in, int* out, int n) {
   __shared__ int s[1];
   int tid = blockIdx.x * blockDim.x + threadIdx.x;

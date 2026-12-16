@@ -5673,6 +5673,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case ck @ CUDAKernel() => CUDAKernel()(ck.blame)
       case ok @ OpenCLKernel() => OpenCLKernel()(ok.blame)
       case specifier: CExtractGPUKernelBody[Pre] => specifier
+      case specifier: CGpuKernelDim[Pre] => specifier
     }
   }
 

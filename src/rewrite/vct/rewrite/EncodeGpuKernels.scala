@@ -51,6 +51,16 @@ case object EncodeGpuKernels extends RewriterBuilder {
       o.messageInContext("We only support GPU dimensions up to size 3.")
   }
 
+  case class KernelDimExceeded(use: Node[_], dim: Int, kernel: GpuKernel[_])
+      extends UserError {
+    override def code: String = "kernelDimExceeded"
+    override def text: String =
+      use.o.messageInContext(
+        s"This uses dimension ${dimNames.lift(dim).getOrElse(dim.toString)}, but the kernel is declared with `kernel_dim ${kernel
+            .kernelDim};`, so it only uses ${dimNames.take(kernel.kernelDim).mkString(", ")}."
+      )
+  }
+
   case class NotDynamicSharedMem(e: Expr[_]) extends UserError {
     override def code: String = "notDynamicSharedMem"
     override def text: String =
@@ -251,6 +261,52 @@ case class EncodeGpuKernels[Pre <: Generation]()
       case And(l, r) => dimsOfSize1Expr(l) ++ dimsOfSize1Expr(r)
       case _ => Nil
     }
+  }
+
+  private def isSizeOneConstraint(dim: Expr[Pre], value: Expr[Pre]): Boolean =
+    (dim, intValue(value)) match {
+      case (_: GpuBlockDim[Pre] | _: GpuGridDim[Pre], Some(v)) => v == 1
+      case _ => false
+    }
+
+  /** All uses of a GPU dimension in `node`, except for constraints of the form
+    * `blockDim.y == 1`, which are consistent with any kernel dimension.
+    */
+  private def dimensionUses(node: Node[Pre]): Seq[(Int, Node[Pre])] =
+    node match {
+      case Eq(l, r) if isSizeOneConstraint(l, r) || isSizeOneConstraint(r, l) =>
+        Nil
+      case AmbiguousEq(l, r, _, _)
+          if isSizeOneConstraint(l, r) || isSizeOneConstraint(r, l) =>
+        Nil
+      case GpuThreadIdx(d, _) => Seq((d, node))
+      case GpuBlockIdx(d, _) => Seq((d, node))
+      case GpuBlockDim(d, _) => Seq((d, node))
+      case GpuGridDim(d, _) => Seq((d, node))
+      case other => other.subnodes.flatMap(dimensionUses)
+    }
+
+  /** Errors when the kernel uses a dimension it declared not to use, and warns
+    * when it declares a dimension it does not use.
+    */
+  private def checkKernelDim(kernel: GpuKernel[Pre]): Unit = {
+    val uses =
+      dimensionUses(kernel.contract) ++
+        kernel.body.toSeq.flatMap(dimensionUses) ++
+        kernel.sharedMemory.flatMap(dimensionUses)
+    uses.find { case (d, _) => d < 0 || d > 2 } match {
+      case Some((_, use)) => throw WrongGPUDimension(use.o)
+      case None =>
+    }
+    uses.find { case (d, _) => d >= kernel.kernelDim } match {
+      case Some((d, use)) => throw KernelDimExceeded(use, d, kernel)
+      case None =>
+    }
+    val highestUsed = uses.map(_._1).maxOption.getOrElse(0)
+    if (kernel.kernelDim >= 2 && highestUsed < kernel.kernelDim - 1)
+      logger.warn(kernel.o.messageInContext(
+        s"This kernel is declared with `kernel_dim ${kernel.kernelDim};`, but never uses dimension ${dimNames(kernel.kernelDim - 1)}. It probably has a lower dimension, e.g. `kernel_dim ${highestUsed + 1};`."
+      ))
   }
 
   private def dimsOfSize1(
@@ -472,7 +528,11 @@ case class EncodeGpuKernels[Pre <: Generation]()
     val contract = kernel.contract
     val blockDimVec = new Vec(BlockDim)
     val gridDimVec = new Vec(GridDim)
-    val constants = constantVars(dimsOfSize1(contract))
+    checkKernelDim(kernel)
+    // Dimensions beyond the kernel dimension have size 1, so their indices are 0.
+    val unusedDims = (kernel.kernelDim until 3)
+      .flatMap(d => Seq((ThreadIdx, d), (BlockIdx, d)))
+    val constants = constantVars((dimsOfSize1(contract) ++ unusedDims).distinct)
     val noShared = hasNoSharedMemNames(kernel) _
 
     currentKernel.having(kernel) {
@@ -488,9 +548,16 @@ case class EncodeGpuKernels[Pre <: Generation]()
             val newArgs =
               blockDimVec.vars ++ gridDimVec.vars ++ args ++ sharedSizes
             // We add the requirement that a GPU kernel must always have threads (non zero block or grid dimensions)
+            // A kernel launch must also use size 1 for all dimensions beyond the kernel dimension.
             val nonZeroThreads: Expr[Post] = foldStar(
               (blockDimVec.vars ++ gridDimVec.vars)
-                .map(v => const[Post](0) < v.get)
+                .map(v => const[Post](0) < v.get) ++ (kernel.kernelDim until 3)
+                .flatMap(d =>
+                  Seq(
+                    blockDimVec(d).get === const[Post](1),
+                    gridDimVec(d).get === const[Post](1),
+                  )
+                )
             )
             val UnitAccountedPredicate(contractRequires: Expr[Pre]) =
               contract.requires
