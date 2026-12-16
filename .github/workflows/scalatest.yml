@@ -178,3 +178,7 @@ jobs:
           list-suites: 'failed'
           list-tests: 'failed'
 
+      - name: Propagate test job failures
+        if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
+        run: exit 1
+
