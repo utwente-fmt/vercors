@@ -424,6 +424,7 @@ case class LangSpecificToCol[Pre <: Generation](
       case shared @ SharedMemSize(_: CPPLocal[Pre]) => cpp.sharedSize(shared)
       case shared: SharedMemSize[Pre] => c.sharedSize(shared)
       case launch: CPPCudaKernelLaunch[Pre] => cpp.cudaKernelLaunch(launch)
+      case cast: CPPCast[Pre] => cpp.cast(cast)
       case local: LocalThreadId[Pre] =>
         GpuLinearId[Post](global = false, TCInt())(local.o)
       case global: GlobalThreadId[Pre] =>

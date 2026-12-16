@@ -27,6 +27,43 @@ class CPPSpec extends VercorsSpec {
   // Structs and classes
   vercors should verify using silicon example "concepts/cpp/Structs.cpp"
 
+  vercors should verify using silicon in "malloc and free" cpp
+"""
+#include <stdlib.h>
+
+//@ ensures \result == 3;
+int f() {
+  int* a = (int*) malloc(4 * sizeof(int));
+  //@ assume a != NULL;
+  a[0] = 1;
+  a[3] = 2;
+  int r = a[0] + a[3];
+  free(a);
+  return r;
+}
+"""
+
+  vercors should fail withCode "ptrBlock" using silicon in "Access beyond a malloc-ed block" cpp
+"""
+#include <stdlib.h>
+
+void f() {
+  int* a = (int*) malloc(4 * sizeof(int));
+  //@ assume a != NULL;
+  a[4] = 1;
+}
+"""
+
+  vercors should verify using silicon in "C-style casts between numbers" cpp
+"""
+//@ ensures \result == 2;
+int f(float x) {
+  int i = (int) 2.5f;
+  float y = (float) i;
+  return i;
+}
+"""
+
   vercors should verify using silicon in "Struct with fields" cpp
 """
 struct P {

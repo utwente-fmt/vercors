@@ -3547,6 +3547,11 @@ final case class CPPInvocation[G](
   var ref: Option[CPPInvocationTarget[G]] = None
 }
 
+/** A C-style cast `(T) e` or `static_cast<T>(e)`. */
+final case class CPPCast[G](expr: Expr[G], castType: Type[G])(
+    implicit val o: Origin
+) extends CPPExpr[G] with CPPCastImpl[G]
+
 /** A CUDA kernel launch `kernel<<<blocks, threads[, sharedMemBytes]>>>(args)`.
   */
 final case class CPPCudaKernelLaunch[G](

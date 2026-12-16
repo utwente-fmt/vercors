@@ -137,15 +137,13 @@ unaryExpression:
 	| MinusMinus unaryExpression
 	| unaryOperator unaryExpression
 	| Sizeof unaryExpression
-	| Sizeof (
-		LeftParen theTypeId RightParen
-		| Ellipsis LeftParen clangppIdentifier RightParen
-	)
+	| Sizeof LeftParen theTypeId RightParen
 	| Alignof LeftParen theTypeId RightParen
 	| noExceptExpression
 	| newExpression
 	| deleteExpression
-	| specPrefix unaryExpression;
+	| specPrefix unaryExpression
+	| Sizeof Ellipsis LeftParen clangppIdentifier RightParen;
 
 specPrefix: {specLevel>0}? valPrefix;
 
@@ -627,7 +625,8 @@ abstractDeclarator:
 	| abstractPackDeclarator;
 
 pointerAbstractDeclarator:
-    pointerOperatorWithDoubleStar* (noPointerAbstractDeclarator | pointerOperatorWithDoubleStar);
+    pointerOperatorWithDoubleStar* noPointerAbstractDeclarator
+    | pointerOperatorWithDoubleStar+;
 
 noPointerAbstractDeclarator:
     (parametersAndQualifiers | LeftParen pointerAbstractDeclarator RightParen) (

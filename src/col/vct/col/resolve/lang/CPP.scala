@@ -364,6 +364,20 @@ case object CPP {
       case _ => Seq()
     }
 
+  /** Argument compatibility for C++ calls: as for other languages, but any
+    * pointer may be passed for a `void*` parameter.
+    */
+  def compatTypes[G](args: Seq[Expr[G]], types: Seq[Type[G]]): Boolean =
+    args.size == types.size && types.zip(args).forall { case (t, e) =>
+      (unwrappedType(t), unwrappedType(e.t)) match {
+        case (TPointer(TVoid(), _), other) if other.asPointer.isDefined => true
+        case (TPointer(TPointer(TVoid(), _), _), TPointer(inner, _))
+            if unwrappedType(inner).asPointer.isDefined =>
+          true
+        case _ => t.superTypeOf(e.t)
+      }
+    }
+
   def resolveInvocation[G](
       applicable: Expr[G],
       args: Seq[Expr[G]],
@@ -382,7 +396,7 @@ case object CPP {
             }
           // The previously found method is already the correct one
           case (target: CPPInvocationTarget[G], _)
-              if Util.compatTypes(args, getParamTypes(target)) =>
+              if compatTypes(args, getParamTypes(target)) =>
             target
           case (_, local @ CPPLocal(name, genericArgs)) =>
             // Currently linked method does not have correct params
@@ -417,7 +431,7 @@ case object CPP {
       args: Seq[Expr[G]],
       decls: Seq[CPPInvocationTarget[G]],
   ): CPPInvocationTarget[G] = {
-    decls.find(value => Util.compatTypes(args, getParamTypes(value)))
+    decls.find(value => compatTypes(args, getParamTypes(value)))
       .getOrElse(throw NotApplicable(applicable))
   }
 }

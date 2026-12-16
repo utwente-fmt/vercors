@@ -2303,6 +2303,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
   override def coerceGpuBlockDim(e: GpuBlockDim[Pre]): Expr[Pre] = e
   override def coerceGpuGridDim(e: GpuGridDim[Pre]): Expr[Pre] = e
   override def coerceGpuWorkDim(e: GpuWorkDim[Pre]): Expr[Pre] = e
+  override def coerceCPPCast(e: CPPCast[Pre]): Expr[Pre] = e
+
   override def coerceCPPCudaKernelLaunch(
       e: CPPCudaKernelLaunch[Pre]
   ): Expr[Pre] = {

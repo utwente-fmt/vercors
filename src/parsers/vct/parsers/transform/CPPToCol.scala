@@ -588,11 +588,11 @@ case class CPPToCol[G](
         convert(expr, specOp, convert(left), convert(right))
     }
 
-  // Do not support cast expressions
-  def convert(expr: CastExpressionContext): Expr[G] =
+  def convert(implicit expr: CastExpressionContext): Expr[G] =
     expr match {
       case CastExpression0(inner) => convert(inner)
-      case CastExpression1(_, _, _, expr) => ??(expr)
+      case CastExpression1(_, typeId, _, inner) =>
+        CPPCast(convert(inner), convertType(typeId))
     }
 
   def convert(implicit initClause: InitializerClauseContext): Expr[G] =
@@ -643,7 +643,7 @@ case class CPPToCol[G](
       case UnaryExpression3(UnaryOperator5(_), arg) => col.Not(convert(arg))
       case UnaryExpression3(UnaryOperator6(_), arg) => col.Not(convert(arg))
       case UnaryExpression4(_, _) => ??(expr)
-      case _: UnaryExpression5Context => ??(expr)
+      case UnaryExpression5(_, _, typeId, _) => SizeOf(convertType(typeId))
       case UnaryExpression6(_, _, _, _) => ??(expr)
       case UnaryExpression7(_) => ??(expr)
       case UnaryExpression8(_) => ??(expr)
@@ -1105,6 +1105,30 @@ case class CPPToCol[G](
     templateName match { case TemplateName0(identifier) => convert(identifier) }
 
   // Do not support abstractDeclarator
+  /** A type in a cast or sizeof, e.g. `float*`. */
+  def convertType(implicit theTypeId: TheTypeIdContext): Type[G] =
+    theTypeId match {
+      case TheTypeId0(specs, None) => CPPPrimitiveType(convert(specs))
+      case TheTypeId0(
+            specs,
+            Some(AbstractDeclarator0(PointerAbstractDeclarator1(ops))),
+          ) =>
+        ops.foldLeft[Type[G]](CPPPrimitiveType(convert(specs))) {
+          case (
+                t,
+                PointerOperatorWithDoubleStar0(
+                  PointerOperator2(None, _, None, None)
+                ),
+              ) =>
+            TPointer(t, None)
+          // `**` is lexed as one token
+          case (t, PointerOperatorWithDoubleStar1(None, _, None, None)) =>
+            TPointer(TPointer(t, None), None)
+          case (_, op) => ??(op)
+        }
+      case _ => ??(theTypeId)
+    }
+
   def convert(implicit theTypeId: TheTypeIdContext): Seq[CPPTypeSpecifier[G]] =
     theTypeId match {
       case TheTypeId0(typeSpecSeq, None) => convert(typeSpecSeq)

@@ -135,6 +135,35 @@ case object LangCPPToCol {
       )
   }
 
+  private case class CPPMallocFailed(inv: CPPInvocation[_])
+      extends Blame[ArraySizeError] {
+    override def blame(error: ArraySizeError): Unit =
+      inv.blame.blame(MallocSize(inv))
+  }
+
+  case class CudaUnsupportedRuntimeCall(inv: CPPInvocation[_])
+      extends UserError {
+    override def code: String = "unsupportedCudaRuntimeCall"
+    override def text: String =
+      inv.o.messageInContext(
+        "Only cudaMalloc(&p, n * sizeof(T)) and cudaMemcpy(dst, src, n * sizeof(T), kind) are supported, for element types for which cuda_runtime.h has a helper."
+      )
+  }
+
+  case class CPPUnsupportedMalloc(c: Expr[_]) extends UserError {
+    override def code: String = "unsupportedMalloc"
+    override def text: String =
+      c.o.messageInContext(
+        "Only 'malloc' of the form '(t *) malloc(n * sizeof(t))' is supported."
+      )
+  }
+
+  case class CPPUnsupportedCast(c: Expr[_]) extends UserError {
+    override def code: String = "unsupportedCast"
+    override def text: String =
+      c.o.messageInContext("This cast is not supported")
+  }
+
   case class CudaLaunchNotAKernel(launch: CPPCudaKernelLaunch[_])
       extends UserError {
     override def code: String = "launchNotAKernel"
@@ -812,6 +841,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       : SuccessionMap[CPPNameTarget[Pre], LocalHeapVariable[Post]] =
     SuccessionMap()
 
+  // Element-wise cudaMemcpy helpers from cuda_runtime.h, by element type
+  private val cudaMemcpyHelpers
+      : mutable.Map[Type[Pre], (CPPGlobalDeclaration[Pre], Int)] = mutable.Map()
+
   // CUDA kernels
   val cppKernelSuccessor
       : SuccessionMap[CPPFunctionDefinition[Pre], GpuKernel[Post]] =
@@ -1118,6 +1151,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         val namedO = init.o.where(name = info.name)
         info.params match {
           case Some(params) =>
+            if (info.name == "__vercors_cuda_memcpy")
+              params.headOption.map(p =>
+                CPP.unwrappedType(
+                  CPP.typeOrReturnTypeFromDeclarator(p.specifiers, p.declarator)
+                )
+              ).collect { case TPointer(elem, _) => elem }.foreach { elem =>
+                cudaMemcpyHelpers(CPP.unwrappedType(elem)) = (decl, idx)
+              }
             cppFunctionDeclSuccessor((decl, idx)) = rw.globalDeclarations
               .declare(
                 new Procedure[Post](
@@ -1344,6 +1385,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   def invocation(inv: CPPInvocation[Pre]): Expr[Post] = {
     val CPPInvocation(_, args, givenMap, yields) = inv
     implicit val o: Origin = inv.o
+    (inv.applicable, args) match {
+      case (CPPLocal("__vercors_free", Seq()), Seq(ptr))
+          if CPP.unwrappedType(ptr.t).asPointer.isDefined =>
+        return FreePointer[Post](rw.dispatch(ptr))(inv.blame)
+      case (CPPLocal("cudaMalloc", Seq()), Seq(ptr, bytes)) =>
+        return cudaMalloc(inv, ptr, bytes)
+      case (CPPLocal("cudaFree", Seq()), Seq(ptr)) =>
+        return With(
+          Eval(FreePointer[Post](rw.dispatch(stripCasts(ptr)))(inv.blame)),
+          c_const[Post](0),
+        )
+      case (CPPLocal("cudaMemcpy", Seq()), Seq(dst, src, bytes, kind)) =>
+        return cudaMemcpy(inv, dst, src, bytes, kind)
+      case _ =>
+    }
     inv.ref.get match {
       case spec: SpecInvocationTarget[Pre] =>
         rw.specInvocation(
@@ -2975,6 +3031,163 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  private def stripCasts(e: Expr[Pre]): Expr[Pre] =
+    e match {
+      case CPPCast(inner, _) => stripCasts(inner)
+      case other => other
+    }
+
+  /** The number of elements of type `element` in `bytes`, which should have the
+    * form `n * sizeof(element)`.
+    */
+  private def elementCountOpt(
+      bytes: Expr[Pre],
+      element: Type[Pre],
+  ): Option[Expr[Post]] =
+    bytes match {
+      case SizeOf(t) if sameType(t, element) => Some(c_const[Post](1)(bytes.o))
+      case AmbiguousMult(l, SizeOf(t)) if sameType(t, element) =>
+        Some(rw.dispatch(l))
+      case AmbiguousMult(SizeOf(t), r) if sameType(t, element) =>
+        Some(rw.dispatch(r))
+      case _ => None
+    }
+
+  private def elementCount(
+      bytes: Expr[Pre],
+      element: Type[Pre],
+      orElse: => Nothing,
+  ): Expr[Post] = elementCountOpt(bytes, element).getOrElse(orElse)
+
+  private def pointerElement(e: Expr[Pre], orElse: => Nothing): Type[Pre] =
+    CPP.unwrappedType(e.t) match {
+      case TPointer(element, _) => element
+      case _ => orElse
+    }
+
+  /** `cudaMalloc(&p, n * sizeof(T))` allocates n elements of T in p. Decision:
+    * cudaMalloc does not fail, and host and device memory are one heap.
+    */
+  private def cudaMalloc(
+      inv: CPPInvocation[Pre],
+      ptr: Expr[Pre],
+      bytes: Expr[Pre],
+  ): Expr[Post] = {
+    implicit val o: Origin = inv.o
+    val target =
+      stripCasts(ptr) match {
+        case AddrOf(target) => target
+        case _ => throw CudaUnsupportedRuntimeCall(inv)
+      }
+    val element = pointerElement(target, throw CudaUnsupportedRuntimeCall(inv))
+    val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
+    With(
+      Assign(
+        rw.dispatch(target),
+        NewNonNullPointer[Post](rw.dispatch(element), n, None)(CPPMallocFailed(
+          inv
+        )),
+      )(AssignLocalOk),
+      c_const[Post](0),
+    )
+  }
+
+  /** `cudaMemcpy(dst, src, n * sizeof(T), kind)` copies n elements of T,
+    * through the helper `__vercors_cuda_memcpy` for T from cuda_runtime.h.
+    */
+  private def cudaMemcpy(
+      inv: CPPInvocation[Pre],
+      dst: Expr[Pre],
+      src: Expr[Pre],
+      bytes: Expr[Pre],
+      kind: Expr[Pre],
+  ): Expr[Post] = {
+    implicit val o: Origin = inv.o
+    val dstP = stripCasts(dst)
+    val srcP = stripCasts(src)
+    val element = pointerElement(dstP, throw CudaUnsupportedRuntimeCall(inv))
+    val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
+    val helper = cudaMemcpyHelpers.getOrElse(
+      CPP.unwrappedType(element),
+      throw CudaUnsupportedRuntimeCall(inv),
+    )
+    With(
+      Eval(
+        ProcedureInvocation[Post](
+          cppFunctionDeclSuccessor.ref(helper),
+          Seq(rw.dispatch(dstP), rw.dispatch(srcP), n, rw.dispatch(kind)),
+          Nil,
+          Nil,
+          Nil,
+          Nil,
+        )(inv.blame)
+      ),
+      c_const[Post](0),
+    )
+  }
+
+  private def sameType(a: Type[Pre], b: Type[Pre]): Boolean =
+    CPP.unwrappedType(a) == CPP.unwrappedType(b)
+
+  private def isInt(t: Type[Pre]): Boolean =
+    CPP.unwrappedType(t) match {
+      case _: TCInt[Pre] | _: TInt[Pre] | _: TChar[Pre] => true
+      case _ => false
+    }
+
+  private def isFloat(t: Type[Pre]): Boolean =
+    CPP.unwrappedType(t) match {
+      case _: FloatType[Pre] => true
+      case _ => false
+    }
+
+  /** C-style casts. `(T*) malloc(n * sizeof(T))` allocates n elements, as in
+    * the C frontend.
+    */
+  def cast(c: CPPCast[Pre]): Expr[Post] = {
+    implicit val o: Origin = c.o
+    val target = CPP.unwrappedType(c.castType)
+    (c.expr, target) match {
+      case (
+            inv @ CPPInvocation(
+              CPPLocal("__vercors_malloc", Seq()),
+              Seq(arg),
+              Nil,
+              Nil,
+            ),
+            TPointer(element, _),
+          ) =>
+        val size =
+          arg match {
+            case SizeOf(t) if sameType(t, element) => c_const[Post](1)
+            case AmbiguousMult(l, SizeOf(t)) if sameType(t, element) =>
+              rw.dispatch(l)
+            case AmbiguousMult(SizeOf(t), r) if sameType(t, element) =>
+              rw.dispatch(r)
+            case _ => throw CPPUnsupportedMalloc(c)
+          }
+        NewPointer[Post](rw.dispatch(element), size, None)(CPPMallocFailed(inv))
+      case (_: Null[Pre], _: TPointer[Pre]) => rw.dispatch(c.expr)
+      case (e, _) if sameType(e.t, c.castType) => rw.dispatch(e)
+      case (e, _) if isInt(e.t) && isInt(target) =>
+        Cast(rw.dispatch(e), TypeValue(rw.dispatch(target)))
+      case (e, _)
+          if (isFloat(target) && (isInt(e.t) || isFloat(e.t))) ||
+            (isInt(target) && isFloat(e.t)) =>
+        CastFloat[Post](rw.dispatch(e), rw.dispatch(target))
+      case (e, TPointer(tElement, _))
+          if CPP.unwrappedType(e.t).asPointer.isDefined =>
+        val eElement = CPP.unwrappedType(e.t).asPointer.get.element
+        PointerCast(
+          rw.dispatch(e),
+          rw.dispatch(target),
+          rw.c.sizeOf(eElement, o),
+          rw.c.sizeOf(tElement, o),
+        )
+      case _ => throw CPPUnsupportedCast(c)
+    }
+  }
+
   /** A struct or class becomes a class with value semantics, as a C struct
     * does. Member access is not relevant for verification.
     */
@@ -3289,12 +3502,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           launch.sharedMemBytes match {
             case None => Seq(c_const[Post](0))
             case Some(bytes) =>
-              Seq(
+              // `n * sizeof(T)` is n elements; otherwise divide by the size
+              Seq(elementCountOpt(bytes, elementType).getOrElse(
                 TruncDiv[Post](
                   rw.dispatch(bytes),
                   rw.c.sizeOf(elementType, launch.o),
                 )(CudaSharedMemSizeBlame(launch, elementType))
-              )
+              ))
           }
         case _ => throw CudaMultipleDynamicSharedMemory(launch)
       }
