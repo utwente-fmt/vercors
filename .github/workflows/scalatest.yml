@@ -149,3 +149,32 @@ jobs:
           name: test-report-ubuntu-latest-${{ matrix.batch }}
           path: 'report/**/TEST-*.xml'
 
+  TestReport:
+    name: TestReport
+    needs: [Compile, ScalaTestWindowsBasic, ScalaTestMacOsBasic, ScalaTest]
+    # Run after failures too, but not when the tests did not run at all
+    if: ${{ !cancelled() && needs.Compile.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout VerCors
+        uses: actions/checkout@v7
+
+      - name: Download test reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: 'test-report-*'
+          path: reports
+        continue-on-error: true
+
+      - name: Test Report
+        uses: dorny/test-reporter@v3
+        with:
+          name: TestReport
+          path: 'reports/**/TEST-*.xml'
+          reporter: java-junit
+          # The summary is one long markdown table, so list failures only;
+          # the per-file table still shows pass/fail/skip counts for every job.
+          list-suites: 'failed'
+          list-tests: 'failed'
+
