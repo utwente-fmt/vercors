@@ -34,10 +34,22 @@ case class CPPToCol[G](
         val interpretedOrigin = baseOrigin.withContent(pos)
         val startOffset = lineDirectiveIndex.lineOffset(pos.startLineIdx)
         val endOffset = lineDirectiveIndex.lineOffset(pos.endLineIdx)
+        // Code from an included header is shown from that header
+        val sourceOrigin =
+          lineDirectiveIndex.fileName(pos.startLineIdx) match {
+            case Some(file)
+                if !file.startsWith("<") &&
+                  java.nio.file.Files
+                    .isRegularFile(java.nio.file.Paths.get(file)) =>
+              Origin(Seq(ReadableOrigin(
+                hre.io.RWFile(java.nio.file.Paths.get(file), doWatch = false)
+              )))
+            case _ => cOrigin
+          }
         val posCOrigin =
-          Try((startOffset.get, endOffset.get)).toOption.fold(cOrigin) {
+          Try((startOffset.get, endOffset.get)).toOption.fold(sourceOrigin) {
             case (startOffset, endOffset) =>
-              cOrigin.withContent(PositionRange(
+              sourceOrigin.withContent(PositionRange(
                 pos.startLineIdx + startOffset,
                 pos.endLineIdx + endOffset,
                 startEndColIdx = None,
@@ -94,7 +106,7 @@ case class CPPToCol[G](
   // Only support block declarations, function declarations, namespace declarations, empty declarations, and VerCors global declarations
   def convert(implicit decl: DeclarationContext): Seq[GlobalDeclaration[G]] =
     decl match {
-      case Declaration0(funcDecl) => Seq(convert(funcDecl))
+      case Declaration0(funcDecl) => Seq(asOutOfClassMember(convert(funcDecl)))
       case Declaration1(blockDecl) =>
         val global = new CPPGlobalDeclaration(convert(blockDecl))
         // Member functions defined in a class are placed after the class
@@ -104,7 +116,13 @@ case class CPPToCol[G](
       case Declaration2(templateDecl) => ??(templateDecl)
       case Declaration3(explicitInst) => ??(explicitInst)
       case Declaration4(explicitSpec) => ??(explicitSpec)
-      case Declaration5(linkageSpec) => ??(linkageSpec)
+      // extern "C" { ... }: the linkage does not matter for verification
+      case Declaration5(LinkageSpecification0(_, _, body)) =>
+        body match {
+          case LinkageBody0(_, maybeDecls, _) =>
+            maybeDecls.toSeq.flatMap(convert(_))
+          case LinkageBody1(decl) => convert(decl)
+        }
       case Declaration6(namespaceDecl) => convert(namespaceDecl)
       case Declaration7(_) => Seq()
       case Declaration8(attrDecl) => ??(attrDecl)
@@ -969,7 +987,7 @@ case class CPPToCol[G](
       case TypeSpecifier2(_) => ??(typeSpec)
     }
 
-  // Do not support elaboratedTypeSpec, typeNameSpec, and cvQualifier
+  // Do not support typeNameSpec and volatile
   def convert(
       implicit typeSpec: TrailingTypeSpecifierContext
   ): Seq[CPPTypeSpecifier[G]] =
@@ -982,6 +1000,9 @@ case class CPPToCol[G](
         Seq(CPPTypedefName(convert(name), Seq()))
       case TrailingTypeSpecifier1(_) => ??(typeSpec)
       case TrailingTypeSpecifier2(_) => ??(typeSpec)
+      // const only restricts what the program may write, which the compiler
+      // checks; for verification it can be ignored
+      case TrailingTypeSpecifier3(CvQualifier0(_)) => Seq()
       case TrailingTypeSpecifier3(_) => ??(typeSpec)
     }
 
@@ -1197,6 +1218,71 @@ case class CPPToCol[G](
   // `P p(args)`, which calls the constructor of P
   private var declarationTypeName: Option[String] = None
 
+  // Member functions declared (but not defined) in a class, by qualified name
+  // `Class::member`, with their access and whether they are a constructor.
+  // Their definition comes later, outside of the class.
+  private val memberPrototypes: mutable.Map[String, (String, String, Boolean)] =
+    mutable.Map()
+
+  private def isFunctionDeclarator(decl: CPPDeclarator[G]): Boolean =
+    decl match {
+      case _: CPPTypedFunctionDeclarator[G] => true
+      case CPPAddressingDeclarator(_, inner) => isFunctionDeclarator(inner)
+      case _ => false
+    }
+
+  private def renameDeclarator(
+      decl: CPPDeclarator[G],
+      name: String,
+  ): CPPDeclarator[G] =
+    decl match {
+      case f: CPPTypedFunctionDeclarator[G] =>
+        CPPTypedFunctionDeclarator[G](
+          f.params,
+          f.varargs,
+          renameDeclarator(f.inner, name),
+        )(f.o)
+      case a: CPPAddressingDeclarator[G] =>
+        CPPAddressingDeclarator[G](
+          a.operators,
+          renameDeclarator(a.inner, name),
+        )(a.o)
+      case n: CPPName[G] => CPPName[G](name)(n.o)
+      case other => other
+    }
+
+  /** A definition `T C::f(...) { ... }` outside of class C, of a member
+    * function that is declared in C, becomes a member function of C, as if it
+    * was defined in the class.
+    */
+  private def asOutOfClassMember(
+      f: CPPFunctionDefinition[G]
+  ): CPPFunctionDefinition[G] = {
+    val declaredName = CPP.nameFromDeclarator(f.declarator)
+    // A constructor `C::C(...)` parses as type C with a declarator `::C(...)`
+    val (name, specs) =
+      (declaredName, f.specs) match {
+        case (s"::$member", init :+ CPPTypedefName(className, Nil))
+            if memberPrototypes.contains(className + "::" + member) =>
+          (className + "::" + member, init)
+        case _ => (declaredName, f.specs)
+      }
+    memberPrototypes.get(name) match {
+      case None => f
+      case Some((className, access, isConstructor)) =>
+        val memberName = name.stripPrefix(className + "::")
+        new CPPFunctionDefinition[G](
+          f.contract,
+          (if (isConstructor)
+             specs :+ new CPPVoid[G]()(f.o)
+           else
+             specs) :+ CPPMemberOf[G](className, access, isConstructor)(f.o),
+          renameDeclarator(f.declarator, memberName),
+          f.body,
+        )(f.blame)(f.o)
+    }
+  }
+
   // Member functions found while converting a class definition
   private val pendingMemberFunctions
       : scala.collection.mutable.ArrayBuffer[CPPFunctionDefinition[G]] = scala
@@ -1243,10 +1329,24 @@ case class CPPToCol[G](
               }
             Nil
           case MemberSpecificationItem0(
-                member @ Memberdeclaration0(None, Some(specs), Some(decls), _)
+                member @ Memberdeclaration0(None, maybeSpecs, Some(decls), _)
               ) =>
-            val convertedSpecs = convert(specs)
-            convert(decls).map(d =>
+            val convertedSpecs = maybeSpecs.toSeq.flatMap(convert(_))
+            val className = convert(name)
+            // Declarations of member functions, defined outside of the class
+            val (functions, dataMembers) = convert(decls)
+              .partition(isFunctionDeclarator)
+            functions.foreach { d =>
+              val memberName = CPP.nameFromDeclarator(d)
+              val isConstructor =
+                memberName == className &&
+                  !convertedSpecs.exists(_.isInstanceOf[CPPTypeSpecifier[G]])
+              memberPrototypes(className + "::" + memberName) =
+                (className, access, isConstructor)
+            }
+            if (dataMembers.nonEmpty && maybeSpecs.isEmpty)
+              ??(member)
+            dataMembers.map(d =>
               new CPPClassField[G](access, convertedSpecs, d)(OriginProvider(
                 member
               ))
@@ -1339,7 +1439,9 @@ case class CPPToCol[G](
       case PointerOperator0(_, None) => Seq(CPPReference())
       case PointerOperator0(_, _) => ??(pointerOp)
       case PointerOperator1(_, _) => ??(pointerOp)
-      case PointerOperator2(None, _, None, None) => Seq(CPPPointer())
+      case PointerOperator2(None, _, None, quals)
+          if quals.forall(isConstOnly) =>
+        Seq(CPPPointer())
       case PointerOperator2(_, _, _, _) => ??(pointerOp)
     }
 
@@ -1373,19 +1475,31 @@ case class CPPToCol[G](
       implicit paramsAndQuals: ParametersAndQualifiersContext
   ): (Seq[CPPParam[G]], Boolean) =
     paramsAndQuals match {
-      case ParametersAndQualifiers0(_, None, _, None, None, None, None) =>
+      // A const member function, `int get() const`, cannot change the object;
+      // VerCors checks this through permissions instead
+      case ParametersAndQualifiers0(_, None, _, quals, None, None, None)
+          if quals.forall(isConstOnly) =>
         (Seq(), false)
       case ParametersAndQualifiers0(
             _,
             Some(paramDeclClause),
             _,
+            quals,
             None,
             None,
             None,
-            None,
-          ) =>
+          ) if quals.forall(isConstOnly) =>
         convert(paramDeclClause)
       case ParametersAndQualifiers0(_, _, _, _, _, _, _) => ??(paramsAndQuals)
+    }
+
+  private def isConstOnly(quals: CvqualifierseqContext): Boolean =
+    quals match {
+      case Cvqualifierseq0(qs) =>
+        qs.forall {
+          case CvQualifier0(_) => true
+          case _ => false
+        }
     }
 
   def convert(
@@ -1396,6 +1510,7 @@ case class CPPToCol[G](
         (convert(paramDeclList), false)
       case ParameterDeclarationClause0(paramDeclList, Some(_)) =>
         (convert(paramDeclList), true)
+      case ParameterDeclarationClause1(_) => (Seq(), true)
     }
 
   def convert(

@@ -531,11 +531,9 @@ usingDirective:
 
 asmDefinition: Asm LeftParen StringLiteral RightParen Semi;
 
-linkageSpecification:
-	Extern StringLiteral (
-		LeftBrace declarationseq? RightBrace
-		| declaration
-	);
+linkageSpecification: Extern StringLiteral linkageBody;
+
+linkageBody: LeftBrace declarationseq? RightBrace | declaration;
 
 attributeSpecifierSeq: attributeSpecifier+;
 
@@ -644,7 +642,8 @@ noPointerAbstractPackDeclarator:
 	)*;
 
 parameterDeclarationClause:
-	parameterDeclarationList parameterDeclarationVarargs?;
+	parameterDeclarationList parameterDeclarationVarargs?
+	| Ellipsis;
 
 parameterDeclarationVarargs: Comma? Ellipsis;
 

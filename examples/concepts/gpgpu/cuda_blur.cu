@@ -5,8 +5,9 @@
 #include <cuda.h>
 
 /*@
-  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-  context gridDim.x > 0 && gridDim.y == 1 && gridDim.z == 1;
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context gridDim.x > 0;
   context in != NULL && out != NULL;
   context \pointer_length(in) == n;
   context \pointer_length(out) == n-2;
@@ -22,7 +23,6 @@
   ensures \gtid<n-2 ==>{:out[\gtid]:} == (in[\gtid] + in[\gtid+1] + in[\gtid+2])/3;
   
 @*/
-//@ kernel_dim 1;
 __global__ void blur_x(int* in, int* out, int n) {
   extern __shared__ int s[];
   int tid = blockIdx.x * blockDim.x + threadIdx.x;

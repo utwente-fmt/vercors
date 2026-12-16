@@ -2,9 +2,11 @@
 //:: tool silicon
 //:: verdict Pass
 
-// A complete CUDA program: host memory, device memory, copies and a kernel launch.
+// A complete CUDA program: host memory, device memory, copies and a kernel
+// launch. It also runs with nvcc; the runtime assert checks what VerCors proves.
 #include <cuda_runtime.h>
 #include <stdlib.h>
+#include <assert.h>
 
 /*@
   kernel_dim 1;
@@ -21,12 +23,20 @@ __global__ void vecAdd(float* a, float* b, float* c, int n) {
   }
 }
 
-void host() {
+int main() {
   int n = 128;
   float* h_a = (float*) malloc(n * sizeof(float));
   float* h_b = (float*) malloc(n * sizeof(float));
   float* h_c = (float*) malloc(n * sizeof(float));
   //@ assume h_a != NULL && h_b != NULL && h_c != NULL;
+  /*@
+    loop_invariant 0 <= i && i <= n;
+    loop_invariant (\forall* int j; 0 <= j && j < n; Perm({:h_a[j]:}, write) ** Perm({:2:h_b[j]:}, write));
+  @*/
+  for (int i = 0; i < n; i++) {
+    h_a[i] = i;
+    h_b[i] = 2 * i;
+  }
   float* d_a;
   float* d_b;
   float* d_c;
@@ -38,11 +48,12 @@ void host() {
   vecAdd<<<4, 32>>>(d_a, d_b, d_c, n);
   cudaDeviceSynchronize();
   cudaMemcpy(h_c, d_c, n * sizeof(float), cudaMemcpyDeviceToHost);
-  //@ assert h_c[5] == h_a[5] + h_b[5];
+  assert(h_c[5] == h_a[5] + h_b[5]);
   cudaFree(d_a);
   cudaFree(d_b);
   cudaFree(d_c);
   free(h_a);
   free(h_b);
   free(h_c);
+  return 0;
 }

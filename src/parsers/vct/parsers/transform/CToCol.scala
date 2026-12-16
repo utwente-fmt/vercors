@@ -34,10 +34,22 @@ case class CToCol[G](
         val interpretedOrigin = baseOrigin.withContent(pos)
         val startOffset = lineDirectiveIndex.lineOffset(pos.startLineIdx)
         val endOffset = lineDirectiveIndex.lineOffset(pos.endLineIdx)
+        // Code from an included header is shown from that header
+        val sourceOrigin =
+          lineDirectiveIndex.fileName(pos.startLineIdx) match {
+            case Some(file)
+                if !file.startsWith("<") &&
+                  java.nio.file.Files
+                    .isRegularFile(java.nio.file.Paths.get(file)) =>
+              Origin(Seq(ReadableOrigin(
+                hre.io.RWFile(java.nio.file.Paths.get(file), doWatch = false)
+              )))
+            case _ => cOrigin
+          }
         val posCOrigin =
-          Try((startOffset.get, endOffset.get)).toOption.fold(cOrigin) {
+          Try((startOffset.get, endOffset.get)).toOption.fold(sourceOrigin) {
             case (startOffset, endOffset) =>
-              cOrigin.withContent(PositionRange(
+              sourceOrigin.withContent(PositionRange(
                 pos.startLineIdx + startOffset,
                 pos.endLineIdx + endOffset,
                 startEndColIdx = None,

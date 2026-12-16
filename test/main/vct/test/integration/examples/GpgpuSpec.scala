@@ -11,6 +11,9 @@ class GpgpuSpec extends VercorsSpec {
   vercors should verify using silicon flag ("--no-smoke-checks") example "concepts/gpgpu/opencl_vector_add.cl"
   vercors should verify using silicon example "concepts/gpgpu/opencl_add.cl"
   vercors should verify using silicon example "concepts/gpgpu/cuda_blur.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_vector_add_sample.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_matmul.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_matmul_tiled.cu"
 
   vercors should verify using silicon example "concepts/gpgpu/dynamic_shared_cuda.cu"
   vercors should verify using silicon example "concepts/gpgpu/dynamic_shared_opencl.cl"
@@ -28,30 +31,27 @@ class GpgpuSpec extends VercorsSpec {
   vercors should verify using silicon example "concepts/gpgpu/xswap.cl"
   vercors should verify using silicon example "concepts/gpgpu/xtrsv.cl"
 
-  vercors should error withCode "wrongGPUDimension" in "Wrong gpu dimension" c """
-#include <opencl.h>
-
-
+  vercors should error withCode "wrongGPUDimension" in "Wrong gpu dimension" opencl """
+// vercors-only: the wrong dimension is only used in the specification
 /*@
+  kernel_dim 1;
   context get_local_size(4) == 32;
 @*/
-//@ kernel_dim 1;
 __kernel void addArrays(__global int* a) {
     return;
 }
     """
 
-  vercors should fail withCode "postExtractedKernelFailed:false" using silicon in "Extract false post" c
+  vercors should fail withCode "postExtractedKernelFailed:false" using silicon in "Extract false post" opencl
     """
- #include <opencl.h>
 
 /*@ extract_body
-  context get_work_dim() == 1 && get_local_size(0) == 1 && get_num_groups(0) == 1;
+  kernel_dim 1;
+  context get_local_size(0) == 1 && get_num_groups(0) == 1;
   context a != NULL && \pointer_length(a) >= 1;
   context Perm({:a[0]:}, write);
   requires a[0] == 0;
   ensures a[0] == 1; @*/
-//@ kernel_dim 1;
 __kernel void addArrays(__global int* a, int size) {
     int tid = get_global_id(0);
     a[tid] += 2;
@@ -59,21 +59,19 @@ __kernel void addArrays(__global int* a, int size) {
       """
 
 
-  vercors should fail withCode "callDecreasesFailed" using silicon in "Nondecreasing kernel with extracted body" c
+  vercors should fail withCode "callDecreasesFailed" using silicon in "Nondecreasing kernel with extracted body" opencl
     """
-#include <opencl.h>
+// vercors-only: host code that calls the kernel directly is not valid OpenCL
 #include <stdlib.h>
 
 //@ extract_body
 /*@
+  kernel_dim 1;
   context get_local_size(0) == 1 && get_num_groups(0) == 1;
-  context get_local_size(1) == 1 && get_num_groups(1) == 1;
-  context get_local_size(2) == 1 && get_num_groups(2) == 1;
   context a != NULL && \pointer_length(a) >= 1;
   context Perm({:a[0]:}, write);
   requires a[0] == 0;
   @*/
-//@ kernel_dim 1;
 __kernel void addArrays(__global int* a, int size) {
     int tid = get_global_id(0);
     a[tid] += 2;
@@ -95,16 +93,116 @@ void main() {
 #include <cuda.h>
 
 /*@
-  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context gridDim.x == 1;
   context_everywhere out != NULL && \pointer_length(out) == 1;
   kernel_invariant Perm(out[0], write) ** out[0] >= 0;
 @*/
-//@ kernel_dim 1;
 __global__ void count(int* out) {
-  __vercors_atomic__ {
-    out[0] = out[0] + 1;
-  } /*@ then { assert out[0] >= 1; } @*/
+  atomicAdd(out, 1) /*@ then { assert out[0] >= 1; } @*/;
+}
+"""
+
+  vercors should verify using silicon in "Kernel and device function with C linkage" cuda
+"""
+#include <cuda.h>
+
+extern "C" {
+
+//@ ensures \result == x * 2;
+__device__ int twice(int x) {
+  return x + x;
+}
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == \old(a[threadIdx.x]) * 2;
+@*/
+__global__ void double_all(int* a) {
+  a[threadIdx.x] = twice(a[threadIdx.x]);
+}
+
+}
+
+extern "C" /*@ kernel_dim 1; @*/ __global__ void nothing() {}
+"""
+
+  vercors should verify using silicon in "Printing from a kernel and the host" cuda
+"""
+#include <cuda.h>
+#include <stdio.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 4 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 4;
+  context Perm({:a[threadIdx.x]:}, 1\2);
+@*/
+__global__ void show(int* a) {
+  printf("Thread %d has %d\n", threadIdx.x, a[threadIdx.x]);
+}
+
+int main() {
+  int* a;
+  cudaMalloc(&a, 4 * sizeof(int));
+  show<<<1, 4>>>(a);
+  cudaDeviceSynchronize();
+  cudaFree(a);
+  printf("done\n");
+  return 0;
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "Printing memory without permission" cuda
+"""
+#include <cuda.h>
+#include <stdio.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 4 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 4;
+  context Perm({:a[threadIdx.x]:}, 1\2);
+@*/
+__global__ void show(int* a) {
+  printf("Thread %d has %d\n", threadIdx.x, a[(threadIdx.x + 1) % 4]);
+}
+
+int main() {
+  int* a;
+  cudaMalloc(&a, 4 * sizeof(int));
+  show<<<1, 4>>>(a);
+  cudaDeviceSynchronize();
+  cudaFree(a);
+  printf("done\n");
+  return 0;
+}
+"""
+
+  // Other preprocessor directives used to be taken for line markers
+  vercors should verify using silicon in "Loop with pragma unroll" cuda
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == 4;
+@*/
+__global__ void fill(int* a) {
+  int s = 0;
+  //@ loop_invariant 0 <= i && i <= 4 && s == i;
+  #pragma unroll
+  for (int i = 0; i < 4; i++) {
+    s = s + 1;
+  }
+  a[threadIdx.x] = s;
 }
 """
 
@@ -113,16 +211,14 @@ __global__ void count(int* out) {
 #include <cuda.h>
 
 /*@
-  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context gridDim.x == 1;
   context_everywhere out != NULL && \pointer_length(out) == 1;
   kernel_invariant Perm(out[0], write);
 @*/
-//@ kernel_dim 1;
 __global__ void count(int* out) {
-  __vercors_atomic__ {
-    out[0] = out[0] + 1;
-  } /*@ then { assert false; } @*/
+  atomicAdd(out, 1) /*@ then { assert false; } @*/;
 }
 """
 
@@ -131,62 +227,58 @@ __global__ void count(int* out) {
 #include <cuda.h>
 
 /*@
-  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context gridDim.x == 1;
   context_everywhere out != NULL && \pointer_length(out) == 1;
   kernel_invariant Perm(out[0], write);
 @*/
-//@ kernel_dim 1;
 __global__ void count(int* out) {
-  /*@ with { assert false; } @*/ __vercors_atomic__ {
-    out[0] = out[0] + 1;
-  }
+  /*@ with { assert false; } @*/ atomicAdd(out, 1);
 }
 """
 
   // The barrier check used to only consider dynamic shared memory.
-  vercors should error withCode "redistributingBarrier" in "Redistributing static shared memory needs a local fence" cuda
+  // (A barrier with only some fences exists in OpenCL; CUDA's __syncthreads fences everything.)
+  vercors should error withCode "redistributingBarrier" in "Redistributing static shared memory needs a local fence" opencl
 """
-
-#include <cuda.h>
-
+// vercors-only: valid OpenCL; VerCors rejects the barrier specification
 /*@
-  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-  context gridDim.x > 0 && gridDim.y == 1 && gridDim.z == 1;
+  kernel_dim 1;
+  context get_local_size(0) == 32;
+  context get_num_groups(0) > 0;
 
   context in != NULL && out != NULL;
   context \pointer_length(in) == 1;
   context \pointer_length(out) == n;
-  context n > 0;
-  context blockDim.x * gridDim.x >= n;
-  context Perm(in[0], write \ (blockDim.x * gridDim.x));
+  context get_local_size(0) * get_num_groups(0) >= n;
+  context Perm(in[0], write \ (get_local_size(0) * get_num_groups(0)));
   context \gtid<n ==> Perm({:out[\gtid]:}, write);
 
   requires \ltid == 0 ==> Perm(s[0], write);
 
   ensures \gtid<n ==> {:out[\gtid]:} == \old(out[\gtid]) + in[0];
 @*/
-//@ kernel_dim 1;
-__global__ void blur_x(int* in, int* out, int n) {
-  __shared__ int s[1];
-  int tid = blockIdx.x * blockDim.x + threadIdx.x;
-  if(threadIdx.x == 0) {
-    s[threadIdx.x] = in[0];
+__kernel void blur_x(global int* in, global int* out, int n) {
+  local int s[1];
+  int tid = get_global_id(0);
+  if(get_local_id(0) == 0) {
+    s[get_local_id(0)] = in[0];
   }
 
   /*@
-    context Perm(in[0], write \ (blockDim.x * gridDim.x));
-    context blockIdx.x * blockDim.x + threadIdx.x<n ==> Perm({:out[blockIdx.x * blockDim.x + threadIdx.x]:}, write);
-    context blockIdx.x * blockDim.x + threadIdx.x<n ==> \old(out[blockIdx.x * blockDim.x + threadIdx.x]) == {:out[blockIdx.x * blockDim.x + threadIdx.x]:};
+    context Perm(in[0], write \ (get_local_size(0) * get_num_groups(0)));
+    context \gtid<n ==> Perm({:out[\gtid]:}, write);
+    context \gtid<n ==> \old(out[\gtid]) == {:out[\gtid]:};
 
-    requires threadIdx.x == 0 ==> Perm(s[0], write);
-    requires threadIdx.x == 0 ==> s[0] == in[0];
+    requires \ltid == 0 ==> Perm(s[0], write);
+    requires \ltid == 0 ==> s[0] == in[0];
 
-    ensures Perm(s[0], write \ blockDim.x);
+    ensures Perm(s[0], write \ get_local_size(0));
 
     ensures s[0] == in[0];
   @*/
-  __vercors_barrier__(__vercors_global_mem_fence__);
+  barrier(CLK_GLOBAL_MEM_FENCE);
 
   if(tid < n) {
     out[tid] += s[0];
@@ -201,12 +293,12 @@ __global__ void blur_x(int* in, int* out, int n) {
 #include <cuda.h>
 
 /*@
-  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context gridDim.x == 1;
   requires \shared_mem_size(s) == 32;
   requires Perm(s[\ltid], write);
 @*/
-//@ kernel_dim 1;
 __global__ void fill() {
   extern __shared__ int s[];
   s[threadIdx.x] = 1;
@@ -222,12 +314,12 @@ void host() {
 #include <cuda.h>
 
 /*@
-  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context gridDim.x == 1;
   requires \shared_mem_size(s) == 32;
   requires Perm(s[\ltid], write);
 @*/
-//@ kernel_dim 1;
 __global__ void fill() {
   extern __shared__ int s[];
   s[threadIdx.x] = 1;
@@ -244,10 +336,10 @@ void host() {
 #include <cuda.h>
 
 /*@
-  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context gridDim.x == 1;
 @*/
-//@ kernel_dim 1;
 __global__ void nothing() {
 }
 
@@ -259,12 +351,13 @@ void host() {
   // OpenCL builtins do not exist in CUDA.
   vercors should error withCode "noSuchName" in "OpenCL builtins are not available in CUDA" cuda
 """
+// vercors-only: the OpenCL builtin is only used in the specification
 #include <cuda.h>
 
 /*@
+  kernel_dim 1;
   context get_local_size(0) == 32;
 @*/
-//@ kernel_dim 1;
 __global__ void k(int* a) {
 }
 """
@@ -272,6 +365,7 @@ __global__ void k(int* a) {
   // kernel_dim: every kernel states how many dimensions it uses.
   vercors should error withCode "missingKernelDim" in "Kernel without kernel_dim" cuda
 """
+// vercors-only: valid CUDA; VerCors requires kernel_dim
 #include <cuda.h>
 
 /*@
@@ -283,6 +377,7 @@ __global__ void k(int* a) {
 
   vercors should error withCode "kernelDimExceeded" in "Kernel uses a dimension beyond its kernel_dim" cuda
 """
+// vercors-only: valid CUDA; VerCors rejects the specification
 #include <cuda.h>
 
 /*@
@@ -296,6 +391,7 @@ __global__ void k(int* a) {
 
   vercors should error withCode "wrongKernelDim" in "Kernel dimension must be 1, 2 or 3" cuda
 """
+// vercors-only: valid CUDA; VerCors rejects the specification
 #include <cuda.h>
 
 /*@
@@ -315,16 +411,17 @@ void f(int* a) {
 }
 """
 
-  vercors should verify using silicon in "Kernel with kernel_dim 1 may constrain the unused dimensions" cuda
+  vercors should error withCode "kernelDimExceeded" in "Kernel with kernel_dim 1 may not mention the unused dimensions" cuda
 """
 #include <cuda.h>
+// vercors-only: valid CUDA; VerCors rejects the specification
 
 /*@
   kernel_dim 1;
-  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  context blockDim.x == 32 && blockDim.y == 1;
+  context gridDim.x == 1;
   context a != NULL && \pointer_length(a) == 32;
-  context Perm(a[threadIdx.x], write);
+  context Perm({:a[threadIdx.x]:}, write);
   ensures a[threadIdx.x] == threadIdx.x;
 @*/
 __global__ void k(int* a) {
@@ -338,7 +435,7 @@ __global__ void k(int* a) {
 
 /*@
   kernel_dim 2;
-  context blockDim.x == 4 && blockDim.y == 4 && gridDim.x == 1 && gridDim.y == 1;
+  context blockDim.x == 4 && blockDim.y == 4 && gridDim.x == 1;
   context a != NULL && \pointer_length(a) == 16;
   context Perm({:a[threadIdx.y * 4 + threadIdx.x]:}, write);
   ensures {:a[threadIdx.y * 4 + threadIdx.x]:} == threadIdx.x + threadIdx.y;
@@ -453,6 +550,7 @@ void host() {
 
   vercors should error withCode "unsupportedCudaRuntimeCall" in "cudaMalloc size must be a multiple of the element size" cuda
 """
+// vercors-only: valid CUDA; VerCors only supports whole elements
 #include <cuda_runtime.h>
 
 void host(int n) {

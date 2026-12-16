@@ -341,6 +341,16 @@ case class InstanceNull(node: InvokingNode[_])
     s"The object in the invocation `$source` may be null"
 }
 
+/** A C++ member function may be called on a null pointer. */
+case class MemberFunctionOnNull(node: Node[_])
+    extends FrontendInvocationError with NodeVerificationFailure {
+  override def code: String = "memberFunctionOnNull"
+  override def descInContext: String =
+    "This member function may be called on a null pointer."
+  override def inlineDescWithSource(source: String): String =
+    s"The member function in `$source` may be called on a null pointer"
+}
+
 sealed trait InvocationFailure extends InstanceInvocationFailure
 case class PreconditionFailed(
     path: Seq[AccountedDirection],

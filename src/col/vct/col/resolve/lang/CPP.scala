@@ -362,6 +362,26 @@ case object CPP {
         target
     }
 
+  def declaratorIsVarargs(decl: CPPDeclarator[_]): Boolean =
+    decl match {
+      case f: CPPTypedFunctionDeclarator[_] => f.varargs
+      case CPPAddressingDeclarator(_, inner) => declaratorIsVarargs(inner)
+      case _ => false
+    }
+
+  /** Whether the target is a C++ function with a variable number of arguments,
+    * like `int printf(const char *format, ...)`.
+    */
+  def isVarargs[G](ref: CPPInvocationTarget[G]): Boolean =
+    ref match {
+      case globalDeclRef: RefCPPGlobalDeclaration[G]
+          if globalDeclRef.decls.decl.inits.size == 1 =>
+        declaratorIsVarargs(globalDeclRef.decls.decl.inits.head.decl)
+      case functionDeclRef: RefCPPFunctionDefinition[G] =>
+        declaratorIsVarargs(functionDeclRef.decl.declarator)
+      case _ => false
+    }
+
   def getParamTypes[G](ref: CPPInvocationTarget[G]): Seq[Type[G]] =
     ref match {
       case globalDeclRef: RefCPPGlobalDeclaration[G]
@@ -397,22 +417,28 @@ case object CPP {
   /** Argument compatibility for C++ calls: as for other languages, but any
     * pointer may be passed for a `void*` parameter.
     */
-  def compatTypes[G](args: Seq[Expr[G]], types: Seq[Type[G]]): Boolean =
-    args.size == types.size && types.zip(args).forall { case (t, e) =>
-      (unwrappedType(t), unwrappedType(e.t)) match {
-        case (TPointer(TVoid(), _), other) if other.asPointer.isDefined => true
-        case (TPointer(TPointer(TVoid(), _), _), TPointer(inner, _))
-            if unwrappedType(inner).asPointer.isDefined =>
-          true
-        case _ => t.superTypeOf(e.t)
+  def compatTypes[G](
+      args: Seq[Expr[G]],
+      types: Seq[Type[G]],
+      varargs: Boolean = false,
+  ): Boolean =
+    (args.size == types.size || (varargs && args.size > types.size)) &&
+      types.zip(args).forall { case (t, e) =>
+        (unwrappedType(t), unwrappedType(e.t)) match {
+          case (TPointer(TVoid(), _), other) if other.asPointer.isDefined =>
+            true
+          case (TPointer(TPointer(TVoid(), _), _), TPointer(inner, _))
+              if unwrappedType(inner).asPointer.isDefined =>
+            true
+          case _ => t.superTypeOf(e.t)
+        }
       }
-    }
 
   def resolveInvocation[G](
       applicable: Expr[G],
       args: Seq[Expr[G]],
       ctx: ReferenceResolutionContext[G],
-  ): CPPInvocationTarget[G] =
+  ): CPPInvocationTarget[G] = {
     applicable.t match {
       case t: TNotAValue[G] =>
         (t.decl.get, applicable) match {
@@ -426,7 +452,7 @@ case object CPP {
             }
           // The previously found method is already the correct one
           case (target: CPPInvocationTarget[G], _)
-              if compatTypes(args, getParamTypes(target)) =>
+              if compatTypes(args, getParamTypes(target), isVarargs(target)) =>
             target
           case (_, local @ CPPLocal(name, genericArgs)) =>
             // Currently linked method does not have correct params
@@ -455,13 +481,15 @@ case object CPP {
         }
       case _ => throw NotApplicable(applicable)
     }
+  }
 
   private def findAlternativeInvocationTarget[G](
       applicable: Expr[G],
       args: Seq[Expr[G]],
       decls: Seq[CPPInvocationTarget[G]],
   ): CPPInvocationTarget[G] = {
-    decls.find(value => compatTypes(args, getParamTypes(value)))
+    decls
+      .find(value => compatTypes(args, getParamTypes(value), isVarargs(value)))
       .getOrElse(throw NotApplicable(applicable))
   }
 }

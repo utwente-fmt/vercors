@@ -81,6 +81,15 @@ int f() {
 }
 """
 
+  // A failing assert from assert.h used to crash VerCors (its precondition is just a parameter)
+  vercors should fail withCode "preFailed:false" using silicon in "Failing assert" cpp
+"""
+#include <assert.h>
+void f(int x) {
+  assert(x == 1);
+}
+"""
+
   // Member functions
   vercors should verify using silicon in "Member functions called on a struct value" cpp
 """
@@ -136,7 +145,105 @@ void f(Counter* p) {
 }
 """
 
-  vercors should fail withCode "preFailed:false" using silicon in "Calling a member function on a possibly null pointer" cpp
+  vercors should verify using silicon in "Member functions and a constructor defined outside of the class" cpp
+"""
+class Counter {
+public:
+  int count;
+  Counter(int start);
+  void inc();
+  int get();
+};
+
+//@ ensures count == start;
+Counter::Counter(int start) {
+  count = start;
+}
+
+//@ context Perm(count, write);
+//@ ensures count == \old(count) + 1;
+void Counter::inc() {
+  count = count + 1;
+}
+
+//@ context Perm(count, 1\2);
+//@ ensures \result == count;
+int Counter::get() {
+  return this->count;
+}
+
+//@ ensures \result == 6;
+int f() {
+  Counter c(4);
+  c.inc();
+  c.inc();
+  return c.get();
+}
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "Member function defined outside of the class with a wrong postcondition" cpp
+"""
+struct Counter {
+  int count;
+  void inc();
+};
+
+//@ context Perm(count, write);
+//@ ensures count == \old(count) + 2;
+void Counter::inc() {
+  count = count + 1;
+}
+"""
+
+  // const only restricts writes, which the compiler checks; VerCors ignores it
+  vercors should verify using silicon in "Const qualifiers" cpp
+"""
+struct Counter {
+  int count;
+
+  //@ context Perm(count, 1\2);
+  //@ ensures \result == count;
+  int get() const {
+    return count;
+  }
+};
+
+//@ context p != NULL ** \pointer_length(p) == 2 ** Perm(p[0], 1\2) ** Perm(p[1], 1\2);
+//@ ensures \result == p[0] + p[1];
+int sum(const int* const p) {
+  const int a = p[0];
+  return a + p[1];
+}
+"""
+
+  vercors should verify using silicon in "Calls to functions with a variable number of arguments" cpp
+"""
+#include <stdio.h>
+
+//@ ensures \result == x;
+int first(int x, ...);
+
+//@ requires x == 3;
+void f(int x) {
+  printf("%d and %d\n", x, x + 1);
+  int y = first(x, 1, 2);
+  //@ assert y == 3;
+}
+"""
+
+  vercors should verify using silicon in "Nothing after exit is executed" cpp
+"""
+#include <stdlib.h>
+
+void f(int x) {
+  if (x < 0) {
+    exit(EXIT_FAILURE);
+  }
+  //@ assert x >= 0;
+}
+"""
+
+  vercors should fail withCode "memberFunctionOnNull" using silicon in "Calling a member function on a possibly null pointer" cpp
 """
 struct Counter {
   int count;

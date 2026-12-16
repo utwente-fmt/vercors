@@ -363,10 +363,9 @@ case class LangTypesToCol[Pre <: Generation](platformContext: PlatformContext)
     val newDeclarator =
       info.params match {
         case Some(params) =>
-          // PB TODO: varargs is discarded here.
           CPPTypedFunctionDeclarator[Post](
             cPPParams.dispatch(params),
-            varargs = false,
+            varargs = CPP.declaratorIsVarargs(declarator),
             CPPName(info.name),
           )
         case None => CPPName[Post](info.name)

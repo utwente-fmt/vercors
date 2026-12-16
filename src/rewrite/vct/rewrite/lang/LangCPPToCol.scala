@@ -164,6 +164,24 @@ case object LangCPPToCol {
       c.o.messageInContext("This cast is not supported")
   }
 
+  /** Calls of member functions: the implicit precondition `this != NULL` and
+    * the implicit field permissions of constructors come before the contract of
+    * the user.
+    */
+  case class MemberCallBlame(
+      node: Node[_],
+      blame: Blame[FrontendInvocationError],
+  ) extends Blame[InvocationFailure] {
+    override def blame(error: InvocationFailure): Unit =
+      error match {
+        case PreconditionFailed(FailLeft +: _, _, _) =>
+          blame.blame(MemberFunctionOnNull(node))
+        case PreconditionFailed(FailRight +: FailRight +: path, failure, n) =>
+          blame.blame(PreconditionFailed(path, failure, n))
+        case other => blame.blame(other)
+      }
+  }
+
   case class CudaLaunchNotAKernel(launch: CPPCudaKernelLaunch[_])
       extends UserError {
     override def code: String = "launchNotAKernel"
@@ -1150,10 +1168,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 WritePerm(),
               ): Expr[Post]
             }.foldLeft[Expr[Post]](tt)(_ &* _)
+          // The implicit preconditions come first, see MemberCallBlame
           ApplicableContract[Post](
             SplitAccountedPredicate(
-              UnitAccountedPredicate((v.get !== Null[Post]()) &* fieldPerms),
-              c.requires,
+              UnitAccountedPredicate(v.get !== Null[Post]()),
+              SplitAccountedPredicate(
+                UnitAccountedPredicate(fieldPerms),
+                c.requires,
+              ),
             ),
             SplitAccountedPredicate(
               UnitAccountedPredicate(fieldPerms),
@@ -1458,6 +1480,29 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  /** Arguments for the variable part of the parameters of a function like
+    * printf cannot be referred to by its contract, so they are only evaluated
+    * (reading memory still needs permission) before the call. String literals
+    * need no evaluation.
+    */
+  private def withVarargs(
+      target: CPPInvocationTarget[Pre],
+      args: Seq[Expr[Pre]],
+  )(call: Seq[Expr[Post]] => Expr[Post])(implicit o: Origin): Expr[Post] = {
+    if (!CPP.isVarargs(target))
+      return call(args.map(rw.dispatch))
+    val fixed = CPP.getParamTypes(target).size
+    val extra = args.drop(fixed).filter {
+      case _: StringValue[Pre] => false
+      case _ => true
+    }
+    val result = call(args.take(fixed).map(rw.dispatch))
+    if (extra.isEmpty)
+      result
+    else
+      With(Block(extra.map(e => Eval(rw.dispatch(e)))), result)
+  }
+
   def invocation(inv: CPPInvocation[Pre]): Expr[Post] = {
     val CPPInvocation(_, args, givenMap, yields) = inv
     implicit val o: Origin = inv.o
@@ -1503,14 +1548,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               case _ if cppCurrentThis.nonEmpty => Seq(cppCurrentThis.top.get)
               case _ => throw CPP.CPPTypeNotSupported(Some(inv))
             }
-        ProcedureInvocation[Post](
-          cppFunctionSuccessor.ref(ref.decl),
-          thisArg ++ args.map(rw.dispatch),
-          Nil,
-          Nil,
-          givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
-          yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
-        )(inv.blame)
+        withVarargs(ref, args) { dispatchedArgs =>
+          ProcedureInvocation[Post](
+            cppFunctionSuccessor.ref(ref.decl),
+            thisArg ++ dispatchedArgs,
+            Nil,
+            Nil,
+            givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
+            yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
+          )(
+            if (thisArg.isEmpty)
+              inv.blame
+            else
+              MemberCallBlame(inv, inv.blame)
+          )
+        }
       case RefCPPLambdaDefinition(_) => ???
       case e: RefCPPGlobalDeclaration[Pre] => globalInvocation(e, inv)
       case RefSYCLConstructorDefinition(typ) =>
@@ -1594,14 +1646,16 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case _ =>
         val procedureRef: Ref[Post, Procedure[Post]] = cppFunctionDeclSuccessor
           .ref((decls, initIdx))
-        ProcedureInvocation[Post](
-          procedureRef,
-          args.map(rw.dispatch),
-          Nil,
-          Nil,
-          givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
-          yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
-        )(inv.blame)
+        withVarargs(e, args) { dispatchedArgs =>
+          ProcedureInvocation[Post](
+            procedureRef,
+            dispatchedArgs,
+            Nil,
+            Nil,
+            givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
+            yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
+          )(inv.blame)
+        }
     }
   }
 
@@ -3374,7 +3428,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 (rw.succ(gv), rw.dispatch(e))
               },
               yields.map { case (e, Ref(yv)) => (rw.dispatch(e), rw.succ(yv)) },
-            )(inv.blame)
+            )(MemberCallBlame(inv, inv.blame))
           ),
         ))
       case Some(value) =>

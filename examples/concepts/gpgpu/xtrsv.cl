@@ -1,4 +1,3 @@
-#include "opencl.h"
 // =================================================================================================
 // This file adapated from the CLBlast project. Author(s):
 //   Cedric Nugteren <www.cedricnugteren.nl>
@@ -117,8 +116,8 @@ pure real xsolh(seq<real> b, seq<seq<real> > l, seq<real> x, int i, int j, bool 
   given seq<real> _b;
   given seq<seq<real > > _A;
 
-  context get_num_groups(0) == 1 && get_num_groups(1) == 1 && get_num_groups(2) == 1;
-  context get_local_size(0) == TRSV_BLOCK_SIZE() && get_local_size(1) == 1 && get_local_size(2) == 1;
+  context get_num_groups(0) == 1;
+  context get_local_size(0) == TRSV_BLOCK_SIZE();
   // Making this n concrete (==32) makes verification a lot faster.
   // This is better for the automated tests which needs to be faster than 300s, and otherwise fail.
   // In general this can be any n <= TRSV_BLOCK_SIZE(), but it takes longer.
@@ -144,7 +143,7 @@ pure real xsolh(seq<real> b, seq<seq<real> > l, seq<real> x, int i, int j, bool 
   context (\forall* int i; 0 <= i && i<TRSV_BLOCK_SIZE(); Perm({:alm[i][\ltid]:}, write));
   context Perm({:xlm[\ltid]:}, write);
   ensures \ltid < n ==> {:x[acc1d(\ltid, x_offset, n, x_inc)]:} == xsol(_b, _A, _x, \ltid, is_transposed!=0); */
-//@ kernel_dim 1;
+/*@ kernel_dim 1; @*/
 __kernel void trsv_forward(int n,
                   READ_ONLY __global real *A, const int a_offset, int a_ld,
                   READ_ONLY __global real *b, const int b_offset, int b_inc,

@@ -1,8 +1,5 @@
-#include <opencl.h>
-
-
 /*@
-  context get_work_dim() == 1;
+  kernel_dim 1;
   context get_local_size(0) == 32;
   context get_num_groups(0) > 0;
   context a != NULL && b != NULL && c != NULL;
@@ -13,7 +10,6 @@
   ensures (\forall int i; 0<=i && i<4 && \gtid*4+i < size;
     {:c[\gtid*4+i]:} == a[\gtid*4+i] + b[\gtid*4+i]);
 @*/
-//@ kernel_dim 1;
 __kernel void addArrays(__global int* a, __global int* b, __global int* c, int size) {
     int tid = get_global_id(0);
     if (4*tid+3 < size) {
