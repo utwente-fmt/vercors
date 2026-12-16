@@ -3,6 +3,15 @@ package vct.test.integration.examples
 import vct.test.integration.helper.VercorsSpec
 
 class CSpec extends VercorsSpec {
+  // A failing assert from assert.h used to crash VerCors (its precondition is just a parameter)
+  vercors should fail withCode "preFailed:false" using silicon in "Failing assert" c
+"""
+#include <assert.h>
+void f(int x) {
+  assert(x == 1);
+}
+"""
+
   vercors should verify using silicon example "concepts/c/casts.c"
   vercors should verify using silicon example "concepts/c/floats.c"
   vercors should verify using silicon example "concepts/c/malloc_free.c"
