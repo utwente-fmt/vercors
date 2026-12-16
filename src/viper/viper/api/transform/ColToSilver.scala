@@ -383,7 +383,21 @@ case class ColToSilver(program: col.Program[_]) {
   ): Seq[silver.Exp] =
     e match {
       case col.UnitAccountedPredicate(pred) =>
-        currentPredicatePath.having(path) { unfoldStar(pred).map(exp) }
+        currentPredicatePath.having(path) {
+          unfoldStar(pred).map { conjunct =>
+            exp(conjunct) match {
+              // When a precondition is just a variable (e.g. `requires b;`),
+              // Viper reports the argument of a failing call, which carries no
+              // VerCors information. Comparing with true keeps a node of ours.
+              case v: silver.LocalVar if v.typ == silver.Bool =>
+                silver.EqCmp(v, silver.TrueLit()(v.pos, v.info))(
+                  v.pos,
+                  expInfo(conjunct),
+                )
+              case other => other
+            }
+          }
+        }
       case col.SplitAccountedPredicate(left, right) =>
         accountedPred(left, path :+ FailLeft) ++
           accountedPred(right, path :+ FailRight)
