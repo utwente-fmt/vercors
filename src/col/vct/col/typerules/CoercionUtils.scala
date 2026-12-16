@@ -840,6 +840,7 @@ case object CoercionUtils extends TypeCoercionVisitor {
       case (TNull(), target: PointerType[G]) if !target.isNonNull =>
         Some(CoerceNullPointer(target))
       case (TNull(), target: CPointerType[G]) => Some(CoerceNullPointer(target))
+      case (TNull(), target: CPPTArray[G]) => Some(CoerceNullPointer(target))
       case (TNull(), target: PointerArrayType[G]) if !target.isNonNull =>
         Some(CoerceNullPointerArray(target))
       case (TNull(), TEnum(target)) => Some(CoerceNullEnum(target))

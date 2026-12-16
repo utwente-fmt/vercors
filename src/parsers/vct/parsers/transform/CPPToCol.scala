@@ -144,7 +144,9 @@ case class CPPToCol[G](
           contract =>
             new CPPFunctionDefinition(
               contract.consumeApplicableContract(blame(funcDef)),
-              maybeDeclSpecs.toSeq.flatMap(convert(_)),
+              maybeDeclSpecs.toSeq.flatMap(convert(_)) ++
+                contract.consumeOpt(contract.kernel_dim)
+                  .map(CPPGpuKernelDim[G](_)(OriginProvider(funcDef))),
               convertedDeclarator,
               convert(body),
             )(blame(funcDef)),
@@ -194,6 +196,36 @@ case class CPPToCol[G](
       case StatementTwo5(tryBlock) => ??(tryBlock)
       case StatementTwo6(embedStat) => convert(embedStat)
       case StatementTwo7(valStat) => convert(valStat)
+      case StatementTwo8(GpgpuBarrier0(contract, _, _, specifier, _)) =>
+        withContract(
+          contract,
+          c => {
+            GpgpuBarrier(
+              AstBuildHelpers.foldStar[G](c.consume(c.requires)),
+              AstBuildHelpers.foldStar[G](c.consume(c.ensures)),
+              convert(specifier),
+            )(blame(stmnt))
+          },
+        )
+      case StatementTwo9(GpgpuAtomicBlock0(whiff, _, impl, den)) =>
+        GpgpuAtomic(
+          convert(impl),
+          whiff.map(convert(_)).getOrElse(Block(Nil)),
+          den.map(convert(_)).getOrElse(Block(Nil)),
+        )
+    }
+
+  def convert(implicit spec: GpgpuMemFenceListContext): Seq[GpuMemoryFence[G]] =
+    spec match {
+      case GpgpuMemFenceList0(argument) => Seq(convert(argument))
+      case GpgpuMemFenceList1(init, _, last) => convert(init) :+ convert(last)
+    }
+
+  def convert(implicit spec: GpgpuMemFenceContext): GpuMemoryFence[G] =
+    spec match {
+      case GpgpuMemFence0(_) => GpuLocalMemoryFence()
+      case GpgpuMemFence1(_) => GpuGlobalMemoryFence()
+      case GpgpuMemFence2(i) => GpuZeroMemoryFence(BigInt(i))
     }
 
   // Do not support asm definitions, namespace alias definitions, using declarations and directives,
@@ -693,6 +725,26 @@ case class CPPToCol[G](
       case PostfixExpression14(_, _) => ??(expr)
       case PostfixExpression15(_, _, _, _, _, _, _) => ??(expr)
       case _: PostfixExpression16Context => ??(expr)
+      case PostfixExpression17(
+            kernel,
+            CudaExecConfig0(_, blocks, _, threads, sharedMemBytes, _),
+            _,
+            args,
+            _,
+            given,
+            yields,
+          ) =>
+        CPPCudaKernelLaunch(
+          convert(kernel),
+          convert(blocks),
+          convert(threads),
+          sharedMemBytes.map { case CudaSharedMemBytes0(_, bytes) =>
+            convert(bytes)
+          },
+          args.map(convert(_)) getOrElse Nil,
+          convertEmbedGiven(given),
+          convertEmbedYields(yields),
+        )(blame(expr))
     }
 
   def convert(implicit exprList: ExpressionListContext): Seq[Expr[G]] =
@@ -836,7 +888,10 @@ case class CPPToCol[G](
       implicit declSpec: DeclSpecifierContext
   ): Seq[CPPDeclarationSpecifier[G]] =
     declSpec match {
+      case DeclSpecifier0(StorageClassSpecifier3(_)) => Seq(CPPExtern[G]())
+      case DeclSpecifier0(StorageClassSpecifier5(_)) => Seq(CPPGpuShared[G]())
       case DeclSpecifier0(_) => ??(declSpec)
+      case DeclSpecifier7(_) => Seq(CPPCudaKernel[G]()(blame(declSpec)))
       case DeclSpecifier1(typeSpec) => convert(typeSpec)
       case DeclSpecifier2(_) => ??(declSpec)
       case DeclSpecifier3(_) => ??(declSpec)
@@ -846,15 +901,22 @@ case class CPPToCol[G](
         withModifiers(
           valEmbedModifier,
           m => {
-            if (m.consume(m.pure))
-              Seq(new CPPPure[G]())
-            else if (m.consume(m.inline))
-              Seq(new CPPInline[G]())
-            else
+            val pure =
+              if (m.consume(m.pure))
+                Seq(new CPPPure[G]())
+              else
+                Nil
+            val inline =
+              if (m.consume(m.inline))
+                Seq(new CPPInline[G]())
+              else
+                Nil
+            if (pure.isEmpty && inline.isEmpty)
               fail(
                 m.nodes.head,
                 "This modifier cannot be attached to a declaration in C++",
               )
+            pure ++ inline
           },
         )
     }
@@ -1263,7 +1325,12 @@ case class CPPToCol[G](
     stat match { case LangStatement0(stat) => convert(stat) }
 
   def convert(implicit t: LangTypeContext): Type[G] =
-    t match { case LangType0(typeSpec) => CPPPrimitiveType(convert(typeSpec)) }
+    t match {
+      case LangType0(typeSpec, stars) =>
+        stars.foldLeft[Type[G]](CPPPrimitiveType(convert(typeSpec)))((t, _) =>
+          TPointer(t, None)
+        )
+    }
 
   def convert(id: LangIdContext): String =
     id match { case LangId0(id) => convert(id) }
@@ -1416,11 +1483,8 @@ case class CPPToCol[G](
         collector.lock_invariant += ((contract, convert(invariant)))
       case ValContractClause12(decreases, _) =>
         collector.decreases += ((contract, convert(decreases)))
-      case ValContractClause13(_, _, _) =>
-        fail(
-          contract,
-          "kernel_dim is only supported for CUDA and OpenCL kernels.",
-        )
+      case ValContractClause13(_, dim, _) =>
+        collector.kernel_dim += ((contract, convert(dim)))
     }
 
   def convert(implicit decreases: ValDecreasesContext): DecreasesClause[G] =
@@ -1450,6 +1514,7 @@ case class CPPToCol[G](
         name match {
           case "pure" => collector.pure += mod
           case "inline" => collector.inline += mod
+          case "opaque" => collector.opaque += mod
           case "thread_local" => collector.threadLocal += mod
           case "bip_annotation" =>
             fail(mod, "This modifier is not allowed here.")
@@ -1866,6 +1931,7 @@ case class CPPToCol[G](
                   convert(definition),
                   c.consumeApplicableContract(blame(decl)),
                   m.consume(m.inline),
+                  opaque = m.consume(m.opaque),
                 )(blame(decl))(namedOrigin)
               },
             ),

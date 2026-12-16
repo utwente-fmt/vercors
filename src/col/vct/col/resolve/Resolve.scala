@@ -395,6 +395,9 @@ case object ResolveReferences extends LazyLogging {
             case _: CGpgpuKernelSpecifier[G] => ()
           }.isDefined =>
         Right(ctx.copy(inGpuKernel = true))
+      case f: CPPFunctionDefinition[G]
+          if f.specs.exists(_.isInstanceOf[CPPCudaKernel[G]]) =>
+        Right(ctx.copy(inGpuKernel = true))
       case p: Program[G] =>
         p.declarations.foreach {
           case glob: LLVMGlobalSpecification[G] =>
@@ -417,7 +420,11 @@ case object ResolveReferences extends LazyLogging {
           if !(ctx.inGpuKernel &&
             decl.decl.specs.collectFirst { case GPULocal() => () }.isDefined) =>
         Seq(decl)
-      case CPPDeclarationStatement(decl) => Seq(decl)
+      // Remove shared memory locations from the body level of a CUDA kernel, we want to reason about them at the top level
+      case CPPDeclarationStatement(decl)
+          if !(ctx.inGpuKernel &&
+            decl.decl.specs.exists(_.isInstanceOf[CPPGpuShared[G]])) =>
+        Seq(decl)
       case JavaLocalDeclarationStatement(decl) => Seq(decl)
       case LocalDecl(v) => Seq(v)
       case HeapLocalDecl(v) => Seq(v)
@@ -442,6 +449,9 @@ case object ResolveReferences extends LazyLogging {
       case decl: CLocalDeclaration[G] if decl.decl.specs.collectFirst {
             case GPULocal() => ()
           }.isDefined =>
+        decl
+      case decl: CPPLocalDeclaration[G]
+          if decl.decl.specs.exists(_.isInstanceOf[CPPGpuShared[G]]) =>
         decl
     }
 
@@ -582,10 +592,16 @@ case object ResolveReferences extends LazyLogging {
         if (!CPP.isFunctionDeclarator(func.declarator)) {
           throw MissingFunctionParameters(func.declarator)
         }
-        ctx.copy(currentResult = Some(RefCPPFunctionDefinition(func))).declare(
-          CPP.paramsFromDeclarator(func.declarator) ++ scanLabels(func.body) ++
-            func.contract.givenArgs ++ func.contract.yieldsArgs
-        )
+        val res = ctx.copy(currentResult = Some(RefCPPFunctionDefinition(func)))
+          .declare(
+            CPP.paramsFromDeclarator(func.declarator) ++
+              scanLabels(func.body) ++ func.contract.givenArgs ++
+              func.contract.yieldsArgs
+          )
+        if (func.specs.exists(_.isInstanceOf[CPPCudaKernel[G]]))
+          res.declare(scanShared(func.body))
+        else
+          res
       case func: CPPGlobalDeclaration[G] =>
         if (func.decl.contract.nonEmpty && func.decl.inits.size > 1) {
           throw MultipleForwardDeclarationContractError(func)
@@ -725,6 +741,17 @@ case object ResolveReferences extends LazyLogging {
           C.findDeref(obj, field, ctx, deref.blame)
             .getOrElse(throw NoSuchNameError("field", field, deref))
         )
+      case launch @ CPPCudaKernelLaunch(
+            kernel: CPPLocal[G],
+            _,
+            _,
+            _,
+            _,
+            givenMap,
+            yields,
+          ) =>
+        Spec.resolveGiven(givenMap, kernel.ref.get, launch)
+        Spec.resolveYields(ctx, yields, kernel.ref.get, launch)
       case deref @ CPPClassMethodOrFieldAccess(obj, methodOrFieldName) =>
         deref.ref = Some(
           CPP.findDeref(obj, methodOrFieldName, ctx, deref.blame).headOption

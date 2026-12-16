@@ -1,5 +1,5 @@
 lexer grammar LangCPPLexer;
-import SpecLexer;
+import SpecLexer, LangGPGPULexer;
 
 @lexer::members {
     private static boolean inBlockSpec = false;
@@ -39,7 +39,7 @@ StringLiteral:
 
 BooleanLiteral: False | True;
 
-PointerLiteral: Nullptr;
+PointerLiteral: Nullptr | 'NULL';
 
 UserDefinedLiteral:
 	UserDefinedIntegerLiteral

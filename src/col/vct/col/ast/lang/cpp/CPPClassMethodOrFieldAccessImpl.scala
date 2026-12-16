@@ -1,6 +1,6 @@
 package vct.col.ast.lang.cpp
 
-import vct.col.ast.{CPPClassMethodOrFieldAccess, TEnum, Type}
+import vct.col.ast.{CPPClassMethodOrFieldAccess, TCInt, TEnum, Type}
 import vct.col.print.{Ctx, Doc, Precedence}
 import vct.col.resolve.ctx._
 import vct.col.typerules.Types
@@ -26,6 +26,7 @@ trait CPPClassMethodOrFieldAccessImpl[G]
       case ref: BuiltinInstanceMethod[G] => Types.notAValue(ref)
       case RefEnumConstant(enum, _) => TEnum(enum.get.ref)
       case ref: RefCPPGlobalDeclaration[G] => Types.notAValue(ref)
+      case _: RefCudaVecDim[G] => TCInt()
     }
 
   override def precedence: Int = Precedence.POSTFIX

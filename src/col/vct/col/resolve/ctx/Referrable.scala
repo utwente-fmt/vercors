@@ -516,13 +516,15 @@ case class ImplicitDefaultPVLConstructor[G](cls: Class[G])
 case class ImplicitDefaultJavaBipStatePredicate[G](state: String)
     extends Referrable[G] with JavaBipStatePredicateTarget[G]
 
-sealed trait RefCudaVec[G] extends Referrable[G] with CNameTarget[G]
+sealed trait RefCudaVec[G]
+    extends Referrable[G] with CNameTarget[G] with CPPNameTarget[G]
 case class RefCudaThreadIdx[G]() extends RefCudaVec[G]
 case class RefCudaBlockDim[G]() extends RefCudaVec[G]
 case class RefCudaBlockIdx[G]() extends RefCudaVec[G]
 case class RefCudaGridDim[G]() extends RefCudaVec[G]
 
-sealed trait RefCudaVecDim[G] extends Referrable[G] with CDerefTarget[G] {
+sealed trait RefCudaVecDim[G]
+    extends Referrable[G] with CDerefTarget[G] with CPPDerefTarget[G] {
   def vec: RefCudaVec[G]
 }
 case class RefCudaVecX[G](vec: RefCudaVec[G]) extends RefCudaVecDim[G]

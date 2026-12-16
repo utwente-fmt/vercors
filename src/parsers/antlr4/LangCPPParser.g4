@@ -107,7 +107,14 @@ postfixExpression:
 		| Reinterpret_cast
 		| Const_cast
 	) Less theTypeId Greater LeftParen oneOrMoreExpressions RightParen
-	| typeIdOfTheTypeId LeftParen (oneOrMoreExpressions | theTypeId) RightParen;
+	| typeIdOfTheTypeId LeftParen (oneOrMoreExpressions | theTypeId) RightParen
+	| postfixExpression cudaExecConfig LeftParen expressionList? RightParen valEmbedGiven? valEmbedYields?;
+
+// CUDA kernel launch configuration: <<<grid, block[, sharedMemBytes]>>>
+cudaExecConfig:
+	GPGPU_CUDA_OPEN_EXEC_CONFIG expression Comma expression cudaSharedMemBytes? GPGPU_CUDA_CLOSE_EXEC_CONFIG;
+
+cudaSharedMemBytes: Comma expression;
 
 specPostfix: {specLevel>0}? valPostfix;
 
@@ -301,7 +308,17 @@ statementTwo:
     | jumpStatement
     | tryBlock
     | valEmbedStatementBlock
-    | {specLevel>0}? valStatement;
+    | {specLevel>0}? valStatement
+    | gpgpuBarrier
+    | gpgpuAtomicBlock;
+
+gpgpuBarrier: valEmbedContract? GPGPU_BARRIER LeftParen gpgpuMemFenceList RightParen;
+
+gpgpuMemFenceList: gpgpuMemFence | gpgpuMemFenceList Or gpgpuMemFence;
+
+gpgpuMemFence: GPGPU_LOCAL_MEMORY_FENCE | GPGPU_GLOBAL_MEMORY_FENCE | IntegerLiteral;
+
+gpgpuAtomicBlock: valEmbedWith? GPGPU_ATOMIC compoundStatement valEmbedThen?;
 
 labeledStatement:
 	attributeSpecifierSeq? (
@@ -402,7 +419,8 @@ declSpecifier:
 	| Friend
 	| Typedef
 	| Constexpr
-	| valEmbedModifier;
+	| valEmbedModifier
+	| CUDA_KERNEL;
 
 declSpecifierSeq: declSpecifier+? attributeSpecifierSeq?;
 
@@ -411,7 +429,8 @@ storageClassSpecifier:
 	| Static
 	| Thread_local
 	| Extern
-	| Mutable;
+	| Mutable
+	| GPGPU_LOCAL_MEMORY;
 
 functionSpecifier: Inline | Virtual | Explicit;
 

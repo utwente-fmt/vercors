@@ -329,6 +329,8 @@ case class LangSpecificToCol[Pre <: Generation](
       case CPPDeclarationStatement(decl) => cpp.rewriteLocalDecl(decl)
       case scope: CPPLifetimeScope[Pre] => cpp.rewriteLifetimeScope(scope)
       case goto: CGoto[Pre] => c.rewriteGoto(goto)
+      case barrier: GpgpuBarrier[Pre] if cpp.inCudaKernel =>
+        cpp.gpuBarrier(barrier)
       case barrier: GpgpuBarrier[Pre] => c.gpuBarrier(barrier)
       case atomic: GpgpuAtomic[Pre] => c.gpuAtomic(atomic)
 
@@ -419,7 +421,9 @@ case class LangSpecificToCol[Pre <: Generation](
       case deref: CStructDeref[Pre] => c.deref(deref)
       case inv: CInvocation[Pre] => c.invocation(inv)
 
+      case shared @ SharedMemSize(_: CPPLocal[Pre]) => cpp.sharedSize(shared)
       case shared: SharedMemSize[Pre] => c.sharedSize(shared)
+      case launch: CPPCudaKernelLaunch[Pre] => cpp.cudaKernelLaunch(launch)
       case local: LocalThreadId[Pre] =>
         GpuLinearId[Post](global = false, TCInt())(local.o)
       case global: GlobalThreadId[Pre] =>

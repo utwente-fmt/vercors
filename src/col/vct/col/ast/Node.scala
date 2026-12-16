@@ -3357,6 +3357,21 @@ final case class CTCudaVec[G]()(implicit val o: Origin = DiagnosticOrigin)
 sealed trait CPPDeclarationSpecifier[G]
     extends NodeFamily[G] with CPPDeclarationSpecifierImpl[G]
 
+/** `__global__`: the function is a CUDA kernel. */
+final case class CPPCudaKernel[G]()(val blame: Blame[KernelFailure])(
+    implicit val o: Origin
+) extends CPPDeclarationSpecifier[G] with CPPCudaKernelImpl[G]
+
+/** `__shared__`: the declared variable is in GPU shared memory. */
+final case class CPPGpuShared[G]()(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPGpuSharedImpl[G]
+final case class CPPExtern[G]()(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPExternImpl[G]
+
+/** The `kernel_dim d` clause of a GPU kernel. */
+final case class CPPGpuKernelDim[G](dim: BigInt)(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPGpuKernelDimImpl[G]
+
 sealed trait CPPSpecificationModifier[G]
     extends CPPDeclarationSpecifier[G] with CPPSpecificationModifierImpl[G]
 final case class CPPPure[G]()(implicit val o: Origin)
@@ -3509,6 +3524,19 @@ final case class CPPInvocation[G](
     extends CPPExpr[G] with CPPInvocationImpl[G] {
   var ref: Option[CPPInvocationTarget[G]] = None
 }
+
+/** A CUDA kernel launch `kernel<<<blocks, threads[, sharedMemBytes]>>>(args)`.
+  */
+final case class CPPCudaKernelLaunch[G](
+    kernel: Expr[G],
+    blocks: Expr[G],
+    threads: Expr[G],
+    sharedMemBytes: Option[Expr[G]],
+    args: Seq[Expr[G]],
+    givenArgs: Seq[(Ref[G, Variable[G]], Expr[G])],
+    yields: Seq[(Expr[G], Ref[G, Variable[G]])],
+)(val blame: Blame[FrontendInvocationError])(implicit val o: Origin)
+    extends CPPExpr[G] with CPPCudaKernelLaunchImpl[G]
 final case class CPPLambdaRef[G]()(implicit val o: Origin)
     extends CPPExpr[G] with CPPLambdaRefImpl[G]
 final case class CPPLambdaDefinition[G](
