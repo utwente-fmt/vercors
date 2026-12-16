@@ -3,6 +3,9 @@
 
 // CUDA support for the C++ frontend of VerCors.
 
+#include <vector_types.h>
+#include <vector_functions.h>
+
 #define __global__ __cuda_kernel__
 #define __shared__ __vercors_local_memory__
 

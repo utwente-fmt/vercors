@@ -3397,6 +3397,28 @@ final case class CPPUnsigned[G]()(implicit val o: Origin)
     extends CPPTypeSpecifier[G] with CPPUnsignedImpl[G]
 final case class CPPBool[G]()(implicit val o: Origin)
     extends CPPTypeSpecifier[G] with CPPBoolImpl[G]
+
+/** A struct or class definition, e.g. `struct P { int x; };`. Structs and
+  * classes only differ in the default access of their members.
+  */
+final case class CPPClassDefinition[G](
+    name: String,
+    isStruct: Boolean,
+    members: Seq[CPPClassField[G]],
+)(implicit val o: Origin)
+    extends CPPTypeSpecifier[G] with CPPClassDefinitionImpl[G]
+
+/** A data member of a struct or class. `access` is "public", "protected" or
+  * "private".
+  */
+@family
+final class CPPClassField[G](
+    val access: String,
+    val specs: Seq[CPPDeclarationSpecifier[G]],
+    val declarator: CPPDeclarator[G],
+)(implicit val o: Origin)
+    extends Declaration[G] with CPPClassFieldImpl[G]
+
 final case class CPPTypedefName[G](
     var nestedName: String,
     genericArgs: Seq[CPPExprOrTypeSpecifier[G]],
@@ -3550,6 +3572,11 @@ final case class CPPLiteralArray[G](exprs: Seq[Expr[G]])(implicit val o: Origin)
     extends CPPExpr[G] with CPPLiteralArrayImpl[G]
 
 sealed trait CPPType[G] extends Type[G] with CPPTypeImpl[G]
+
+/** The type of a value of a C++ struct or class. */
+final case class CPPTClass[G](ref: Ref[G, CPPGlobalDeclaration[G]])(
+    implicit val o: Origin = DiagnosticOrigin
+) extends CPPType[G] with CPPTClassImpl[G]
 final case class CPPPrimitiveType[G](
     specifiers: Seq[CPPDeclarationSpecifier[G]]
 )(implicit val o: Origin = DiagnosticOrigin)

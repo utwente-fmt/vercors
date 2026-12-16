@@ -638,6 +638,7 @@ case class LangSpecificToCol[Pre <: Generation](
             t.o
           ) // TODO: Ignore these by just assuming they're integers... or could we do TVoid?
         case t: CPPTArray[Pre] => cpp.arrayType(t)
+        case t: CPPTClass[Pre] => cpp.classType(t)
         case other => super.dispatch(other)
       },
       t.storedBits,

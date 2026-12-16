@@ -32,6 +32,8 @@ sealed trait Referrable[G] {
       case RefCPPGlobalDeclaration(decls, initIdx) =>
         CPP.nameFromDeclarator(decls.decl.inits(initIdx).decl)
       case RefCPPCustomType(typeName) => typeName
+      case RefCPPClass(decl) => CPP.classDefinition(decl).get.name
+      case RefCPPClassField(field) => CPP.nameFromDeclarator(field.declarator)
       case RefCPPLambdaDefinition(decl) => ""
       case RefCPPLocalDeclaration(decls, initIdx) =>
         CPP.nameFromDeclarator(decls.decl.inits(initIdx).decl)
@@ -152,7 +154,9 @@ case object Referrable {
       case decl: CPPParam[G] => RefCPPParam(decl)
       case decl: CPPFunctionDefinition[G] => RefCPPFunctionDefinition(decl)
       case decl: CPPGlobalDeclaration[G] =>
-        return decl.decl.inits.indices.map(RefCPPGlobalDeclaration(decl, _))
+        return decl.decl.inits.indices.map(RefCPPGlobalDeclaration(decl, _)) ++
+          CPP.classDefinition(decl).map(_ => RefCPPClass(decl))
+      case decl: CPPClassField[G] => RefCPPClassField(decl)
       case decl: JavaNamespace[G] => RefJavaNamespace(decl)
       case decl: JavaClass[G] => RefJavaClass(decl)
       case decl: JavaInterface[G] => RefJavaClass(decl)
@@ -341,6 +345,10 @@ case class RefCPPLambdaDefinition[G](decl: CPPLambdaDefinition[G])
     extends Referrable[G] with CPPInvocationTarget[G] with CPPTypeNameTarget[G]
 case class RefCPPCustomType[G](typeName: String)
     extends Referrable[G] with CPPTypeNameTarget[G]
+case class RefCPPClass[G](decl: CPPGlobalDeclaration[G])
+    extends Referrable[G] with CPPTypeNameTarget[G]
+case class RefCPPClassField[G](decl: CPPClassField[G])
+    extends Referrable[G] with CPPDerefTarget[G]
 case class RefCPPGlobalDeclaration[G](
     decls: CPPGlobalDeclaration[G],
     initIdx: Int,

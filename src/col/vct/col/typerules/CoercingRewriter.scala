@@ -2317,10 +2317,16 @@ abstract class CoercingRewriter[Pre <: Generation]()
             givenArgs,
             yields,
           ) =>
+        // A launch dimension is an integer or a dim3
+        def dim(e: Expr[Pre]): Expr[Pre] =
+          vct.col.resolve.lang.CPP.unwrappedType(e.t) match {
+            case _: CPPTClass[Pre] => e
+            case _ => int(e)
+          }
         CPPCudaKernelLaunch(
           kernel,
-          int(blocks),
-          int(threads),
+          dim(blocks),
+          dim(threads),
           sharedMemBytes.map(int),
           args,
           givenArgs,
@@ -5309,6 +5315,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case definition: CFunctionDefinition[Pre] => definition
       case declaration: CGlobalDeclaration[Pre] => declaration
       case declaration: CStructMemberDeclarator[Pre] => declaration
+      case declaration: CPPClassField[Pre] => declaration
       case cons: Constructor[Pre] => cons
       case definition: CPPFunctionDefinition[Pre] => definition
       case declaration: CPPGlobalDeclaration[Pre] => declaration

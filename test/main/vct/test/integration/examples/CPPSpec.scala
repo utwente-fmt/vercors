@@ -24,6 +24,119 @@ class CPPSpec extends VercorsSpec {
   vercors should verify using silicon example "concepts/cpp/methods/Predicates.cpp"
   vercors should verify using silicon example "concepts/cpp/methods/PureGhostMethod.cpp"
 
+  // Structs and classes
+  vercors should verify using silicon example "concepts/cpp/Structs.cpp"
+
+  vercors should verify using silicon in "Struct with fields" cpp
+"""
+struct P {
+  int x;
+  int y;
+};
+
+//@ ensures \result == 3;
+int f() {
+  P p;
+  p.x = 1;
+  p.y = 2;
+  return p.x + p.y;
+}
+"""
+
+  vercors should verify using silicon in "Class with access specifiers" cpp
+"""
+class P {
+public:
+  int x;
+private:
+  int y;
+};
+
+//@ ensures \result == 1;
+int f() {
+  P p;
+  p.x = 1;
+  return p.x;
+}
+"""
+
+  vercors should verify using silicon in "Struct fields through a pointer" cpp
+"""
+struct P {
+  int x;
+  int y;
+};
+
+//@ context p != NULL ** Perm(p->x, write) ** Perm(p->y, 1\2);
+//@ ensures p->x == \old(p->x) + p->y;
+void add(P* p) {
+  p->x = p->x + p->y;
+}
+"""
+
+  vercors should verify using silicon in "Struct passed by value" cpp
+"""
+struct P {
+  int x;
+  int y;
+};
+
+//@ context Perm(p.x, read) ** Perm(p.y, read);
+//@ ensures \result == p.x + p.y;
+int sum(P p) {
+  return p.x + p.y;
+}
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "Wrong postcondition about a struct field" cpp
+"""
+struct P {
+  int x;
+};
+
+//@ ensures \result == 2;
+int f() {
+  P p;
+  p.x = 1;
+  return p.x;
+}
+"""
+
+  vercors should verify using silicon in "Declaring a pointer to a struct is not a multiplication" cpp
+"""
+struct P { int x; };
+void f() {
+  P p;
+  P *q;
+  q = &p;
+}
+"""
+
+  vercors should verify using silicon in "Elaborated struct type names" cpp
+"""
+struct P { int x; };
+void f() {
+  struct P p;
+  struct P *q;
+  q = &p;
+  q->x = 1;
+}
+"""
+
+  vercors should verify using silicon in "Two structs with the same field names" cpp
+"""
+struct A { int x; };
+struct B { int x; };
+//@ ensures \result == 3;
+int f() {
+  A a;
+  B b;
+  a.x = 1;
+  b.x = 2;
+  return a.x + b.x;
+}
+"""
+
   vercors should error withCode "preprocessorError" in "Source file with preprocessor error" cpp
   """
   #define foo(

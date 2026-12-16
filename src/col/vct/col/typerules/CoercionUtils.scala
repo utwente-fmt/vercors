@@ -40,6 +40,10 @@ case object CoercionUtils extends TypeCoercionVisitor {
             return getPointerCoercion(source, target, l, t)
           case None => return None
         }
+      case (l: CPPPrimitiveType[G], r) =>
+        return getPointerCoercion(source, target, CPP.unwrappedType(l), r)
+      case (l, r: CPPPrimitiveType[G]) =>
+        return getPointerCoercion(source, target, l, CPP.unwrappedType(r))
       case (TUnique(l, _), TUnique(r, _)) =>
         if (l == r)
           CoerceBetweenUniquePointer(source, target)
@@ -1248,6 +1252,12 @@ case object CoercionUtils extends TypeCoercionVisitor {
 
   override def anyCoercionFromCTStruct[G](
       source: CTStruct[G],
+      target: Type[G],
+      otherwise: => Option[Coercion[G]],
+  ): Option[Coercion[G]] = otherwise
+
+  override def anyCoercionFromCPPTClass[G](
+      source: CPPTClass[G],
       target: Type[G],
       otherwise: => Option[Coercion[G]],
   ): Option[Coercion[G]] = otherwise

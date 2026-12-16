@@ -14,7 +14,7 @@ import vct.col.ast.{
   _,
 }
 import vct.col.origin._
-import vct.col.ref.Ref
+import vct.col.ref.{LazyRef, Ref}
 import vct.col.resolve.NotApplicable
 import vct.col.resolve.ctx._
 import vct.col.resolve.lang.CPP
@@ -100,6 +100,38 @@ case object LangCPPToCol {
     override def text: String =
       e.o.messageInContext(
         "`\\shared_mem_size` should reference a dynamic shared memory location."
+      )
+  }
+
+  case class CudaUnsupportedBarrierPermission(e: Node[_]) extends UserError {
+    override def code: String = "unsupportedBarrierPermission"
+    override def text: String =
+      e.o.messageInContext("This is unsupported for barrier for now.")
+  }
+
+  case class CudaRedistributingBarrier(
+      v: CPPNameTarget[_],
+      barrier: GpgpuBarrier[_],
+      global: Boolean,
+  ) extends UserError {
+    override def code: String = "redistributingBarrier"
+    override def text: String = {
+      val fence =
+        if (global)
+          "global"
+        else
+          "local"
+      barrier.o.messageInContext(
+        s"Trying to redistribute `${v.name}` in a GPU barrier, but this needs the $fence memory fence."
+      )
+    }
+  }
+
+  case class CudaWrongLaunchDimension(e: Expr[_]) extends UserError {
+    override def code: String = "wrongLaunchDimension"
+    override def text: String =
+      e.o.messageInContext(
+        "A launch dimension must be an integer or a dim3 with fields x, y and z."
       )
   }
 
@@ -771,6 +803,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   type Post = Rewritten[Pre]
   implicit val implicitRewriter: AbstractRewriter[Pre, Post] = rw
 
+  // Structs and classes
+  val cppClassSuccessor: SuccessionMap[CPPGlobalDeclaration[Pre], Class[Post]] =
+    SuccessionMap()
+  val cppClassFieldSuccessor
+      : SuccessionMap[CPPClassField[Pre], InstanceField[Post]] = SuccessionMap()
+  val cppLocalHeapNameSuccessor
+      : SuccessionMap[CPPNameTarget[Pre], LocalHeapVariable[Post]] =
+    SuccessionMap()
+
   // CUDA kernels
   val cppKernelSuccessor
       : SuccessionMap[CPPFunctionDefinition[Pre], GpuKernel[Post]] =
@@ -778,6 +819,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private val currentCudaKernel: ScopedStack[CPPCudaKernel[Pre]] = ScopedStack()
   private val cudaDynamicSharedMem: mutable.Set[CPPNameTarget[Pre]] = mutable
     .Set()
+  private val cudaSharedMem: mutable.Set[CPPNameTarget[Pre]] = mutable.Set()
+  private val cudaGlobalMem: mutable.Set[CPPNameTarget[Pre]] = mutable.Set()
   def inCudaKernel: Boolean = currentCudaKernel.nonEmpty
 
   val cppFunctionSuccessor
@@ -1059,6 +1102,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   }
 
   def rewriteGlobalDecl(decl: CPPGlobalDeclaration[Pre]): Unit = {
+    if (CPP.classDefinition(decl).isDefined)
+      return rewriteClass(decl)
     val t =
       decl.decl.specs.collectFirst { case t: CPPSpecificationType[Pre] =>
         rw.dispatch(t.t)
@@ -1103,6 +1148,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   def rewriteLocalDecl(decl: CPPLocalDeclaration[Pre]): Statement[Post] = {
     decl.drop()
+
+    decl.decl.specs.collectFirst { case CPPSpecificationType(t) =>
+      CPP.unwrappedType(t)
+    } match {
+      case Some(t: CPPTClass[Pre]) => return rewriteClassLocalDecl(decl, t)
+      case _ =>
+    }
 
     val isArray =
       decl.decl.specs.collectFirst {
@@ -1208,6 +1260,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             )
           case Some(_) => throw NotAValue(local)
         }
+      case ref: RefCPPLocalDeclaration[Pre]
+          if cppLocalHeapNameSuccessor.contains(ref) =>
+        // TODO: a proper blame once the address of a struct local can be taken
+        DerefPointer(HeapLocal[Post](cppLocalHeapNameSuccessor.ref(ref)))(
+          PanicBlame("A struct local can always be accessed")
+        )
       case ref: RefCPPLocalDeclaration[Pre] =>
         CPP.unwrappedType(local.t) match {
           case _: SYCLTAccessor[Pre] =>
@@ -1226,6 +1284,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case RefSYCLAccessMode(decl) => rw.dispatch(decl)
       case RefSYCLConstructorDefinition(_) => throw NotAValue(local)
       case _: RefCudaVec[Pre] => throw NotAValue(local)
+      case _: RefCPPClass[Pre] => throw NotAValue(local)
     }
   }
 
@@ -2723,6 +2782,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   def deref(deref: CPPClassMethodOrFieldAccess[Pre]): Expr[Post] = {
     deref.ref.get match {
       case dim: RefCudaVecDim[Pre] => cudaDeref(dim)(deref.o)
+      case RefCPPClassField(field) =>
+        Deref[Post](
+          rw.dispatch(deref.classInstance),
+          cppClassFieldSuccessor.ref(field),
+        )(deref.blame)(deref.o)
       case spec: SpecDerefTarget[Pre] =>
         rw.specDeref(deref.classInstance, spec, deref, deref.blame)
       case target: RefCPPGlobalDeclaration[Pre] => ???
@@ -2911,6 +2975,73 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  /** A struct or class becomes a class with value semantics, as a C struct
+    * does. Member access is not relevant for verification.
+    */
+  private def rewriteClass(decl: CPPGlobalDeclaration[Pre]): Unit = {
+    decl.drop()
+    val defn = CPP.classDefinition(decl).get
+    implicit val o: Origin = defn.o
+    val fieldTypes = defn.members.map { field =>
+      field.specs.collectFirst { case CPPSpecificationType(t) => t }.get
+    }
+    val fields =
+      rw.classDeclarations.collect {
+        defn.members.zip(fieldTypes).foreach { case (field, t) =>
+          field.drop()
+          cppClassFieldSuccessor(field) = rw.classDeclarations
+            .declare(new InstanceField[Post](rw.dispatch(t), Nil)(
+              field.o.where(name = CPP.nameFromDeclarator(field.declarator))
+            ))
+        }
+      }._1
+    cppClassSuccessor(decl) = rw.globalDeclarations.declare(
+      new ByValueClass[Post](
+        Seq(),
+        fields,
+        false,
+        rw.c.sizeOf(CPPTClass[Pre](decl.ref), o),
+        fieldTypes.map(t => rw.c.sizeOf(t, o)),
+      )(o.where(name = defn.name))
+    )
+  }
+
+  def classType(t: CPPTClass[Pre]): Type[Post] =
+    TByValueClass[Post](
+      new LazyRef[Post, Class[Post]](cppClassSuccessor(t.ref.decl)),
+      Seq(),
+    )(t.o)
+
+  /** Locals of a struct or class type live on the heap, so that their fields
+    * can be accessed with permissions, as for C structs.
+    */
+  private def rewriteClassLocalDecl(
+      decl: CPPLocalDeclaration[Pre],
+      t: CPPTClass[Pre],
+  ): Statement[Post] = {
+    val init = decl.decl.inits.head
+    val info = CPP.getDeclaratorInfo(init.decl)
+    implicit val o: Origin = init.o
+    val v =
+      new LocalHeapVariable[Post](TNonNullPointer(classType(t), None))(
+        o.where(name = info.name)
+      )
+    cppLocalHeapNameSuccessor(RefCPPLocalDeclaration(decl, 0)) = v
+    init.init match {
+      case None => HeapLocalDecl(v)
+      case Some(value) =>
+        Block(Seq(
+          HeapLocalDecl(v),
+          Assign(
+            v.get(PanicBlame(
+              "Dereferencing a freshly declared struct should never fail"
+            )),
+            rw.dispatch(value),
+          )(AssignLocalOk),
+        ))
+    }
+  }
+
   /** Translates a CUDA kernel into a language-neutral [[GpuKernel]], which is
     * encoded by [[vct.rewrite.EncodeGpuKernels]].
     */
@@ -2934,6 +3065,18 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
 
     cudaDynamicSharedMem.clear()
+    cudaSharedMem.clear()
+    cudaGlobalMem.clear()
+    // Pointer and array parameters point to global memory
+    info.params.get.foreach { p =>
+      CPP.unwrappedType(
+        CPP.typeOrReturnTypeFromDeclarator(p.specifiers, p.declarator)
+      ) match {
+        case _: TPointer[Pre] | _: CPPTArray[Pre] =>
+          cudaGlobalMem += RefCPPParam(p)
+        case _ =>
+      }
+    }
     val kernelSucc =
       currentCudaKernel.having(kernel) {
         val params =
@@ -3009,6 +3152,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val name = CPP.getDeclaratorInfo(init.decl).name
     val extern = decl.decl.specs.exists(_.isInstanceOf[CPPExtern[Pre]])
     val ref = RefCPPLocalDeclaration(decl, 0)
+    cudaSharedMem += ref
     implicit val o: Origin = init.o.where(name = name)
     decl.decl.specs.collectFirst { case CPPSpecificationType(t) => t } match {
       case Some(cta @ CPPTArray(size, inner)) =>
@@ -3059,14 +3203,69 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case _ => throw CudaNotDynamicSharedMem(shared)
     }
 
-  def gpuBarrier(barrier: GpgpuBarrier[Pre]): Statement[Post] =
-    // TODO: check that only memory covered by the fences is redistributed,
-    // as the C frontend does.
+  /** The variables whose permissions are redistributed by `barrier`: those in
+    * its contract that are not both required and ensured.
+    */
+  private def redistributedNames(
+      barrier: GpgpuBarrier[Pre]
+  ): Set[CPPNameTarget[Pre]] = {
+    def names(e: Expr[Pre]): Seq[CPPNameTarget[Pre]] =
+      e match {
+        case l: CPPLocal[Pre] => l.ref.toSeq
+        case PointerAdd(l, _) => names(l)
+        case AmbiguousSubscript(inner, _) => names(inner)
+        case AmbiguousPlus(l, _) => names(l)
+        case AddrOf(inner) => names(inner)
+        case InlinePattern(inner, _, _) => names(inner)
+        case _ => throw CudaUnsupportedBarrierPermission(e)
+      }
+    def locNames(loc: Location[Pre]): Seq[CPPNameTarget[Pre]] =
+      loc match {
+        case ArrayLocation(arr, _) => names(arr)
+        case PointerLocation(p) => names(p)
+        case AmbiguousLocation(e) => names(e)
+        case _ => throw CudaUnsupportedBarrierPermission(loc)
+      }
+    def scan(n: Node[Pre]): Seq[CPPNameTarget[Pre]] =
+      n match {
+        case e: Expr[Pre] if e.t != TResource[Pre]() => Nil
+        case Perm(loc, _) => locNames(loc)
+        case PointsTo(loc, _, _) => locNames(loc)
+        case CurPerm(loc) => locNames(loc)
+        case PermPointer(p, _, _) => names(p)
+        case PermPointerIndex(p, _, _) => names(p)
+        case other => other.subnodes.flatMap(scan)
+      }
+    rw.c
+      .getNonContext(unfoldStar(barrier.requires), unfoldStar(barrier.ensures))
+      .flatMap(scan).toSet
+  }
+
+  def gpuBarrier(barrier: GpgpuBarrier[Pre]): Statement[Post] = {
+    var globalFence = false
+    var localFence = false
+    barrier.specifiers.foreach {
+      case GpuLocalMemoryFence() => localFence = true
+      case GpuGlobalMemoryFence() => globalFence = true
+      case GpuZeroMemoryFence(_) =>
+    }
+    if (!globalFence || !localFence) {
+      val redist = redistributedNames(barrier)
+      if (!globalFence)
+        redist.intersect(cudaGlobalMem.toSet).foreach(v =>
+          throw CudaRedistributingBarrier(v, barrier, global = true)
+        )
+      if (!localFence)
+        redist.intersect(cudaSharedMem.toSet).foreach(v =>
+          throw CudaRedistributingBarrier(v, barrier, global = false)
+        )
+    }
     GpgpuBarrier[Post](
       rw.dispatch(barrier.requires),
       rw.dispatch(barrier.ensures),
       barrier.specifiers.map(rw.dispatch),
     )(barrier.blame)(barrier.o)
+  }
 
   def cudaKernelLaunch(launch: CPPCudaKernelLaunch[Pre]): Expr[Post] = {
     implicit val o: Origin = launch.o
@@ -3099,10 +3298,24 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           }
         case _ => throw CudaMultipleDynamicSharedMemory(launch)
       }
+    // A dimension is either an integer (the x dimension) or a dim3
+    def dims(e: Expr[Pre]): Seq[Expr[Post]] =
+      CPP.unwrappedType(e.t) match {
+        case CPPTClass(Ref(decl)) =>
+          val value = rw.dispatch(e)
+          Seq("x", "y", "z").map { name =>
+            val field = CPP.findClassField(decl, name)
+              .getOrElse(throw CudaWrongLaunchDimension(e))
+            Deref[Post](value, cppClassFieldSuccessor.ref(field.decl))(
+              PanicBlame("TODO: blame for reading a dim3 at a kernel launch")
+            )
+          }
+        case _ => Seq(rw.dispatch(e), one, one)
+      }
     GpuKernelLaunch[Post](
       cppKernelSuccessor.ref(func),
-      gridDims = Seq(rw.dispatch(launch.blocks), one, one),
-      blockDims = Seq(rw.dispatch(launch.threads), one, one),
+      gridDims = dims(launch.blocks),
+      blockDims = dims(launch.threads),
       args = launch.args.map(rw.dispatch),
       sharedSizes = sharedSizes,
       givenArgs = launch.givenArgs.map { case (Ref(v), e) =>

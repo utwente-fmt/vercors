@@ -703,6 +703,16 @@ case class CPPToCol[G](
         }
       case PostfixExpression4(_, _, _, _) => ??(expr)
       case PostfixExpression5(_, _, _) => ??(expr)
+      // p->f is (*p).f
+      case PostfixExpression6(ptr, _, None, idExpr) =>
+        convert(idExpr) match {
+          case CPPTypedefName(name, Seq()) =>
+            CPPClassMethodOrFieldAccess(
+              DerefPointer(convert(ptr))(blame(expr)),
+              name,
+            )(blame(expr))
+          case _ => ??(expr)
+        }
       case PostfixExpression6(_, _, _, _) => ??(expr)
       case PostfixExpression7(_, _, _) => ??(expr)
       case PostfixExpression8(targetNode, _) =>
@@ -927,7 +937,7 @@ case class CPPToCol[G](
   ): Seq[CPPTypeSpecifier[G]] =
     typeSpec match {
       case TypeSpecifier0(trailingTypeSpec) => convert(trailingTypeSpec)
-      case TypeSpecifier1(_) => ??(typeSpec)
+      case TypeSpecifier1(classSpec) => Seq(convert(classSpec))
       case TypeSpecifier2(_) => ??(typeSpec)
     }
 
@@ -937,6 +947,11 @@ case class CPPToCol[G](
   ): Seq[CPPTypeSpecifier[G]] =
     typeSpec match {
       case TrailingTypeSpecifier0(simpleTypeSpec) => convert(simpleTypeSpec)
+      // `struct P` or `class P`, which is the same as just `P`
+      case TrailingTypeSpecifier1(
+            ElaboratedTypeSpecifier0(_, None, None, name)
+          ) =>
+        Seq(CPPTypedefName(convert(name), Seq()))
       case TrailingTypeSpecifier1(_) => ??(typeSpec)
       case TrailingTypeSpecifier2(_) => ??(typeSpec)
       case TrailingTypeSpecifier3(_) => ??(typeSpec)
@@ -970,11 +985,11 @@ case class CPPToCol[G](
       // Bool
       case SimpleTypeSpecifier6(_) => Seq(new CPPBool[G]())
       // Short
-      case SimpleTypeSpecifier7(_) => ??(typeSpec)
+      case SimpleTypeSpecifier7(_) => Seq(new CPPShort[G]())
       // Int
       case SimpleTypeSpecifier8(_) => Seq(new CPPInt[G]())
       // Long
-      case SimpleTypeSpecifier9(_) => ??(typeSpec)
+      case SimpleTypeSpecifier9(_) => Seq(new CPPLong[G]())
       // Signed
       case SimpleTypeSpecifier10(_) => Seq(new CPPSigned[G]())
       // Signed
@@ -1106,6 +1121,76 @@ case class CPPToCol[G](
     }
 
   // Do not support trailing return types
+  // Structs and classes with data members. Structs and classes only differ in
+  // the default access of their members: public for a struct, private for a class.
+  def convert(
+      implicit classSpec: ClassSpecifierContext
+  ): CPPClassDefinition[G] =
+    classSpec match {
+      case ClassSpecifier0(
+            ClassHead0(
+              key,
+              None,
+              Some(ClassHeadName0(None, ClassName0(name))),
+              None,
+              None,
+            ),
+            _,
+            members,
+            _,
+          ) =>
+        val isStruct =
+          key match {
+            case ClassKey0(_) => false
+            case ClassKey1(_) => true
+          }
+        var access =
+          if (isStruct)
+            "public"
+          else
+            "private"
+        val items = members.toSeq.flatMap { case MemberSpecification0(items) =>
+          items
+        }
+        val fields = items.flatMap {
+          case MemberSpecificationItem1(spec, _) =>
+            access =
+              spec match {
+                case AccessSpecifier0(a) => a
+                case AccessSpecifier1(a) => a
+                case AccessSpecifier2(a) => a
+              }
+            Nil
+          case MemberSpecificationItem0(
+                member @ Memberdeclaration0(None, Some(specs), Some(decls), _)
+              ) =>
+            val convertedSpecs = convert(specs)
+            convert(decls).map(d =>
+              new CPPClassField[G](access, convertedSpecs, d)(OriginProvider(
+                member
+              ))
+            )
+          case MemberSpecificationItem0(member) => ??(member)
+        }
+        CPPClassDefinition(convert(name), isStruct, fields)
+      case _ => ??(classSpec)
+    }
+
+  def convert(
+      implicit decls: MemberDeclaratorListContext
+  ): Seq[CPPDeclarator[G]] =
+    decls match {
+      case MemberDeclaratorList0(d) => Seq(convert(d))
+      case MemberDeclaratorList1(init, _, last) =>
+        convert(init) :+ convert(last)
+    }
+
+  def convert(implicit decl: MemberDeclaratorContext): CPPDeclarator[G] =
+    decl match {
+      case MemberDeclarator0(declarator) => convert(declarator)
+      case _ => ??(decl)
+    }
+
   def convert(implicit declarator: DeclaratorContext): CPPDeclarator[G] =
     declarator match {
       case Declarator0(pointerDeclarator) => convert(pointerDeclarator)

@@ -296,7 +296,7 @@ constantExpression: conditionalExpression;
 
 // Statements
 statement:
-  attributeSpecifierSeq? statementTwo
+  {!startsWithClassName()}? attributeSpecifierSeq? statementTwo
   | blockDeclaration
 	| labeledStatement;
 
@@ -482,11 +482,9 @@ decltypeSpecifier:
 	Decltype LeftParen (oneOrMoreExpressions | Auto) RightParen;
 
 elaboratedTypeSpecifier:
-	classKey (
-		attributeSpecifierSeq? nestedNameSpecifier? clangppIdentifier
-		| simpleTemplateId
-		| nestedNameSpecifier Template? simpleTemplateId
-	)
+	classKey attributeSpecifierSeq? nestedNameSpecifier? clangppIdentifier
+	| classKey simpleTemplateId
+	| classKey nestedNameSpecifier Template? simpleTemplateId
 	| Enum nestedNameSpecifier? clangppIdentifier;
 
 enumName: clangppIdentifier;
@@ -694,15 +692,11 @@ bracedInitList:
 className: clangppIdentifier | simpleTemplateId;
 
 classSpecifier:
-	classHead LeftBrace memberSpecification? RightBrace;
+	classHead LeftBrace memberSpecification? RightBrace {collectClassName($ctx);};
 
 classHead:
-	classKey attributeSpecifierSeq? (
-		classHeadName classVirtSpecifier?
-	)? baseClause?
-	| Union attributeSpecifierSeq? (
-		classHeadName classVirtSpecifier?
-	)?;
+	classKey attributeSpecifierSeq? classHeadName? classVirtSpecifier? baseClause?
+	| Union attributeSpecifierSeq? classHeadName? classVirtSpecifier?;
 
 classHeadName: nestedNameSpecifier? className;
 
@@ -710,8 +704,9 @@ classVirtSpecifier: Final;
 
 classKey: Class | Struct;
 
-memberSpecification:
-	(memberdeclaration | accessSpecifier Colon)+;
+memberSpecification: memberSpecificationItem+;
+
+memberSpecificationItem: memberdeclaration | accessSpecifier Colon;
 
 memberdeclaration:
 	attributeSpecifierSeq? declSpecifierSeq? memberDeclaratorList? Semi
@@ -723,11 +718,15 @@ memberdeclaration:
 	| emptyDeclaration;
 
 memberDeclaratorList:
-	memberDeclarator (Comma memberDeclarator)*;
+	memberDeclarator
+	| memberDeclaratorList Comma memberDeclarator;
 
 memberDeclarator:
-	 declarator (virtualSpecifierSeq | { this.IsPureSpecifierAllowed() }? pureSpecifier | { this.IsPureSpecifierAllowed() }? virtualSpecifierSeq pureSpecifier | braceOrEqualInitializer)
-    | declarator
+	declarator
+	| declarator braceOrEqualInitializer
+	| declarator virtualSpecifierSeq
+	| declarator { this.IsPureSpecifierAllowed() }? pureSpecifier
+	| declarator { this.IsPureSpecifierAllowed() }? virtualSpecifierSeq pureSpecifier
     | clangppIdentifier? attributeSpecifierSeq? Colon constantExpression
     ;
 

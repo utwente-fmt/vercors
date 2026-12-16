@@ -90,7 +90,7 @@ void main() {
 }
 """
   // The with/then ghost blocks of a GPU atomic used to be dropped silently.
-  vercors should verify using silicon in "Atomic then block is executed after the atomic" c
+  vercors should verify using silicon in "Atomic then block is executed after the atomic" cuda
 """
 #include <cuda.h>
 
@@ -108,7 +108,7 @@ __global__ void count(int* out) {
 }
 """
 
-  vercors should fail withCode "assertFailed:false" using silicon in "Atomic then block is not dropped" c
+  vercors should fail withCode "assertFailed:false" using silicon in "Atomic then block is not dropped" cuda
 """
 #include <cuda.h>
 
@@ -126,7 +126,7 @@ __global__ void count(int* out) {
 }
 """
 
-  vercors should fail withCode "assertFailed:false" using silicon in "Atomic with block is not dropped" c
+  vercors should fail withCode "assertFailed:false" using silicon in "Atomic with block is not dropped" cuda
 """
 #include <cuda.h>
 
@@ -145,7 +145,7 @@ __global__ void count(int* out) {
 """
 
   // The barrier check used to only consider dynamic shared memory.
-  vercors should error withCode "redistributingBarrier" in "Redistributing static shared memory needs a local fence" c
+  vercors should error withCode "redistributingBarrier" in "Redistributing static shared memory needs a local fence" cuda
 """
 
 #include <cuda.h>
@@ -196,7 +196,7 @@ __global__ void blur_x(int* in, int* out, int n) {
 
   // The third launch argument (dynamic shared memory in bytes) used to be unsupported,
   // so kernels with dynamic shared memory could not be launched.
-  vercors should verify using silicon in "Kernel launch passes dynamic shared memory size" c
+  vercors should verify using silicon in "Kernel launch passes dynamic shared memory size" cuda
 """
 #include <cuda.h>
 
@@ -217,7 +217,7 @@ void host() {
 }
 """
 
-  vercors should fail withCode "preFailed:false" using silicon in "Kernel launch without shared memory size gives zero dynamic shared memory" c
+  vercors should fail withCode "preFailed:false" using silicon in "Kernel launch without shared memory size gives zero dynamic shared memory" cuda
 """
 #include <cuda.h>
 
@@ -239,7 +239,7 @@ void host() {
 """
 
   // An empty argument list used to be a parse error.
-  vercors should verify using silicon in "Kernel launch without arguments" c
+  vercors should verify using silicon in "Kernel launch without arguments" cuda
 """
 #include <cuda.h>
 
@@ -257,7 +257,7 @@ void host() {
 """
 
   // OpenCL builtins do not exist in CUDA.
-  vercors should error withCode "noSuchName" in "OpenCL builtins are not available in CUDA" c
+  vercors should error withCode "noSuchName" in "OpenCL builtins are not available in CUDA" cuda
 """
 #include <cuda.h>
 
@@ -270,7 +270,7 @@ __global__ void k(int* a) {
 """
 
   // kernel_dim: every kernel states how many dimensions it uses.
-  vercors should error withCode "missingKernelDim" in "Kernel without kernel_dim" c
+  vercors should error withCode "missingKernelDim" in "Kernel without kernel_dim" cuda
 """
 #include <cuda.h>
 
@@ -281,7 +281,7 @@ __global__ void k(int* a) {
 }
 """
 
-  vercors should error withCode "kernelDimExceeded" in "Kernel uses a dimension beyond its kernel_dim" c
+  vercors should error withCode "kernelDimExceeded" in "Kernel uses a dimension beyond its kernel_dim" cuda
 """
 #include <cuda.h>
 
@@ -294,7 +294,7 @@ __global__ void k(int* a) {
 }
 """
 
-  vercors should error withCode "wrongKernelDim" in "Kernel dimension must be 1, 2 or 3" c
+  vercors should error withCode "wrongKernelDim" in "Kernel dimension must be 1, 2 or 3" cuda
 """
 #include <cuda.h>
 
@@ -315,7 +315,7 @@ void f(int* a) {
 }
 """
 
-  vercors should verify using silicon in "Kernel with kernel_dim 1 may constrain the unused dimensions" c
+  vercors should verify using silicon in "Kernel with kernel_dim 1 may constrain the unused dimensions" cuda
 """
 #include <cuda.h>
 
@@ -332,7 +332,7 @@ __global__ void k(int* a) {
 }
 """
 
-  vercors should verify using silicon in "Two-dimensional kernel" c
+  vercors should verify using silicon in "Two-dimensional kernel" cuda
 """
 #include <cuda.h>
 
@@ -348,7 +348,7 @@ __global__ void k(int* a) {
 }
 """
 
-  vercors should verify using silicon in "Kernel with a too high kernel_dim still verifies (with a warning)" c
+  vercors should verify using silicon in "Kernel with a too high kernel_dim still verifies (with a warning)" cuda
 """
 #include <cuda.h>
 
@@ -361,7 +361,7 @@ __global__ void k() {
 }
 """
 
-  vercors should fail withCode "preFailed:false" using silicon in "Launching a kernel_dim 1 kernel with a two-dimensional block fails" c
+  vercors should fail withCode "preFailed:false" using silicon in "Launching a kernel_dim 1 kernel with a two-dimensional block fails" cuda
 """
 #include <cuda.h>
 
@@ -373,8 +373,31 @@ __global__ void k() {
 }
 
 void host() {
-  // block dimensions (x, y, z), then grid dimensions (x, y, z)
-  k(32, 2, 1, 1, 1, 1);
+  dim3 block;
+  block.x = 32;
+  block.y = 2;
+  block.z = 1;
+  k<<<1, block>>>();
+}
+"""
+
+  vercors should verify using silicon in "Kernel launch with a dim3 block" cuda
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+}
+
+void host() {
+  dim3 block;
+  block.x = 32;
+  block.y = 1;
+  block.z = 1;
+  k<<<1, block>>>();
 }
 """
 

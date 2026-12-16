@@ -3,6 +3,7 @@ package vct.col.resolve.lang
 import hre.util.FuncTools
 import vct.col.ast._
 import vct.col.origin._
+import vct.col.ref.Ref
 import vct.col.resolve._
 import vct.col.resolve.ctx._
 import vct.col.typerules.Types
@@ -32,6 +33,8 @@ case object CPP {
 
   val NUMBER_LIKE_TYPES: Seq[Seq[CPPDeclarationSpecifier[_]]] = Seq(
     Seq(CPPInt()),
+    Seq(CPPShort()),
+    Seq(CPPShort(), CPPInt()),
     Seq(CPPLong()),
     Seq(CPPLong(), CPPInt()),
     Seq(CPPLong(), CPPLong()),
@@ -111,6 +114,19 @@ case object CPP {
         DeclaratorInfo(params = None, typeOrReturnType = t => t, name)
     }
 
+  /** The struct or class defined by a global declaration, if any. */
+  def classDefinition[G](
+      decl: CPPGlobalDeclaration[G]
+  ): Option[CPPClassDefinition[G]] =
+    decl.decl.specs.collectFirst { case d: CPPClassDefinition[G] => d }
+
+  def findClassField[G](
+      decl: CPPGlobalDeclaration[G],
+      name: String,
+  ): Option[RefCPPClassField[G]] =
+    classDefinition(decl).toSeq.flatMap(_.members).map(RefCPPClassField(_))
+      .find(_.name == name)
+
   def getBaseTypeFromSpecs[G](
       specs: Seq[CPPDeclarationSpecifier[G]],
       context: Option[Node[G]] = None,
@@ -118,6 +134,7 @@ case object CPP {
     specs.collect { case spec: CPPTypeSpecifier[G] => spec } match {
       case Seq(CPPVoid()) => TVoid()
       case Seq(CPPChar()) => TChar()
+      case Seq(CPPSigned() | CPPUnsigned(), CPPChar()) => TChar()
       case t if CPP.NUMBER_LIKE_SPECIFIERS.contains(t) => {
         val cint = TCInt[G]()
         cint.signed = isSigned(specs);
@@ -179,7 +196,13 @@ case object CPP {
           case _ => throw CPPTypeNotSupported(context)
         }
       case Seq(CPPTypedefName("VERCORS::LAMBDA", _)) => CPPTLambda()
-      case Seq(defn @ CPPTypedefName(_, _)) => Types.notAValue(defn.ref.get)
+      case Seq(defn @ CPPTypedefName(_, _)) =>
+        defn.ref.get match {
+          case RefCPPClass(decl) => CPPTClass(decl.ref)
+          case ref => Types.notAValue(ref)
+        }
+      // Using a struct or class right where it is defined, e.g. `struct P {...} p;`
+      case Seq(defn: CPPClassDefinition[G]) => TVoid()
       case Seq(CPPSpecificationType(typ)) => typ
       case spec +: _ => throw CPPTypeNotSupported(context.orElse(Some(spec)))
       case _ => throw CPPTypeNotSupported(context)
@@ -269,6 +292,7 @@ case object CPP {
             }
           case _ => Nil
         }
+      case CPPTClass(Ref(decl)) => findClassField(decl, name).toSeq
       case CTCudaVec() =>
         val ref = obj.asInstanceOf[CPPLocal[G]].ref.get
           .asInstanceOf[RefCudaVec[G]]
