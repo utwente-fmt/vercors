@@ -20,9 +20,10 @@ object HardTestTimeout {
   // CI runs tests sequentially. With parallel tests, descendant solvers cannot be
   // attributed reliably and a timeout may also interrupt another test's solver.
   def apply[A](span: Span, description: String)(body: => A): A =
-    run(span, SolverGraceMillis, description, p =>
-      p.info().command().isPresent && isSolverCommand(p.info().command().get())
-    )(body)
+    run(span, SolverGraceMillis, description, p => {
+      val command = p.info().command()
+      command.isPresent && isSolverCommand(command.get())
+    })(body)
 
   // The matcher is injectable so recovery can be tested without a real solver.
   def run[A](span: Span, graceMillis: Long, description: String,
