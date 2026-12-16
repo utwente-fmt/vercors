@@ -43,7 +43,7 @@ object HardTestTimeoutProbe {
 class RecoveryRunnerProbe extends AnyFunSuite {
   test("timed-out test") {
     val javaExe = java.nio.file.Paths.get(System.getProperty("java.home"), "bin", if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java").toString
-    val z3 = java.nio.file.Paths.get("res/universal/deps/unix/z3/bin/z3")
+    val z3 = viper.api.Resources.getZ3Path
     val useZ3 = !System.getProperty("os.name").startsWith("Windows") && Files.isExecutable(z3)
     val child = if (useZ3) new ProcessBuilder(z3.toString, "-in").start()
       else new ProcessBuilder(javaExe, "-cp", System.getProperty("java.class.path"),
