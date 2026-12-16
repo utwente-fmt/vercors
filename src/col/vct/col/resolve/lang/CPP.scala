@@ -142,7 +142,7 @@ case object CPP {
     ctx.stack.flatten.collect {
       case ref @ RefCPPFunctionDefinition(func)
           if ref.name == name && func.specs.exists {
-            case CPPMemberOf(`className`, _) => true
+            case CPPMemberOf(`className`, _, false) => true
             case _ => false
           } =>
         ref

@@ -164,7 +164,17 @@ case class CPPToCol[G](
   def convert(implicit funcBody: FunctionBodyContext): Statement[G] =
     funcBody match {
       case FunctionBody0(None, compoundStmnt) => convert(compoundStmnt)
-      case FunctionBody0(_, _) => ??(funcBody)
+      // A constructor initializer `: x(a), y(b)` assigns the fields first
+      case FunctionBody0(
+            Some(ConstructorInitializer0(_, inits)),
+            compoundStmnt,
+          ) =>
+        val assigns = convert(inits).map(Eval(_))
+        convert(compoundStmnt) match {
+          case Scope(locals, CPPLifetimeScope(Block(stats))) =>
+            Scope(locals, CPPLifetimeScope(Block(assigns ++ stats)))
+          case other => Block(assigns :+ other)
+        }
       case FunctionBody1(_) => ??(funcBody)
       case FunctionBody2(_, _, _) => ??(funcBody)
     }
@@ -253,8 +263,14 @@ case class CPPToCol[G](
     simpleDecl match {
       case SimpleDeclaration0(maybeContract, declSpecs, maybeInits, _) =>
         var convertedInits: Seq[CPPInit[G]] = Nil
-        if (maybeInits.isDefined) {
-          convert(maybeInits.get).foreach(init => {
+        val oldTypeName = declarationTypeName
+        declarationTypeName = convert(declSpecs).collectFirst {
+          case CPPTypedefName(name, Seq()) => name
+        }
+        val inits = maybeInits.map(convert(_))
+        declarationTypeName = oldTypeName
+        if (inits.isDefined) {
+          inits.get.foreach(init => {
             if (
               currentNamespacePath.nonEmpty && prependNamespace &&
               !init.decl.isInstanceOf[CPPTypedFunctionDeclarator[G]]
@@ -672,6 +688,14 @@ case class CPPToCol[G](
   def convert(implicit expr: InitializerContext): Expr[G] =
     expr match {
       case Initializer0(expr) => convert(expr)
+      // `P p(args)` calls the constructor of P
+      case Initializer1(_, args, _) if declarationTypeName.isDefined =>
+        CPPInvocation(
+          CPPLocal(declarationTypeName.get, Nil)(blame(expr)),
+          convert(args),
+          Nil,
+          Nil,
+        )(blame(expr))
       case Initializer1(_, _, _) => ??(expr)
     }
 
@@ -1149,6 +1173,30 @@ case class CPPToCol[G](
     }
 
   // Do not support trailing return types
+  def convert(implicit inits: MemInitializerListContext): Seq[Expr[G]] =
+    inits match {
+      case MemInitializerList0(init) => Seq(convert(init))
+      case MemInitializerList1(init, _, last) => convert(init) :+ convert(last)
+    }
+
+  def convert(implicit init: MemInitializerContext): Expr[G] =
+    init match {
+      // The member name may be parsed as a type name
+      case MemInitializer0(id, _, Some(args), _) =>
+        convert(args) match {
+          case Seq(value) =>
+            PreAssignExpression(CPPLocal(id.getText, Nil)(blame(init)), value)(
+              blame(init)
+            )
+          case _ => ??(init)
+        }
+      case _ => ??(init)
+    }
+
+  // The type of the declaration whose initializers are being converted, for
+  // `P p(args)`, which calls the constructor of P
+  private var declarationTypeName: Option[String] = None
+
   // Member functions found while converting a class definition
   private val pendingMemberFunctions
       : scala.collection.mutable.ArrayBuffer[CPPFunctionDefinition[G]] = scala
@@ -1205,10 +1253,20 @@ case class CPPToCol[G](
             )
           case MemberSpecificationItem0(Memberdeclaration1(funcDef)) =>
             val f = convert(funcDef)
+            val className = convert(name)
+            // A constructor has the name of the class and no return type
+            val isConstructor =
+              CPP.nameFromDeclarator(f.declarator) == className &&
+                !f.specs.exists(_.isInstanceOf[CPPTypeSpecifier[G]])
             pendingMemberFunctions += new CPPFunctionDefinition[G](
               f.contract,
-              f.specs :+
-                CPPMemberOf[G](convert(name), access)(OriginProvider(funcDef)),
+              (if (isConstructor)
+                 f.specs :+ new CPPVoid[G]()(OriginProvider(funcDef))
+               else
+                 f.specs) :+
+                CPPMemberOf[G](className, access, isConstructor)(OriginProvider(
+                  funcDef
+                )),
               f.declarator,
               f.body,
             )(f.blame)(f.o)

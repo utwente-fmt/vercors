@@ -131,10 +131,19 @@ struct double4
 };
 
 
-// Launch configuration; unused dimensions should be 1.
+// Launch configuration; dimensions that are not given are 1.
 struct dim3
 {
     unsigned int x; unsigned int y; unsigned int z;
+
+    //@ ensures x == 1 && y == 1 && z == 1;
+    dim3() : x(1), y(1), z(1) {}
+    //@ ensures x == vx && y == 1 && z == 1;
+    dim3(unsigned int vx) : x(vx), y(1), z(1) {}
+    //@ ensures x == vx && y == vy && z == 1;
+    dim3(unsigned int vx, unsigned int vy) : x(vx), y(vy), z(1) {}
+    //@ ensures x == vx && y == vy && z == vz;
+    dim3(unsigned int vx, unsigned int vy, unsigned int vz) : x(vx), y(vy), z(vz) {}
 };
 
 #endif /* !__VECTOR_TYPES_H__ */

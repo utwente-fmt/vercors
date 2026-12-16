@@ -27,6 +27,60 @@ class CPPSpec extends VercorsSpec {
   // Structs and classes
   vercors should verify using silicon example "concepts/cpp/Structs.cpp"
 
+  // Constructors
+  vercors should verify using silicon in "Constructor with member initializer list" cpp
+"""
+struct P {
+  int x;
+  int y;
+
+  //@ ensures x == a && y == b;
+  P(int a, int b) : x(a), y(b) {}
+};
+
+//@ ensures \result == 3;
+int f() {
+  P p(1, 2);
+  return p.x + p.y;
+}
+"""
+
+  vercors should verify using silicon in "Constructor assigning fields in its body, called as P(5)" cpp
+"""
+struct P {
+  int x;
+  int y;
+
+  //@ ensures x == a && y == 0;
+  P(int a) {
+    x = a;
+    y = 0;
+  }
+};
+
+//@ ensures \result == 5;
+int f() {
+  P p = P(5);
+  return p.x + p.y;
+}
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "Wrong postcondition after a constructor" cpp
+"""
+struct P {
+  int x;
+
+  //@ ensures x == a;
+  P(int a) : x(a) {}
+};
+
+//@ ensures \result == 2;
+int f() {
+  P p(1);
+  return p.x;
+}
+"""
+
   // Member functions
   vercors should verify using silicon in "Member functions called on a struct value" cpp
 """

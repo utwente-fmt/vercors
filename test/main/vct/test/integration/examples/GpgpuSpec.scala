@@ -461,6 +461,44 @@ void host(int n) {
 }
 """
 
+  vercors should verify using silicon in "Two-dimensional launch with dim3 constructors" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 2;
+  context blockDim.x == 16 && blockDim.y == 16 && gridDim.x == 2 && gridDim.y == 2;
+@*/
+__global__ void k() {
+  int i = threadIdx.x + threadIdx.y;
+}
+
+void host() {
+  dim3 grid(2, 2);
+  dim3 block(16, 16);
+  k<<<grid, block>>>();
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "Launch with a grid that does not match the kernel contract" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 2;
+  context blockDim.x == 16 && blockDim.y == 16 && gridDim.x == 2 && gridDim.y == 2;
+@*/
+__global__ void k() {
+  int i = threadIdx.x + threadIdx.y;
+}
+
+void host() {
+  dim3 grid(2, 3);
+  dim3 block(16, 16);
+  k<<<grid, block>>>();
+}
+"""
+
   // https://github.com/utwente-fmt/vercors/issues/852
   // vercors should verify using silicon example "concepts/gpgpu/GPGPU-Example-updates.cu"
   // https://github.com/utwente-fmt/vercors/issues/856

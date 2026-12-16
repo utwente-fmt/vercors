@@ -770,13 +770,12 @@ conversionDeclarator: pointerOperator conversionDeclarator?;
 constructorInitializer: Colon memInitializerList;
 
 memInitializerList:
-	memInitializer Ellipsis? (Comma memInitializer Ellipsis?)*;
+	memInitializer
+	| memInitializerList Comma memInitializer;
 
 memInitializer:
-	meminitializerid (
-		LeftParen expressionList? RightParen
-		| bracedInitList
-	);
+	meminitializerid LeftParen expressionList? RightParen
+	| meminitializerid bracedInitList;
 
 meminitializerid: classOrDeclType | clangppIdentifier;
 

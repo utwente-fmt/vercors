@@ -835,6 +835,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   // Structs and classes
   private val cppClassesByName: mutable.Map[String, CPPGlobalDeclaration[Pre]] =
     mutable.Map()
+  // Default constructors (without parameters), by class name
+  private val cppDefaultConstructors
+      : mutable.Map[String, CPPFunctionDefinition[Pre]] = mutable.Map()
   val cppCurrentThis: ScopedStack[Variable[Post]] = ScopedStack()
   val cppClassSuccessor: SuccessionMap[CPPGlobalDeclaration[Pre], Class[Post]] =
     SuccessionMap()
@@ -1104,6 +1107,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
     val namedO = func.o.where(name = info.name)
 
+    func.specs.collectFirst { case m: CPPMemberOf[Pre] if m.isConstructor => m }
+      .foreach { m =>
+        if (params.isEmpty)
+          cppDefaultConstructors(m.className) = func
+      }
+
     // A member function gets the object as an explicit `this` pointer
     val thisVar = func.specs.collectFirst { case m: CPPMemberOf[Pre] => m }
       .map { m =>
@@ -1126,12 +1135,30 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case Some(v) =>
           // Calling a member function on a null pointer is undefined behaviour
           implicit val o: Origin = func.o
+          // A constructor initialises the fields of a fresh object, so it
+          // gets and returns write permission on all fields
+          val fieldPerms: Expr[Post] =
+            func.specs.collectFirst {
+              case m: CPPMemberOf[Pre] if m.isConstructor =>
+                CPP.classDefinition(cppClassesByName(m.className)).get.members
+            }.toSeq.flatten.map { field =>
+              Perm[Post](
+                FieldLocation(
+                  DerefPointer(v.get)(PanicBlame("this is not null")),
+                  cppClassFieldSuccessor.ref(field),
+                ),
+                WritePerm(),
+              ): Expr[Post]
+            }.foldLeft[Expr[Post]](tt)(_ &* _)
           ApplicableContract[Post](
             SplitAccountedPredicate(
-              UnitAccountedPredicate(v.get !== Null[Post]()),
+              UnitAccountedPredicate((v.get !== Null[Post]()) &* fieldPerms),
               c.requires,
             ),
-            c.ensures,
+            SplitAccountedPredicate(
+              UnitAccountedPredicate(fieldPerms),
+              c.ensures,
+            ),
             c.contextEverywhere,
             c.kernelInvariant,
             c.signals,
@@ -3282,6 +3309,16 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     )
   }
 
+  private def isConstructorCall(inv: CPPInvocation[Pre]): Boolean =
+    inv.ref match {
+      case Some(RefCPPFunctionDefinition(f)) =>
+        f.specs.exists {
+          case m: CPPMemberOf[Pre] => m.isConstructor
+          case _ => false
+        }
+      case _ => false
+    }
+
   def classType(t: CPPTClass[Pre]): Type[Post] =
     TByValueClass[Post](
       new LazyRef[Post, Class[Post]](cppClassSuccessor(t.ref.decl)),
@@ -3303,8 +3340,43 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         o.where(name = info.name)
       )
     cppLocalHeapNameSuccessor(RefCPPLocalDeclaration(decl, 0)) = v
+    val className = CPP.classDefinition(t.ref.decl).get.name
     init.init match {
+      // `P p;` calls the default constructor, if there is one
+      case None if cppDefaultConstructors.contains(className) =>
+        Block(Seq(
+          HeapLocalDecl(v),
+          Eval(
+            ProcedureInvocation[Post](
+              cppFunctionSuccessor.ref(cppDefaultConstructors(className)),
+              Seq(HeapLocal[Post](v.ref)),
+              Nil,
+              Nil,
+              Nil,
+              Nil,
+            )(PanicBlame("TODO: blame for the default constructor of a local"))
+          ),
+        ))
       case None => HeapLocalDecl(v)
+      // `P p(args)` and `P p = P(args)` call the constructor on the new object
+      case Some(inv @ CPPInvocation(_, args, givenMap, yields))
+          if isConstructorCall(inv) =>
+        val ctor = inv.ref.get.asInstanceOf[RefCPPFunctionDefinition[Pre]].decl
+        Block(Seq(
+          HeapLocalDecl(v),
+          Eval(
+            ProcedureInvocation[Post](
+              cppFunctionSuccessor.ref(ctor),
+              HeapLocal[Post](v.ref) +: args.map(rw.dispatch),
+              Nil,
+              Nil,
+              givenMap.map { case (Ref(gv), e) =>
+                (rw.succ(gv), rw.dispatch(e))
+              },
+              yields.map { case (e, Ref(yv)) => (rw.dispatch(e), rw.succ(yv)) },
+            )(inv.blame)
+          ),
+        ))
       case Some(value) =>
         Block(Seq(
           HeapLocalDecl(v),

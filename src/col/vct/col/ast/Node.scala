@@ -3372,9 +3372,12 @@ final case class CPPExtern[G]()(implicit val o: Origin)
   * `className`. Member functions defined inside a class are moved out of it by
   * the parser.
   */
-final case class CPPMemberOf[G](className: String, access: String)(
-    implicit val o: Origin
-) extends CPPDeclarationSpecifier[G] with CPPMemberOfImpl[G]
+final case class CPPMemberOf[G](
+    className: String,
+    access: String,
+    isConstructor: Boolean,
+)(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPMemberOfImpl[G]
 
 /** The `kernel_dim d` clause of a GPU kernel. */
 final case class CPPGpuKernelDim[G](dim: BigInt)(implicit val o: Origin)
