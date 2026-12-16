@@ -117,6 +117,7 @@ opaque pure seq<int> toSeqH(int* arr, int len, int j) = j == 0 ?
         sumContrib(in_seq, toSeq(contrib, len), len) == out[0]
         ;
 @*/
+//@ kernel_dim 1;
 __global__ void sum_kernel(int* in, int len, int* out) {
     int tid = threadIdx.x + blockIdx.x * blockDim.x;
     if (tid < len){

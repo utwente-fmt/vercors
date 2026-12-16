@@ -27,6 +27,7 @@
   context a != NULL && \pointer_length(a) >= 1;
   context (\gtid < 1 ==> Perm({:a[\gtid]:}, write));
 @*/
+//@ kernel_dim 1;
 __kernel void test_vectors(__global bool* a) {
   int2 v_iA = (int2)(7, -3);
   int4 v_iB = (int4)(v_iA, v_iA);

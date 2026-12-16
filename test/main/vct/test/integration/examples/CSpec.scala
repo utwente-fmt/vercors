@@ -535,6 +535,7 @@ void test(){
 // type
 #include <opencl.h>
 
+//@ kernel_dim 1;
 __kernel void test(__global bool* a) {
     int2 x = (int4)(0, 0, 0, 0);
     return;
@@ -546,6 +547,7 @@ __kernel void test(__global bool* a) {
 // field not found
 #include <opencl.h>
 
+//@ kernel_dim 1;
 __kernel void test(__global bool* a) {
     int4 x = (int4)(0, 0, 0, 0);
     int y = x.s5;
@@ -558,6 +560,7 @@ __kernel void test(__global bool* a) {
 // field not found
 #include <opencl.h>
 
+//@ kernel_dim 1;
 __kernel void test(__global bool* a) {
     int2 x = (int2)(0, 0);
     int y = x.w;
@@ -570,6 +573,7 @@ __kernel void test(__global bool* a) {
 // wrongOpenCLLiteralVector
 #include <opencl.h>
 
+//@ kernel_dim 1;
 __kernel void test(__global bool* a) {
     int2 x = (int2)(0, 0);
     x.xx = x;
@@ -582,6 +586,7 @@ __kernel void test(__global bool* a) {
 // wrongOpenCLLiteralVector
 #include <opencl.h>
 
+//@ kernel_dim 1;
 __kernel void test(__global bool* a) {
     int4 x = (int4)((int2)(0,1), 0.0f, 0);
     return;
@@ -601,6 +606,7 @@ int2 alter_state(int* y){
     return (int2)(*y,*y);
 }
 
+//@ kernel_dim 1;
 __kernel void test(__global bool* a) {
     int y[1] = {0};
     int4 x = (int4)(alter_state(y), alter_state(y));

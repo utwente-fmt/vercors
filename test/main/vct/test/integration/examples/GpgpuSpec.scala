@@ -35,6 +35,7 @@ class GpgpuSpec extends VercorsSpec {
 /*@
   context get_local_size(4) == 32;
 @*/
+//@ kernel_dim 1;
 __kernel void addArrays(__global int* a) {
     return;
 }
@@ -50,6 +51,7 @@ __kernel void addArrays(__global int* a) {
   context Perm({:a[0]:}, write);
   requires a[0] == 0;
   ensures a[0] == 1; @*/
+//@ kernel_dim 1;
 __kernel void addArrays(__global int* a, int size) {
     int tid = get_global_id(0);
     a[tid] += 2;
@@ -71,6 +73,7 @@ __kernel void addArrays(__global int* a, int size) {
   context Perm({:a[0]:}, write);
   requires a[0] == 0;
   @*/
+//@ kernel_dim 1;
 __kernel void addArrays(__global int* a, int size) {
     int tid = get_global_id(0);
     a[tid] += 2;
@@ -97,6 +100,7 @@ void main() {
   context_everywhere out != NULL && \pointer_length(out) == 1;
   kernel_invariant Perm(out[0], write) ** out[0] >= 0;
 @*/
+//@ kernel_dim 1;
 __global__ void count(int* out) {
   __vercors_atomic__ {
     out[0] = out[0] + 1;
@@ -114,6 +118,7 @@ __global__ void count(int* out) {
   context_everywhere out != NULL && \pointer_length(out) == 1;
   kernel_invariant Perm(out[0], write);
 @*/
+//@ kernel_dim 1;
 __global__ void count(int* out) {
   __vercors_atomic__ {
     out[0] = out[0] + 1;
@@ -131,6 +136,7 @@ __global__ void count(int* out) {
   context_everywhere out != NULL && \pointer_length(out) == 1;
   kernel_invariant Perm(out[0], write);
 @*/
+//@ kernel_dim 1;
 __global__ void count(int* out) {
   /*@ with { assert false; } @*/ __vercors_atomic__ {
     out[0] = out[0] + 1;
@@ -160,6 +166,7 @@ __global__ void count(int* out) {
 
   ensures \gtid<n ==> {:out[\gtid]:} == \old(out[\gtid]) + in[0];
 @*/
+//@ kernel_dim 1;
 __global__ void blur_x(int* in, int* out, int n) {
   __shared__ int s[1];
   int tid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -199,6 +206,7 @@ __global__ void blur_x(int* in, int* out, int n) {
   requires \shared_mem_size(s) == 32;
   requires Perm(s[\ltid], write);
 @*/
+//@ kernel_dim 1;
 __global__ void fill() {
   extern __shared__ int s[];
   s[threadIdx.x] = 1;
@@ -219,6 +227,7 @@ void host() {
   requires \shared_mem_size(s) == 32;
   requires Perm(s[\ltid], write);
 @*/
+//@ kernel_dim 1;
 __global__ void fill() {
   extern __shared__ int s[];
   s[threadIdx.x] = 1;
@@ -238,6 +247,7 @@ void host() {
   context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
   context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
 @*/
+//@ kernel_dim 1;
 __global__ void nothing() {
 }
 
@@ -254,7 +264,117 @@ void host() {
 /*@
   context get_local_size(0) == 32;
 @*/
+//@ kernel_dim 1;
 __global__ void k(int* a) {
+}
+"""
+
+  // kernel_dim: every kernel states how many dimensions it uses.
+  vercors should error withCode "missingKernelDim" in "Kernel without kernel_dim" c
+"""
+#include <cuda.h>
+
+/*@
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k(int* a) {
+}
+"""
+
+  vercors should error withCode "kernelDimExceeded" in "Kernel uses a dimension beyond its kernel_dim" c
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k(int* a) {
+  int y = threadIdx.y;
+}
+"""
+
+  vercors should error withCode "wrongKernelDim" in "Kernel dimension must be 1, 2 or 3" c
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 4;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k(int* a) {
+}
+"""
+
+  vercors should error withCode "kernelDimOnNonKernel" in "kernel_dim on a function that is not a kernel" c
+"""
+/*@
+  kernel_dim 1;
+@*/
+void f(int* a) {
+}
+"""
+
+  vercors should verify using silicon in "Kernel with kernel_dim 1 may constrain the unused dimensions" c
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
+  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  context a != NULL && \pointer_length(a) == 32;
+  context Perm(a[threadIdx.x], write);
+  ensures a[threadIdx.x] == threadIdx.x;
+@*/
+__global__ void k(int* a) {
+  a[threadIdx.x] = threadIdx.x;
+}
+"""
+
+  vercors should verify using silicon in "Two-dimensional kernel" c
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 2;
+  context blockDim.x == 4 && blockDim.y == 4 && gridDim.x == 1 && gridDim.y == 1;
+  context a != NULL && \pointer_length(a) == 16;
+  context Perm({:a[threadIdx.y * 4 + threadIdx.x]:}, write);
+  ensures {:a[threadIdx.y * 4 + threadIdx.x]:} == threadIdx.x + threadIdx.y;
+@*/
+__global__ void k(int* a) {
+  a[threadIdx.y * 4 + threadIdx.x] = threadIdx.x + threadIdx.y;
+}
+"""
+
+  vercors should verify using silicon in "Kernel with a too high kernel_dim still verifies (with a warning)" c
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 2;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+  int x = threadIdx.x;
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "Launching a kernel_dim 1 kernel with a two-dimensional block fails" c
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+}
+
+void host() {
+  // block dimensions (x, y, z), then grid dimensions (x, y, z)
+  k(32, 2, 1, 1, 1, 1);
 }
 """
 

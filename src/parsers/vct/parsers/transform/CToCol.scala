@@ -92,7 +92,9 @@ case class CToCol[G](
             new CFunctionDefinition(
               contract.consumeApplicableContract(blame(funcDef)),
               convert(declSpecs) ++
-                contract.consumeOpt(contract.extract_gpu_body),
+                contract.consumeOpt(contract.extract_gpu_body) ++
+                contract.consumeOpt(contract.kernel_dim)
+                  .map(CGpuKernelDim[G](_)(OriginProvider(funcDef))),
               convert(declarator),
               convert(body),
             )(blame(funcDef)),
@@ -108,7 +110,9 @@ case class CToCol[G](
           contract =>
             new CDeclaration[G](
               contract.consumeApplicableContract(blame(decl)),
-              specs = convert(declSpecs),
+              specs =
+                convert(declSpecs) ++ contract.consumeOpt(contract.kernel_dim)
+                  .map(CGpuKernelDim[G](_)(OriginProvider(decl))),
               inits = maybeInits.map(convert(_)) getOrElse Nil,
             ),
         )
@@ -1208,6 +1212,8 @@ case class CToCol[G](
         collector.lock_invariant += ((contract, convert(invariant)))
       case ValContractClause12(decreases, _) =>
         collector.decreases += ((contract, convert(decreases)))
+      case ValContractClause13(_, dim, _) =>
+        collector.kernel_dim += ((contract, convert(dim)))
     }
 
   def convert(implicit decreases: ValDecreasesContext): DecreasesClause[G] =

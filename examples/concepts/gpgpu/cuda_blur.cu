@@ -22,6 +22,7 @@
   ensures \gtid<n-2 ==>{:out[\gtid]:} == (in[\gtid] + in[\gtid+1] + in[\gtid+2])/3;
   
 @*/
+//@ kernel_dim 1;
 __global__ void blur_x(int* in, int* out, int n) {
   extern __shared__ int s[];
   int tid = blockIdx.x * blockDim.x + threadIdx.x;
