@@ -227,6 +227,15 @@ case class TypeSizeMayBeZero(node: CCast[_])
     s"The size of '${node.castType}' may be zero for cast `$source`"
 }
 
+case class SharedMemTypeSizeMayBeZero(node: Node[_], elementType: Type[_])
+    extends FrontendInvocationError with NodeVerificationFailure {
+  override def code: String = "typeSizeZero"
+  override def descInContext: String =
+    s"The size of '$elementType' may be zero, so the number of dynamic shared memory elements cannot be determined"
+  override def inlineDescWithSource(source: String): String =
+    s"The size of '$elementType' may be zero for the dynamic shared memory of `$source`"
+}
+
 case class AssertFailed(failure: ContractFailure, node: Node[_])
     extends WithContractFailure {
   override def baseCode: String = "assertFailed"
@@ -880,25 +889,18 @@ case class RunnableNotRunning(node: Join[_])
 }
 
 sealed trait KernelFailure extends VerificationFailure
-case class KernelPostconditionFailed(
-    failure: ContractFailure,
-    eitherNode: Either[CGpgpuKernelSpecifier[_], CPPLambdaDefinition[_]],
-) extends KernelFailure with WithContractFailure {
+case class KernelPostconditionFailed(failure: ContractFailure, node: Node[_])
+    extends KernelFailure with WithContractFailure {
   override def baseCode: String = "postFailed"
   override def descInContext: String =
     "The postcondition of this kernel may not hold, since"
   override def inlineDescWithSource(node: String, failure: String): String =
     s"The postcondition of `$node` may not hold, since $failure."
-  override def node: Node[_] =
-    eitherNode match {
-      case Left(cgpuKernelSpec) => cgpuKernelSpec
-      case Right(cppLambdaDef) => cppLambdaDef
-    }
 }
 
 case class ExtractedKernelPostconditionFailed(
     failure: ContractFailure,
-    node: CGpgpuKernelSpecifier[_],
+    node: Node[_],
 ) extends KernelFailure with WithContractFailure {
   override def baseCode: String = "postExtractedKernelFailed"
   override def descInContext: String =
@@ -907,10 +909,8 @@ case class ExtractedKernelPostconditionFailed(
     s"The postcondition of `$node` may not hold, since $failure."
 }
 
-case class KernelPredicateNotInjective(
-    kernel: Either[CGpgpuKernelSpecifier[_], CPPLambdaDefinition[_]],
-    predicate: Expr[_],
-) extends KernelFailure {
+case class KernelPredicateNotInjective(kernel: Node[_], predicate: Expr[_])
+    extends KernelFailure {
   override def code: String = "kernelNotInjective"
   override def position: String = predicate.o.shortPositionText
 
@@ -918,11 +918,7 @@ case class KernelPredicateNotInjective(
     s"${predicate.o.inlineContextText} does not have a unique location for every thread, and it could not be simplified away."
 
   override def originsWithMessages: Seq[(Origin, String)] = {
-    val kernelOrigin =
-      kernel match {
-        case Left(cgpuKernelSpec) => cgpuKernelSpec.o
-        case Right(cppLambdaDef) => cppLambdaDef.o
-      }
+    val kernelOrigin = kernel.o
 
     Seq(
       (
@@ -947,6 +943,19 @@ case class KernelInvariantNotEstablished(
     "This kernel invariant may not be establised, since"
   override def inlineDescWithSource(node: String, failure: String): String =
     s"`$node` may not be established, since $failure."
+}
+
+/** A failure of the procedure that a GPU kernel is encoded into, e.g. a failing
+  * termination measure.
+  */
+case class KernelCallableFailure(failure: CallableFailure)
+    extends KernelFailure {
+  override def code: String = failure.code
+  override def position: String = failure.position
+  override def desc: String = failure.desc
+  override def inlineDesc: String = failure.inlineDesc
+  override def originsWithMessages: Seq[(Origin, String)] =
+    failure.originsWithMessages
 }
 
 sealed trait KernelBarrierFailure extends VerificationFailure

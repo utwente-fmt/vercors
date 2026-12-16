@@ -86,6 +86,178 @@ void main() {
     addArrays(1, 1, 1, 1, 1, 1, a, 1);
 }
 """
+  // The with/then ghost blocks of a GPU atomic used to be dropped silently.
+  vercors should verify using silicon in "Atomic then block is executed after the atomic" c
+"""
+#include <cuda.h>
+
+/*@
+  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
+  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  context_everywhere out != NULL && \pointer_length(out) == 1;
+  kernel_invariant Perm(out[0], write) ** out[0] >= 0;
+@*/
+__global__ void count(int* out) {
+  __vercors_atomic__ {
+    out[0] = out[0] + 1;
+  } /*@ then { assert out[0] >= 1; } @*/
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "Atomic then block is not dropped" c
+"""
+#include <cuda.h>
+
+/*@
+  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
+  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  context_everywhere out != NULL && \pointer_length(out) == 1;
+  kernel_invariant Perm(out[0], write);
+@*/
+__global__ void count(int* out) {
+  __vercors_atomic__ {
+    out[0] = out[0] + 1;
+  } /*@ then { assert false; } @*/
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "Atomic with block is not dropped" c
+"""
+#include <cuda.h>
+
+/*@
+  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
+  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  context_everywhere out != NULL && \pointer_length(out) == 1;
+  kernel_invariant Perm(out[0], write);
+@*/
+__global__ void count(int* out) {
+  /*@ with { assert false; } @*/ __vercors_atomic__ {
+    out[0] = out[0] + 1;
+  }
+}
+"""
+
+  // The barrier check used to only consider dynamic shared memory.
+  vercors should error withCode "redistributingBarrier" in "Redistributing static shared memory needs a local fence" c
+"""
+
+#include <cuda.h>
+
+/*@
+  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
+  context gridDim.x > 0 && gridDim.y == 1 && gridDim.z == 1;
+
+  context in != NULL && out != NULL;
+  context \pointer_length(in) == 1;
+  context \pointer_length(out) == n;
+  context n > 0;
+  context blockDim.x * gridDim.x >= n;
+  context Perm(in[0], write \ (blockDim.x * gridDim.x));
+  context \gtid<n ==> Perm({:out[\gtid]:}, write);
+
+  requires \ltid == 0 ==> Perm(s[0], write);
+
+  ensures \gtid<n ==> {:out[\gtid]:} == \old(out[\gtid]) + in[0];
+@*/
+__global__ void blur_x(int* in, int* out, int n) {
+  __shared__ int s[1];
+  int tid = blockIdx.x * blockDim.x + threadIdx.x;
+  if(threadIdx.x == 0) {
+    s[threadIdx.x] = in[0];
+  }
+
+  /*@
+    context Perm(in[0], write \ (blockDim.x * gridDim.x));
+    context blockIdx.x * blockDim.x + threadIdx.x<n ==> Perm({:out[blockIdx.x * blockDim.x + threadIdx.x]:}, write);
+    context blockIdx.x * blockDim.x + threadIdx.x<n ==> \old(out[blockIdx.x * blockDim.x + threadIdx.x]) == {:out[blockIdx.x * blockDim.x + threadIdx.x]:};
+
+    requires threadIdx.x == 0 ==> Perm(s[0], write);
+    requires threadIdx.x == 0 ==> s[0] == in[0];
+
+    ensures Perm(s[0], write \ blockDim.x);
+
+    ensures s[0] == in[0];
+  @*/
+  __vercors_barrier__(__vercors_global_mem_fence__);
+
+  if(tid < n) {
+    out[tid] += s[0];
+  }
+}
+"""
+
+  // The third launch argument (dynamic shared memory in bytes) used to be unsupported,
+  // so kernels with dynamic shared memory could not be launched.
+  vercors should verify using silicon in "Kernel launch passes dynamic shared memory size" c
+"""
+#include <cuda.h>
+
+/*@
+  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
+  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  requires \shared_mem_size(s) == 32;
+  requires Perm(s[\ltid], write);
+@*/
+__global__ void fill() {
+  extern __shared__ int s[];
+  s[threadIdx.x] = 1;
+}
+
+void host() {
+  fill<<<1, 32, 32 * sizeof(int)>>>();
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "Kernel launch without shared memory size gives zero dynamic shared memory" c
+"""
+#include <cuda.h>
+
+/*@
+  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
+  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+  requires \shared_mem_size(s) == 32;
+  requires Perm(s[\ltid], write);
+@*/
+__global__ void fill() {
+  extern __shared__ int s[];
+  s[threadIdx.x] = 1;
+}
+
+void host() {
+  fill<<<1, 32>>>();
+}
+"""
+
+  // An empty argument list used to be a parse error.
+  vercors should verify using silicon in "Kernel launch without arguments" c
+"""
+#include <cuda.h>
+
+/*@
+  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
+  context gridDim.x == 1 && gridDim.y == 1 && gridDim.z == 1;
+@*/
+__global__ void nothing() {
+}
+
+void host() {
+  nothing<<<1, 32>>>();
+}
+"""
+
+  // OpenCL builtins do not exist in CUDA.
+  vercors should error withCode "noSuchName" in "OpenCL builtins are not available in CUDA" c
+"""
+#include <cuda.h>
+
+/*@
+  context get_local_size(0) == 32;
+@*/
+__global__ void k(int* a) {
+}
+"""
+
   // https://github.com/utwente-fmt/vercors/issues/852
   // vercors should verify using silicon example "concepts/gpgpu/GPGPU-Example-updates.cu"
   // https://github.com/utwente-fmt/vercors/issues/856

@@ -945,6 +945,7 @@ case class CToCol[G](
               blocks,
               _,
               threads,
+              sharedMemBytes,
               _,
               _,
               args,
@@ -957,7 +958,10 @@ case class CToCol[G](
           convert(name),
           convert(blocks),
           convert(threads),
-          convert(args),
+          sharedMemBytes.map { case GpgpuCudaSharedMemBytes0(_, bytes) =>
+            convert(bytes)
+          },
+          args.map(convert(_)).getOrElse(Nil),
           convertEmbedGiven(given),
           convertEmbedYields(yields),
         )(blame(expr))
