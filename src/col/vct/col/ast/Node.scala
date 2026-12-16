@@ -3368,6 +3368,14 @@ final case class CPPGpuShared[G]()(implicit val o: Origin)
 final case class CPPExtern[G]()(implicit val o: Origin)
     extends CPPDeclarationSpecifier[G] with CPPExternImpl[G]
 
+/** Marks a function definition as a member function of the struct or class
+  * `className`. Member functions defined inside a class are moved out of it by
+  * the parser.
+  */
+final case class CPPMemberOf[G](className: String, access: String)(
+    implicit val o: Origin
+) extends CPPDeclarationSpecifier[G] with CPPMemberOfImpl[G]
+
 /** The `kernel_dim d` clause of a GPU kernel. */
 final case class CPPGpuKernelDim[G](dim: BigInt)(implicit val o: Origin)
     extends CPPDeclarationSpecifier[G] with CPPGpuKernelDimImpl[G]

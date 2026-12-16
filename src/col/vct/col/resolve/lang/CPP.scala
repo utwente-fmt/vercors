@@ -120,6 +120,35 @@ case object CPP {
   ): Option[CPPClassDefinition[G]] =
     decl.decl.specs.collectFirst { case d: CPPClassDefinition[G] => d }
 
+  /** The class that a member function belongs to, if any. */
+  def memberOf[G](
+      func: CPPFunctionDefinition[G],
+      ctx: ReferenceResolutionContext[G],
+  ): Option[CPPGlobalDeclaration[G]] =
+    func.specs.collectFirst { case m: CPPMemberOf[G] => m.className }
+      .flatMap(name =>
+        ctx.stack.flatten.collectFirst {
+          case RefCPPClass(decl) if classDefinition(decl).get.name == name =>
+            decl
+        }
+      )
+
+  def findClassMethods[G](
+      decl: CPPGlobalDeclaration[G],
+      name: String,
+      ctx: ReferenceResolutionContext[G],
+  ): Seq[RefCPPFunctionDefinition[G]] = {
+    val className = classDefinition(decl).get.name
+    ctx.stack.flatten.collect {
+      case ref @ RefCPPFunctionDefinition(func)
+          if ref.name == name && func.specs.exists {
+            case CPPMemberOf(`className`, _) => true
+            case _ => false
+          } =>
+        ref
+    }.distinct
+  }
+
   def findClassField[G](
       decl: CPPGlobalDeclaration[G],
       name: String,
@@ -292,7 +321,8 @@ case object CPP {
             }
           case _ => Nil
         }
-      case CPPTClass(Ref(decl)) => findClassField(decl, name).toSeq
+      case CPPTClass(Ref(decl)) =>
+        findClassField(decl, name).toSeq ++ findClassMethods(decl, name, ctx)
       case CTCudaVec() =>
         val ref = obj.asInstanceOf[CPPLocal[G]].ref.get
           .asInstanceOf[RefCudaVec[G]]

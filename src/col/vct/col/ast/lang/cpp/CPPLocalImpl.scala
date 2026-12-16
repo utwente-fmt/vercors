@@ -54,6 +54,9 @@ trait CPPLocalImpl[G] extends CPPLocalOps[G] {
       case enum: RefEnum[G] => Types.notAValue(enum)
       case RefEnumConstant(enum, _) => TEnum(enum.get.ref)
       case _: RefCudaVec[G] => CTCudaVec()
+      case RefCPPClassField(field) =>
+        CPP.typeOrReturnTypeFromDeclarator(field.specs, field.declarator)
+      case ref: RefCPPClass[G] => Types.notAValue(ref)
     }
 
   override def layout(implicit ctx: Ctx): Doc =

@@ -27,6 +27,98 @@ class CPPSpec extends VercorsSpec {
   // Structs and classes
   vercors should verify using silicon example "concepts/cpp/Structs.cpp"
 
+  // Member functions
+  vercors should verify using silicon in "Member functions called on a struct value" cpp
+"""
+struct Counter {
+  int count;
+
+  //@ context Perm(count, write);
+  //@ ensures count == \old(count) + 1;
+  void inc() {
+    count = count + 1;
+  }
+
+  //@ context Perm(this->count, 1\2);
+  //@ ensures \result == this->count;
+  int get() {
+    return this->count;
+  }
+};
+
+//@ ensures \result == 2;
+int f() {
+  Counter c;
+  c.count = 0;
+  c.inc();
+  c.inc();
+  return c.get();
+}
+"""
+
+  vercors should verify using silicon in "Member functions calling each other, called through a pointer" cpp
+"""
+struct Counter {
+  int count;
+
+  //@ context Perm(count, write);
+  //@ ensures count == \old(count) + 1;
+  void inc() {
+    count = count + 1;
+  }
+
+  //@ context Perm(count, write);
+  //@ ensures count == \old(count) + 2;
+  void inc2() {
+    inc();
+    inc();
+  }
+};
+
+//@ context p != NULL ** Perm(p->count, write);
+//@ ensures p->count == \old(p->count) + 2;
+void f(Counter* p) {
+  p->inc2();
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "Calling a member function on a possibly null pointer" cpp
+"""
+struct Counter {
+  int count;
+
+  //@ context Perm(count, write);
+  void inc() {
+    count = count + 1;
+  }
+};
+
+void f(Counter* p) {
+  p->inc();
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "Member function of a class with private fields" cpp
+"""
+class Counter {
+private:
+  int count;
+public:
+  //@ context Perm(count, write);
+  //@ ensures count == 0;
+  void reset() {
+    count = 0;
+  }
+};
+
+//@ ensures true;
+void f() {
+  Counter c;
+  c.reset();
+  //@ assert false;
+}
+"""
+
   vercors should verify using silicon in "malloc and free" cpp
 """
 #include <stdlib.h>

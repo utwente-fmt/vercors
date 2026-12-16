@@ -388,6 +388,8 @@ case class LangSpecificToCol[Pre <: Generation](
           case RefLLVMSpecFunction(decl) => Result[Post](anySucc(decl))
         }
 
+      case diz @ AmbiguousThis() if cpp.cppCurrentThis.nonEmpty =>
+        Local[Post](cpp.cppCurrentThis.top.ref)(diz.o)
       case diz @ AmbiguousThis() => currentThis.top
 
       case local: JavaLocal[Pre] => java.local(local)

@@ -339,6 +339,7 @@ case class RefCPPParam[G](decl: CPPParam[G])
 case class RefCPPFunctionDefinition[G](decl: CPPFunctionDefinition[G])
     extends Referrable[G]
     with CPPNameTarget[G]
+    with CPPDerefTarget[G]
     with CPPInvocationTarget[G]
     with ResultTarget[G]
 case class RefCPPLambdaDefinition[G](decl: CPPLambdaDefinition[G])
@@ -346,9 +347,9 @@ case class RefCPPLambdaDefinition[G](decl: CPPLambdaDefinition[G])
 case class RefCPPCustomType[G](typeName: String)
     extends Referrable[G] with CPPTypeNameTarget[G]
 case class RefCPPClass[G](decl: CPPGlobalDeclaration[G])
-    extends Referrable[G] with CPPTypeNameTarget[G]
+    extends Referrable[G] with CPPTypeNameTarget[G] with ThisTarget[G]
 case class RefCPPClassField[G](decl: CPPClassField[G])
-    extends Referrable[G] with CPPDerefTarget[G]
+    extends Referrable[G] with CPPDerefTarget[G] with CPPNameTarget[G]
 case class RefCPPGlobalDeclaration[G](
     decls: CPPGlobalDeclaration[G],
     initIdx: Int,

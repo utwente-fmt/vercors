@@ -592,12 +592,17 @@ case object ResolveReferences extends LazyLogging {
         if (!CPP.isFunctionDeclarator(func.declarator)) {
           throw MissingFunctionParameters(func.declarator)
         }
-        val res = ctx.copy(currentResult = Some(RefCPPFunctionDefinition(func)))
+        var res = ctx.copy(currentResult = Some(RefCPPFunctionDefinition(func)))
           .declare(
             CPP.paramsFromDeclarator(func.declarator) ++
               scanLabels(func.body) ++ func.contract.givenArgs ++
               func.contract.yieldsArgs
           )
+        // In a member function, the fields of the class are in scope and `this` points to the object
+        CPP.memberOf(func, ctx).foreach { cls =>
+          res = res.copy(currentThis = Some(RefCPPClass(cls)))
+            .declare(CPP.classDefinition(cls).get.members)
+        }
         if (func.specs.exists(_.isInstanceOf[CPPCudaKernel[G]]))
           res.declare(scanShared(func.body))
         else

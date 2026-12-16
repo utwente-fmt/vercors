@@ -28,6 +28,7 @@ trait CPPClassMethodOrFieldAccessImpl[G]
       case RefEnumConstant(enum, _) => TEnum(enum.get.ref)
       case ref: RefCPPGlobalDeclaration[G] => Types.notAValue(ref)
       case _: RefCudaVecDim[G] => TCInt()
+      case ref: RefCPPFunctionDefinition[G] => Types.notAValue(ref)
       case RefCPPClassField(field) =>
         CPP.typeOrReturnTypeFromDeclarator(field.specs, field.declarator)
     }

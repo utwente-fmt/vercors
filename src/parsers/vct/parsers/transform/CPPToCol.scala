@@ -96,7 +96,11 @@ case class CPPToCol[G](
     decl match {
       case Declaration0(funcDecl) => Seq(convert(funcDecl))
       case Declaration1(blockDecl) =>
-        Seq(new CPPGlobalDeclaration(convert(blockDecl)))
+        val global = new CPPGlobalDeclaration(convert(blockDecl))
+        // Member functions defined in a class are placed after the class
+        val methods = pendingMemberFunctions.toSeq
+        pendingMemberFunctions.clear()
+        global +: methods
       case Declaration2(templateDecl) => ??(templateDecl)
       case Declaration3(explicitInst) => ??(explicitInst)
       case Declaration4(explicitSpec) => ??(explicitSpec)
@@ -1145,6 +1149,11 @@ case class CPPToCol[G](
     }
 
   // Do not support trailing return types
+  // Member functions found while converting a class definition
+  private val pendingMemberFunctions
+      : scala.collection.mutable.ArrayBuffer[CPPFunctionDefinition[G]] = scala
+    .collection.mutable.ArrayBuffer()
+
   // Structs and classes with data members. Structs and classes only differ in
   // the default access of their members: public for a struct, private for a class.
   def convert(
@@ -1194,6 +1203,16 @@ case class CPPToCol[G](
                 member
               ))
             )
+          case MemberSpecificationItem0(Memberdeclaration1(funcDef)) =>
+            val f = convert(funcDef)
+            pendingMemberFunctions += new CPPFunctionDefinition[G](
+              f.contract,
+              f.specs :+
+                CPPMemberOf[G](convert(name), access)(OriginProvider(funcDef)),
+              f.declarator,
+              f.body,
+            )(f.blame)(f.o)
+            Nil
           case MemberSpecificationItem0(member) => ??(member)
         }
         CPPClassDefinition(convert(name), isStruct, fields)

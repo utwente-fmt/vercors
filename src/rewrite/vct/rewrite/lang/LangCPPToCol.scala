@@ -833,6 +833,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   implicit val implicitRewriter: AbstractRewriter[Pre, Post] = rw
 
   // Structs and classes
+  private val cppClassesByName: mutable.Map[String, CPPGlobalDeclaration[Pre]] =
+    mutable.Map()
+  val cppCurrentThis: ScopedStack[Variable[Post]] = ScopedStack()
   val cppClassSuccessor: SuccessionMap[CPPGlobalDeclaration[Pre], Class[Post]] =
     SuccessionMap()
   val cppClassFieldSuccessor
@@ -1100,29 +1103,67 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
 
     val namedO = func.o.where(name = info.name)
-    val rewrittenContract = rw
-      .dispatch(
-        contract
-      ) // First rewrite contract to register given and yields variables
+
+    // A member function gets the object as an explicit `this` pointer
+    val thisVar = func.specs.collectFirst { case m: CPPMemberOf[Pre] => m }
+      .map { m =>
+        val cls = cppClassesByName
+          .getOrElse(m.className, throw CPP.CPPTypeNotSupported(Some(func)))
+        new Variable[Post](TPointer(classType(CPPTClass[Pre](cls.ref)), None))(
+          func.o.where(name = "this")
+        )
+      }
+    def withThis[T](f: => T): T =
+      thisVar match {
+        case Some(v) => cppCurrentThis.having(v)(f)
+        case None => f
+      }
+
+    val rewrittenContract = withThis {
+      val c = rw.dispatch(contract)
+      thisVar match {
+        case None => c
+        case Some(v) =>
+          // Calling a member function on a null pointer is undefined behaviour
+          implicit val o: Origin = func.o
+          ApplicableContract[Post](
+            SplitAccountedPredicate(
+              UnitAccountedPredicate(v.get !== Null[Post]()),
+              c.requires,
+            ),
+            c.ensures,
+            c.contextEverywhere,
+            c.kernelInvariant,
+            c.signals,
+            c.givenArgs,
+            c.yieldsArgs,
+            c.decreases,
+          )(c.blame)(c.o)
+      }
+    } // First rewrite contract to register given and yields variables
 
     val proc =
       cppCurrentDefinitionParamSubstitutions.having(subs) {
-        rw.globalDeclarations.declare({
-          val rewrittenParams =
-            rw.variables.collect { params.foreach(rw.dispatch) }._1
-          rw.labelDecls.scope {
-            new Procedure[Post](
-              returnType = returnType,
-              args = rewrittenParams,
-              outArgs = Nil,
-              typeArgs = Nil,
-              body = Some(rw.dispatch(func.body)),
-              contract = rewrittenContract,
-              inline = func.specs.exists(_.isInstanceOf[CPPInline[Pre]]),
-              pure = func.specs.exists(_.isInstanceOf[CPPPure[Pre]]),
-            )(func.blame)(namedO)
-          }
-        })
+        withThis {
+          rw.globalDeclarations.declare({
+            val rewrittenParams =
+              thisVar.toSeq ++ rw.variables.collect {
+                params.foreach(rw.dispatch)
+              }._1
+            rw.labelDecls.scope {
+              new Procedure[Post](
+                returnType = returnType,
+                args = rewrittenParams,
+                outArgs = Nil,
+                typeArgs = Nil,
+                body = Some(rw.dispatch(func.body)),
+                contract = rewrittenContract,
+                inline = func.specs.exists(_.isInstanceOf[CPPInline[Pre]]),
+                pure = func.specs.exists(_.isInstanceOf[CPPPure[Pre]]),
+              )(func.blame)(namedO)
+            }
+          })
+        }
       }
 
     cppFunctionSuccessor(func) = proc
@@ -1326,6 +1367,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case RefSYCLConstructorDefinition(_) => throw NotAValue(local)
       case _: RefCudaVec[Pre] => throw NotAValue(local)
       case _: RefCPPClass[Pre] => throw NotAValue(local)
+      // A field used inside a member function is this->field
+      case RefCPPClassField(field) if cppCurrentThis.nonEmpty =>
+        Deref[Post](
+          DerefPointer(cppCurrentThis.top.get)(PanicBlame(
+            "this is not null, which every member function requires"
+          )),
+          cppClassFieldSuccessor.ref(field),
+        )(local.blame)
     }
   }
 
@@ -1414,9 +1463,22 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           inv.blame,
         )
       case ref: RefCPPFunctionDefinition[Pre] =>
+        // Member functions get the object as first argument
+        val thisArg: Seq[Expr[Post]] =
+          if (!ref.decl.specs.exists(_.isInstanceOf[CPPMemberOf[Pre]]))
+            Nil
+          else
+            inv.applicable match {
+              case CPPClassMethodOrFieldAccess(DerefPointer(ptr), _) =>
+                Seq(rw.dispatch(ptr))
+              case CPPClassMethodOrFieldAccess(obj, _) =>
+                Seq(AddrOf(rw.dispatch(obj)))
+              case _ if cppCurrentThis.nonEmpty => Seq(cppCurrentThis.top.get)
+              case _ => throw CPP.CPPTypeNotSupported(Some(inv))
+            }
         ProcedureInvocation[Post](
           cppFunctionSuccessor.ref(ref.decl),
-          args.map(rw.dispatch),
+          thisArg ++ args.map(rw.dispatch),
           Nil,
           Nil,
           givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
@@ -3194,6 +3256,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private def rewriteClass(decl: CPPGlobalDeclaration[Pre]): Unit = {
     decl.drop()
     val defn = CPP.classDefinition(decl).get
+    cppClassesByName(defn.name) = decl
     implicit val o: Origin = defn.o
     val fieldTypes = defn.members.map { field =>
       field.specs.collectFirst { case CPPSpecificationType(t) => t }.get
