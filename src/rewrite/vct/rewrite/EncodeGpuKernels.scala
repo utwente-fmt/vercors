@@ -1,0 +1,790 @@
+package vct.rewrite
+
+import com.typesafe.scalalogging.LazyLogging
+import hre.util.ScopedStack
+import vct.col.ast._
+import vct.col.origin._
+import vct.col.ref.Ref
+import vct.col.rewrite.{Generation, Rewriter, RewriterBuilder}
+import vct.col.util.AstBuildHelpers._
+import vct.col.util.{Substitute, SuccessionMap}
+import vct.result.VerificationError.UserError
+
+import scala.collection.immutable.ListMap
+import scala.collection.mutable
+
+/** Encodes language-neutral GPU kernels ([[GpuKernel]]) into procedures whose
+  * body consists of nested parallel blocks: one over all blocks in the grid,
+  * and one over all threads in a block.
+  *
+  * Frontends (C for CUDA/OpenCL, and later C++) are responsible for classifying
+  * parameters and shared memory, and for translating language-specific thread
+  * index expressions into [[GpuThreadIdx]], [[GpuBlockIdx]], [[GpuBlockDim]],
+  * [[GpuGridDim]] and [[GpuWorkDim]].
+  */
+case object EncodeGpuKernels extends RewriterBuilder {
+  override def key: String = "encodeGpuKernels"
+  override def desc: String =
+    "Encode GPU kernels into procedures with nested parallel blocks."
+
+  sealed trait IdxKind {
+    def name: String
+  }
+  case object ThreadIdx extends IdxKind {
+    def name = "threadIdx"
+  }
+  case object BlockIdx extends IdxKind {
+    def name = "blockIdx"
+  }
+  case object BlockDim extends IdxKind {
+    def name = "blockDim"
+  }
+  case object GridDim extends IdxKind {
+    def name = "gridDim"
+  }
+
+  private val dimNames = Seq("x", "y", "z")
+
+  case class WrongGPUDimension(o: Origin) extends UserError {
+    override def code: String = "wrongGPUDimension"
+    override def text: String =
+      o.messageInContext("We only support GPU dimensions up to size 3.")
+  }
+
+  case class NotDynamicSharedMem(e: Expr[_]) extends UserError {
+    override def code: String = "notDynamicSharedMem"
+    override def text: String =
+      e.o.messageInContext(
+        "`\\shared_mem_size` should reference a dynamic shared memory location."
+      )
+  }
+
+  case class GpuIndexOutsideKernel(e: Expr[_]) extends UserError {
+    override def code: String = "gpuIndexOutsideKernel"
+    override def text: String =
+      e.o.messageInContext(
+        "GPU thread and block indices can only be used inside a GPU kernel."
+      )
+  }
+
+  case class KernelLaunchSharedMemoryUnsupported(e: Expr[_]) extends UserError {
+    override def code: String = "kernelLaunchSharedMemory"
+    override def text: String =
+      e.o.messageInContext(
+        "This kernel uses dynamic shared memory, but its size cannot be passed at this launch."
+      )
+  }
+
+  private case class KernelNotInjective(kernel: GpuKernel[_])
+      extends Blame[ReceiverNotInjective] {
+    override def blame(error: ReceiverNotInjective): Unit =
+      kernel.blame.blame(KernelPredicateNotInjective(kernel, error.resource))
+  }
+
+  private case class KernelInvFailure(kernel: GpuKernel[_])
+      extends Blame[ParInvariantNotEstablished] {
+    override def blame(error: ParInvariantNotEstablished): Unit =
+      error match {
+        case ParInvariantNotEstablished(failure, node) =>
+          PanicBlame(
+            "Establishing Kernel invariant cannot fail, since an identical predicate is required before."
+          ).blame(KernelInvariantNotEstablished(failure, node))
+      }
+  }
+
+  private case class KernelParFailure(kernel: GpuKernel[_])
+      extends Blame[ParBlockFailure] {
+    override def blame(error: ParBlockFailure): Unit =
+      error match {
+        case ParPredicateNotInjective(_, predicate) =>
+          kernel.blame.blame(KernelPredicateNotInjective(kernel, predicate))
+        case ParPreconditionFailed(_, _) =>
+          PanicBlame(
+            "Kernel parallel block precondition cannot fail, since an identical predicate is required before."
+          ).blame(error)
+        case ParBlockPostconditionFailed(failure, _) =>
+          kernel.blame.blame(KernelPostconditionFailed(failure, kernel))
+        case ParBlockMayNotThrow(_) =>
+          PanicBlame(
+            "Please don't throw exceptions from a gpgpu kernel, it's not polite."
+          ).blame(error)
+      }
+  }
+
+  private case class ExtractedGPUBodyContractFail(kernel: GpuKernel[_])
+      extends Blame[FramedProofFailure] {
+    override def blame(error: FramedProofFailure): Unit =
+      error match {
+        case preFailed @ FramedProofPreFailed(_, _) =>
+          PanicBlame(
+            "The precondition of an extracted gpu body should only fail in the complete kernel"
+          ).blame(preFailed)
+        case FramedProofPostFailed(failure, _) =>
+          kernel.blame
+            .blame(ExtractedKernelPostconditionFailed(failure, kernel))
+      }
+  }
+
+  private case class KernelProcedureFailure(kernel: GpuKernel[_])
+      extends Blame[CallableFailure] {
+    override def blame(error: CallableFailure): Unit =
+      kernel.blame.blame(KernelCallableFailure(error))
+  }
+
+  private case class KernelBarrierFailure(barrier: GpgpuBarrier[_])
+      extends Blame[ParBarrierFailure] {
+    override def blame(error: ParBarrierFailure): Unit =
+      error match {
+        case ParBarrierNotEstablished(failure, _) =>
+          barrier.blame.blame(KernelBarrierNotEstablished(failure, barrier))
+        case ParBarrierInconsistent(failure, _) =>
+          barrier.blame.blame(KernelBarrierInconsistent(failure, barrier))
+        case ParBarrierMayNotThrow(_) =>
+          PanicBlame(
+            "Please don't throw exceptions from a gpgpu barrier, it's not polite."
+          ).blame(error)
+        case ParBarrierInvariantBroken(failure, _) =>
+          barrier.blame.blame(KernelBarrierInvariantBroken(failure, barrier))
+      }
+  }
+}
+
+case class EncodeGpuKernels[Pre <: Generation]()
+    extends Rewriter[Pre] with LazyLogging {
+  import EncodeGpuKernels._
+
+  private def IndexVariableOrigin(kind: IdxKind, dim: Int): Origin =
+    Origin(Seq(
+      PreferredName(Seq(kind.name, dimNames(dim))),
+      LabelContext(s"${kind.name}/${dimNames(dim)}"),
+    ))
+
+  /** Three fresh integer variables, one per dimension. */
+  private class Vec(val kind: IdxKind) {
+    val vars: Seq[Variable[Post]] = (0 until 3)
+      .map(d => new Variable[Post](TInt())(IndexVariableOrigin(kind, d)))
+    def apply(d: Int): Variable[Post] = vars(d)
+  }
+
+  private val currentThreadIdx: ScopedStack[Vec] = ScopedStack()
+  private val currentBlockIdx: ScopedStack[Vec] = ScopedStack()
+  private val currentBlockDim: ScopedStack[Vec] = ScopedStack()
+  private val currentGridDim: ScopedStack[Vec] = ScopedStack()
+
+  /** Thread and block indices that are known to be zero, because the
+    * corresponding block or grid dimension is constrained to be 1. These do not
+    * get a quantified variable, but a variable that is assigned 0.
+    */
+  private val constantDims
+      : ScopedStack[ListMap[(IdxKind, Int), Variable[Post]]] = ScopedStack()
+
+  private val currentBlock: ScopedStack[ParBlockDecl[Post]] = ScopedStack()
+  private val currentInvariant: ScopedStack[ParInvariantDecl[Post]] =
+    ScopedStack()
+
+  private val currentKernel: ScopedStack[GpuKernel[Pre]] = ScopedStack()
+  private val dynamicSharedSize: SuccessionMap[Variable[Pre], Variable[Post]] =
+    SuccessionMap()
+
+  private var inRequiresOfKernel = false
+
+  private lazy val workDimFunction: Function[Post] = {
+    implicit val o: Origin = DiagnosticOrigin
+    globalDeclarations.declare(
+      function[Post](
+        blame = AbstractApplicable,
+        contractBlame = TrueSatisfiable,
+        returnType = TInt(),
+      )(o.where(name = "gpu_work_dim"))
+    )
+  }
+
+  private def sharedVariables(kernel: GpuKernel[Pre]): Set[Variable[Pre]] =
+    kernel.sharedMemory.map(_.variable).toSet
+
+  private def hasNoSharedMemNames(
+      kernel: GpuKernel[Pre]
+  )(node: Node[Pre]): Boolean = {
+    val shared = sharedVariables(kernel)
+    def rec(n: Node[Pre]): Boolean =
+      n match {
+        // SharedMemSize gets rewritten towards the length of a shared memory name, so is valid in global context
+        case _: SharedMemSize[Pre] => true
+        case Local(Ref(v)) => !shared.contains(v)
+        case e => e.subnodes.forall(rec)
+      }
+    rec(node)
+  }
+
+  private def intValue(e: Expr[Pre]): Option[BigInt] =
+    e match {
+      case IntegerValue(i) => Some(i)
+      case CIntegerValue(i, _) => Some(i)
+      case _ => None
+    }
+
+  /** Returns the indices that are constant zero, given that `e` holds. E.g.
+    * `blockDim.y == 1` means `threadIdx.y` is always 0.
+    */
+  private def dimsOfSize1Expr(e: Expr[Pre]): Seq[(IdxKind, Int)] = {
+    def ofDim(d: Expr[Pre], value: Expr[Pre]): Seq[(IdxKind, Int)] =
+      (d, intValue(value)) match {
+        case (GpuBlockDim(i, _), Some(v)) if v == 1 => Seq((ThreadIdx, i))
+        case (GpuGridDim(i, _), Some(v)) if v == 1 => Seq((BlockIdx, i))
+        case (GpuWorkDim(_), Some(v)) =>
+          if (v > 3)
+            throw WrongGPUDimension(e.o)
+          (if (v < 3)
+             Seq((ThreadIdx, 2), (BlockIdx, 2))
+           else
+             Nil) ++
+            (if (v < 2)
+               Seq((ThreadIdx, 1), (BlockIdx, 1))
+             else
+               Nil)
+        case _ => Nil
+      }
+
+    e match {
+      case Eq(l, r) => ofDim(l, r) ++ ofDim(r, l)
+      case AmbiguousEq(l, r, _, _) => ofDim(l, r) ++ ofDim(r, l)
+      case And(l, r) => dimsOfSize1Expr(l) ++ dimsOfSize1Expr(r)
+      case _ => Nil
+    }
+  }
+
+  private def dimsOfSize1(
+      contract: ApplicableContract[Pre]
+  ): Seq[(IdxKind, Int)] = {
+    val UnitAccountedPredicate(requires: Expr[Pre]) = contract.requires
+    (unfoldStar(requires) ++ unfoldStar(contract.contextEverywhere))
+      .flatMap(dimsOfSize1Expr).distinct
+  }
+
+  private def constantVars(
+      constants: Seq[(IdxKind, Int)]
+  ): ListMap[(IdxKind, Int), Variable[Post]] = {
+    var result = ListMap(constants.map { case k @ (kind, d) =>
+      k -> new Variable[Post](TInt())(IndexVariableOrigin(kind, d))
+    }: _*)
+    // Always keep the x var, if all variables in the block/grid are constant
+    for (kind <- Seq(ThreadIdx, BlockIdx)) {
+      if ((0 until 3).forall(d => result.contains((kind, d))))
+        result = result.removed((kind, 0))
+    }
+    result
+  }
+
+  private def isConstant(kind: IdxKind, d: Int): Boolean =
+    constantDims.top.contains((kind, d))
+
+  private def checkDim(d: Int, o: Origin): Int =
+    if (d < 0 || d > 2)
+      throw WrongGPUDimension(o)
+    else
+      d
+
+  private def threadIdx(d: Int)(implicit o: Origin): Expr[Post] = {
+    checkDim(d, o)
+    constantDims.top.get((ThreadIdx, d)).getOrElse(currentThreadIdx.top(d)).get
+  }
+
+  private def blockIdx(d: Int)(implicit o: Origin): Expr[Post] = {
+    checkDim(d, o)
+    constantDims.top.get((BlockIdx, d)).getOrElse(currentBlockIdx.top(d)).get
+  }
+
+  private def blockDim(d: Int)(implicit o: Origin): Expr[Post] =
+    currentBlockDim.top(checkDim(d, o)).get
+
+  private def gridDim(d: Int)(implicit o: Origin): Expr[Post] =
+    currentGridDim.top(checkDim(d, o)).get
+
+  private def globalId(d: Int)(implicit o: Origin): Expr[Post] =
+    blockIdx(d) * blockDim(d) + threadIdx(d)
+
+  private def globalSize(d: Int)(implicit o: Origin): Expr[Post] =
+    blockDim(d) * gridDim(d)
+
+  /** get_local_id(0) + get_local_id(1)*get_local_size(0) +
+    * get_local_id(2)*get_local_size(1)*get_local_size(0)
+    */
+  private def localLinearId(implicit o: Origin): Expr[Post] = {
+    var base = threadIdx(0)
+    if (!isConstant(ThreadIdx, 1)) { base = base + blockDim(0) * threadIdx(1) }
+    if (!isConstant(ThreadIdx, 2)) {
+      if (!isConstant(ThreadIdx, 1)) {
+        base = base + blockDim(0) * blockDim(1) * threadIdx(2)
+      } else { base = base + blockDim(0) * threadIdx(2) }
+    }
+    base
+  }
+
+  /** get_global_id(0) + get_global_id(1)*get_global_size(0) +
+    * get_global_id(2)*get_global_size(1)*get_global_size(0). We assume the
+    * global offset is 0.
+    */
+  private def globalLinearId(implicit o: Origin): Expr[Post] = {
+    def bothConstant(d: Int): Boolean =
+      isConstant(ThreadIdx, d) && isConstant(BlockIdx, d)
+    var base = globalId(0)
+    if (!bothConstant(1)) { base = base + globalSize(0) * globalId(1) }
+    if (!bothConstant(2)) {
+      if (!bothConstant(1)) {
+        base = base + globalSize(1) * globalSize(0) * globalId(2)
+      } else { base = base + globalSize(0) * globalId(2) }
+    }
+    base
+  }
+
+  /** Quantifies `e` over all threads of `idx` in `dim`, leaving out the
+    * dimensions that are constant.
+    */
+  private def all(
+      blame: Blame[ReceiverNotInjective]
+  )(idx: Vec, dim: Vec, e: Expr[Post]): Expr[Post] =
+    foldStar(unfoldStar(e).map(allOneExpr(blame)(idx, dim, _)))(e.o)
+
+  private def allOneExpr(
+      blame: Blame[ReceiverNotInjective]
+  )(idx: Vec, dim: Vec, e: Expr[Post]): Expr[Post] = {
+    implicit val o: Origin = e.o
+
+    val vars: Set[Variable[Post]] = e.collect { case Local(Ref(v)) => v }.toSet
+    val nonConstant = (0 until 3).filterNot(d => isConstant(idx.kind, d))
+      .map(d => (idx(d), dim(d)))
+
+    val (filteredIdx, otherIdx) = nonConstant.partition { case (i, _) =>
+      vars.contains(i)
+    }
+    // Substitute all constant values (except threadIdx.x and blockIdx.x if all threads/blocks are constant)
+    val sub = Substitute[Post](
+      constantDims.top.values.map(v => (v.get: Expr[Post], const[Post](0)))
+        .toMap
+    )
+    val eSub = sub.dispatch(e)
+
+    val (prevBindings, b, prevBlame) =
+      eSub match {
+        case s @ Starall(bindings, Nil, b) => (bindings, b, Some(s.blame))
+        case Forall(bindings, Nil, b) => (bindings, b, None)
+        case b => (Seq(), b, None)
+      }
+
+    val body =
+      b.t match {
+        case TResource() =>
+          otherIdx.map { case (_, range) => range }
+            .foldLeft(b)((newE, scaleFactor) =>
+              Scale(scaleFactor.get, newE)(PanicBlame("Framed positive"))
+            )
+        case _ => b
+      }
+    if (filteredIdx.isEmpty) {
+      if (prevBindings.isEmpty)
+        body
+      else {
+        prevBlame match {
+          case Some(oldBlame) => Starall(prevBindings, Nil, body)(oldBlame)
+          case None => Forall(prevBindings, Nil, body)
+        }
+      }
+    } else {
+      Starall(
+        filteredIdx.map { case (v, _) => v } ++ prevBindings,
+        Nil,
+        Implies(
+          foldAnd(filteredIdx.map { case (idx, dim) =>
+            const[Post](0) <= idx.get && idx.get < dim.get
+          }),
+          body,
+        ),
+      )(blame)
+    }
+  }
+
+  private def allThreadsInBlock(
+      blame: Blame[ReceiverNotInjective]
+  )(e: Expr[Pre]): Expr[Post] = {
+    val thread = new Vec(ThreadIdx)
+    currentThreadIdx.having(thread) {
+      all(blame)(thread, currentBlockDim.top, dispatch(e))
+    }
+  }
+
+  private def allThreadsInGrid(
+      blame: Blame[ReceiverNotInjective]
+  )(e: Expr[Pre]): Expr[Post] = {
+    val block = new Vec(BlockIdx)
+    currentBlockIdx.having(block) {
+      all(blame)(block, currentGridDim.top, allThreadsInBlock(blame)(e))
+    }
+  }
+
+  private def dispatchRequires(e: Expr[Pre]): Expr[Post] = {
+    val old = inRequiresOfKernel
+    inRequiresOfKernel = true
+    try { dispatch(e) }
+    finally { inRequiresOfKernel = old }
+  }
+
+  override def dispatch(decl: Declaration[Pre]): Unit =
+    decl match {
+      case kernel: GpuKernel[Pre] =>
+        globalDeclarations.succeed(kernel, encodeKernel(kernel))
+      case other => allScopes.anySucceed(other, other.rewriteDefault())
+    }
+
+  private def declareSharedMemory(
+      kernel: GpuKernel[Pre]
+  ): (Seq[Variable[Post]], Seq[Variable[Post]], Seq[Statement[Post]]) = {
+    var sizes: Seq[Variable[Post]] = Nil
+    var decls: Seq[Variable[Post]] = Nil
+    var inits: Seq[Statement[Post]] = Nil
+    kernel.sharedMemory.foreach { mem =>
+      implicit val o: Origin = mem.o
+      val v = variables.collect { dispatch(mem.variable) }._1.head
+      decls :+= v
+      mem match {
+        case GpuDynamicSharedMemory(pre) =>
+          val size =
+            new Variable[Post](TInt())(
+              pre.o
+                .where(name = s"${pre.o.getPreferredNameOrElse().snake}_size")
+            )
+          dynamicSharedSize(pre) = size
+          sizes :+= size
+          inits :+= assignLocal(
+            v.get,
+            NewNonNullPointer[Post](v.t.asPointer.get.element, size.get, None)(
+              PanicBlame("Shared memory sizes cannot be negative.")
+            ),
+          )
+        case GpuStaticSharedMemory(_, init) =>
+          inits :+= assignLocal(v.get, dispatch(init))
+      }
+    }
+    (sizes, decls, inits)
+  }
+
+  private def encodeKernel(kernel: GpuKernel[Pre]): Procedure[Post] = {
+    implicit val o: Origin = kernel.o
+    val contract = kernel.contract
+    val blockDimVec = new Vec(BlockDim)
+    val gridDimVec = new Vec(GridDim)
+    val constants = constantVars(dimsOfSize1(contract))
+    val noShared = hasNoSharedMemNames(kernel) _
+
+    currentKernel.having(kernel) {
+      constantDims.having(constants) {
+        currentBlockDim.having(blockDimVec) {
+          currentGridDim.having(gridDimVec) {
+            val args = variables.collect { kernel.params.foreach(dispatch) }._1
+            val newGivenArgs = variables.dispatch(contract.givenArgs)
+            val newYieldsArgs = variables.dispatch(contract.yieldsArgs)
+            val (sharedSizes, sharedDecls, sharedInits) =
+              variables.collect { declareSharedMemory(kernel) }._2
+
+            val newArgs =
+              blockDimVec.vars ++ gridDimVec.vars ++ args ++ sharedSizes
+            // We add the requirement that a GPU kernel must always have threads (non zero block or grid dimensions)
+            val nonZeroThreads: Expr[Post] = foldStar(
+              (blockDimVec.vars ++ gridDimVec.vars)
+                .map(v => const[Post](0) < v.get)
+            )
+            val UnitAccountedPredicate(contractRequires: Expr[Pre]) =
+              contract.requires
+            val UnitAccountedPredicate(contractEnsures: Expr[Pre]) =
+              contract.ensures
+
+            val parBody = kernel.body.map(impl =>
+              encodeBody(
+                kernel,
+                impl,
+                contractRequires,
+                contractEnsures,
+                nonZeroThreads,
+                sharedDecls,
+                sharedInits,
+              )(impl.o)
+            )
+
+            val gridContext: Expr[Post] = foldStar(
+              unfoldStar(contract.contextEverywhere).filter(noShared)
+                .map(allThreadsInGrid(KernelNotInjective(kernel)))
+            )
+            // Don't scale kernelInvariants since they are established outside the par block
+            val kernelInvs: Expr[Post] = foldStar(
+              unfoldStar(contract.kernelInvariant).filter(noShared)
+                .map(dispatch)
+            )
+            val requires: Expr[Post] = {
+              val old = inRequiresOfKernel
+              inRequiresOfKernel = true
+              try {
+                foldStar(
+                  Seq(gridContext, nonZeroThreads, kernelInvs) ++
+                    unfoldStar(contractRequires).filter(noShared)
+                      .map(allThreadsInGrid(KernelNotInjective(kernel)))
+                )
+              } finally { inRequiresOfKernel = old }
+            }
+            val ensures: Expr[Post] = foldStar(
+              Seq(gridContext, nonZeroThreads, kernelInvs) ++
+                unfoldStar(contractEnsures).filter(noShared)
+                  .map(allThreadsInGrid(KernelNotInjective(kernel)))
+            )
+
+            new Procedure[Post](
+              returnType = TVoid(),
+              args = newArgs,
+              outArgs = Nil,
+              typeArgs = Nil,
+              body = parBody,
+              contract =
+                ApplicableContract(
+                  UnitAccountedPredicate(requires)(o),
+                  UnitAccountedPredicate(ensures)(o),
+                  // Context everywhere is already passed down in the body
+                  tt,
+                  tt,
+                  contract.signals.map(dispatch),
+                  newGivenArgs,
+                  newYieldsArgs,
+                  contract.decreases.map(dispatch),
+                )(contract.blame)(contract.o),
+            )(KernelProcedureFailure(kernel))(o)
+          }
+        }
+      }
+    }
+  }
+
+  private def encodeBody(
+      kernel: GpuKernel[Pre],
+      impl: Statement[Pre],
+      contractRequires: Expr[Pre],
+      contractEnsures: Expr[Pre],
+      nonZeroThreads: Expr[Post],
+      sharedDecls: Seq[Variable[Post]],
+      sharedInits: Seq[Statement[Post]],
+  )(implicit o: Origin): Statement[Post] = {
+    val contract = kernel.contract
+    val noShared = hasNoSharedMemNames(kernel) _
+    val threadIdxVec = new Vec(ThreadIdx)
+    val blockIdxVec = new Vec(BlockIdx)
+    val gridDecl = new ParBlockDecl[Post]()
+    val blockDecl = new ParBlockDecl[Post]()
+    val invDecl = new ParInvariantDecl[Post]()
+
+    currentThreadIdx.having(threadIdxVec) {
+      currentBlockIdx.having(blockIdxVec) {
+        currentBlock.having(blockDecl) {
+          currentInvariant.having(invDecl) {
+            val contextBlock = foldStar(
+              unfoldStar(contract.contextEverywhere).filter(noShared)
+                .map(allThreadsInBlock(KernelNotInjective(kernel)))
+            )
+
+            def getIters(idxs: Vec, dims: Vec): Seq[IterVariable[Post]] = {
+              var innerIters: Seq[IterVariable[Post]] = (0 until 3)
+                .filterNot(d => isConstant(idxs.kind, d))
+                .map(d => IterVariable(idxs(d), const[Post](0), dims(d).get))
+              // Always have at least the x dimension
+              if (innerIters.isEmpty) {
+                innerIters = Seq(
+                  IterVariable(idxs(0), const[Post](0), dims(0).get)
+                )
+              }
+              innerIters
+            }
+
+            // Substitute all constant values (except threadIdx.x and blockIdx.x if all threads/blocks are constant)
+            val sub = Substitute[Post](
+              constantDims.top.values
+                .map(v => (v.get: Expr[Post], const[Post](0))).toMap
+            )
+
+            val content =
+              if (kernel.extractBody) {
+                def bounds(idxs: Vec, dims: Vec): Expr[Post] =
+                  foldStar(getIters(idxs, dims).map {
+                    case IterVariable(v, from, to) =>
+                      And(LessEq(from, v.get), Less(v.get, to))
+                  })
+                val context = Star(
+                  bounds(threadIdxVec, currentBlockDim.top),
+                  Star(
+                    bounds(blockIdxVec, currentGridDim.top),
+                    Star(
+                      nonZeroThreads,
+                      sub.dispatch(dispatch(contract.contextEverywhere)),
+                    ),
+                  ),
+                )
+                val pre = Star(
+                  context,
+                  sub.dispatch(dispatchRequires(contractRequires)),
+                )
+                val post = Star(
+                  context,
+                  sub.dispatch(dispatch(contractEnsures)),
+                )
+                Extract(
+                  FramedProof(pre, dispatch(impl), post)(
+                    ExtractedGPUBodyContractFail(kernel)
+                  ),
+                  contract.decreases.map(dispatch),
+                )(PanicBlame(
+                  "The decrease clause should fail on the kernel, not the extracted body"
+                ))
+              } else { dispatch(impl) }
+
+            val innerContent = ParStatement(
+              ParBlock(
+                decl = blockDecl,
+                iters = getIters(threadIdxVec, currentBlockDim.top),
+                // Context is already inherited
+                context_everywhere = Star(
+                  nonZeroThreads,
+                  sub.dispatch(dispatch(contract.contextEverywhere)),
+                ),
+                requires = sub.dispatch(dispatch(contractRequires)),
+                ensures = sub.dispatch(dispatch(contractEnsures)),
+                content = content,
+              )(KernelParFailure(kernel))
+            )
+
+            def allInBlock(e: Expr[Pre]): Expr[Post] =
+              allThreadsInBlock(KernelNotInjective(kernel))(e)
+
+            val outerContent = ParStatement[Post](
+              ParBlock(
+                decl = gridDecl,
+                iters = getIters(blockIdxVec, currentGridDim.top),
+                // Context is added to requires and ensures here
+                context_everywhere = tt,
+                requires = Star(
+                  nonZeroThreads,
+                  Star(
+                    contextBlock,
+                    foldStar(
+                      unfoldStar(contractRequires).filter(noShared)
+                        .map(allInBlock)
+                    ),
+                  ),
+                ),
+                ensures = Star(
+                  nonZeroThreads,
+                  Star(
+                    contextBlock,
+                    foldStar(
+                      unfoldStar(contractEnsures).filter(noShared)
+                        .map(allInBlock)
+                    ),
+                  ),
+                ),
+                // Add shared memory initialization before beginning of inner parallel block
+                content = Scope[Post](
+                  sharedDecls,
+                  Block[Post](sharedInits ++ Seq(innerContent)),
+                ),
+              )(KernelParFailure(kernel))
+            )
+
+            val parStmt =
+              ParInvariant(
+                decl = invDecl,
+                inv = dispatch(contract.kernelInvariant),
+                content = outerContent,
+              )(KernelInvFailure(kernel))
+
+            val constants: Seq[Variable[Post]] = constantDims.top.values.toSeq
+            if (constants.nonEmpty) {
+              Scope[Post](
+                constants,
+                Block[Post](
+                  constants.map(c => assignLocal(c.get, const[Post](0))) :+
+                    parStmt
+                ),
+              )
+            } else { parStmt }
+          }
+        }
+      }
+    }
+  }
+
+  private def inKernel(e: Expr[Pre]): Unit =
+    if (currentKernel.isEmpty)
+      throw GpuIndexOutsideKernel(e)
+
+  override def dispatch(stat: Statement[Pre]): Statement[Post] =
+    stat match {
+      case barrier: GpgpuBarrier[Pre] =>
+        implicit val o: Origin = barrier.o
+        ParBarrier[Post](
+          block = currentBlock.top.ref,
+          invs = Nil,
+          requires = dispatch(barrier.requires),
+          ensures = dispatch(barrier.ensures),
+          content = Block(Nil),
+        )(KernelBarrierFailure(barrier))
+      case atomic: GpgpuAtomic[Pre] =>
+        implicit val o: Origin = atomic.o
+        // The ghost code in the with and then blocks is executed atomically,
+        // together with the atomic itself.
+        ParAtomic[Post](
+          Seq(currentInvariant.top.ref),
+          Block(Seq(
+            dispatch(atomic.before),
+            dispatch(atomic.impl),
+            dispatch(atomic.after),
+          )),
+        )(o)
+      case other => other.rewriteDefault()
+    }
+
+  override def dispatch(e: Expr[Pre]): Expr[Post] = {
+    implicit val o: Origin = e.o
+    e match {
+      case GpuThreadIdx(d, _) => inKernel(e); threadIdx(d)
+      case GpuBlockIdx(d, _) => inKernel(e); blockIdx(d)
+      case GpuBlockDim(d, _) => inKernel(e); blockDim(d)
+      case GpuGridDim(d, _) => inKernel(e); gridDim(d)
+      case GpuWorkDim(_) =>
+        functionInvocation[Post](TrueSatisfiable, workDimFunction.ref)
+      case _: LocalThreadId[Pre] => inKernel(e); localLinearId
+      case _: GlobalThreadId[Pre] => inKernel(e); globalLinearId
+      case GpuLinearId(global, _) =>
+        inKernel(e)
+        if (global)
+          globalLinearId
+        else
+          localLinearId
+      case size @ GpuSharedMemSize(Ref(v), _) =>
+        if (dynamicSharedSize.contains(v))
+          dynamicSharedSize(v).get
+        else
+          throw NotDynamicSharedMem(size)
+      case old: Old[Pre] if inRequiresOfKernel => dispatch(old.expr)
+      case launch: GpuKernelLaunch[Pre] =>
+        val kernel = launch.kernel.decl
+        val dynamicShared = kernel.sharedMemory.collect {
+          case d: GpuDynamicSharedMemory[Pre] => d
+        }
+        if (dynamicShared.size != launch.sharedSizes.size)
+          throw KernelLaunchSharedMemoryUnsupported(launch)
+        ProcedureInvocation[Post](
+          succ(kernel),
+          (launch.blockDims ++ launch.gridDims ++ launch.args ++
+            launch.sharedSizes).map(dispatch),
+          Nil,
+          Nil,
+          launch.givenArgs.map { case (Ref(v), e) => (succ(v), dispatch(e)) },
+          launch.yields.map { case (e, Ref(v)) => (dispatch(e), succ(v)) },
+        )(launch.blame)
+      case other => other.rewriteDefault()
+    }
+  }
+}
