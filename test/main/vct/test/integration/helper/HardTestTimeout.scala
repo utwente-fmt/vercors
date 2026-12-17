@@ -77,6 +77,13 @@ object HardTestTimeout {
       val cancel = lock.synchronized { finished = true; !expired }
       returned.countDown()
       if (cancel) watchdog.interrupt()
+      // Wait for watchdog thread to finish so it can never accidentally kill the next test
+      var interrupted = false
+      while (watchdog.isAlive) {
+        try watchdog.join()
+        catch { case _: InterruptedException => interrupted = true }
+      }
+      if (interrupted) testThread.interrupt()
     }
     if (lock.synchronized(expired)) {
       val message = s"Test exceeded $span deadline: $description"
