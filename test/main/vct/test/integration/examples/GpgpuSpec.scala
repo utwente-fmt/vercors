@@ -357,9 +357,9 @@ int main() {
 }
 """
 
-  // vercors-only (both): nvcc does not know which memory a parameter is for
   vercors should error withCode "wrongMemoryKind" in "Device pointer passed to a parameter that is not device" cuda
 """
+// vercors-only: nvcc does not know which memory a parameter is for
 #include <cuda_runtime.h>
 
 //@ context p != NULL ** \pointer_length(p) == 4 ** Perm(p[0], write);
@@ -378,6 +378,7 @@ int main() {
 
   vercors should error withCode "wrongMemoryKind" in "Host pointer passed to a device parameter" cuda
 """
+// vercors-only: nvcc does not know which memory a parameter is for
 #include <cuda_runtime.h>
 #include <stdlib.h>
 
