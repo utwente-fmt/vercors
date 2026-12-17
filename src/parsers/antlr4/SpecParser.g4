@@ -463,7 +463,8 @@ valEmbedStatementBlock
  | startSpec valExtractPrefix? 'frame' valContractClause* valFrameStart langStatement* startSpec '}' endSpec
  ;
 
-valExtractPrefix: 'extract' '<' valDecreases '>'
+// extract(decreases [measure]) also proves that the extracted part terminates
+valExtractPrefix: 'extract' '(' valDecreases ')'
                 | 'extract';
 
 // The contract of a frame can also be in separate comments before its `{`
