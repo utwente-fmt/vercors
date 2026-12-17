@@ -905,8 +905,7 @@ case class PVLToCol[G](
   ): T = {
     val result = f(collector)
     collector.nodes.headOption match {
-      case Some(node) =>
-        fail(node, "This specification clause may not occur here")
+      case Some(node) => fail(node, unusedClauseMessage(collector))
       case None => result
     }
   }
@@ -976,6 +975,13 @@ case class PVLToCol[G](
   ): Unit =
     contract match {
       case ValEmbedContract0(blocks) => blocks.foreach(convert(_, collector))
+      // Only GPU kernels can use extract_body; elsewhere it is reported as
+      // an unused clause
+      case ValEmbedContract1(_, _, clauses, _, blocks) =>
+        clauses.foreach(convert(_, collector))
+        blocks.foreach(convert(_, collector))
+        collector.extract_gpu_body +=
+          ((contract, CExtractGPUKernelBody()(OriginProvider(contract))))
     }
 
   def convert(

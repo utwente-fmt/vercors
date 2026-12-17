@@ -123,6 +123,8 @@ abstract class ToCol[G](
         given,
         yields,
         loop_invariant,
+        lock_invariant,
+        extract_gpu_body,
       ).flatMap(_.map(_._1))
   }
 
@@ -224,6 +226,15 @@ abstract class ToCol[G](
       case Some(node) => fail(node, format)
       case None => // do nothing
     }
+
+  /** The message for a contract clause that the construct it is attached to
+    * does not use.
+    */
+  def unusedClauseMessage(collector: ContractCollector[_]): String =
+    if (collector.extract_gpu_body.nonEmpty)
+      "`extract_body` can only be used in the contract of a GPU kernel. To verify a loop or a block separately, use `extract`."
+    else
+      "This specification clause may not occur here"
 
   def fail(tree: ParserRuleContext, message: String): Nothing = {
     throw ParseError(origin(tree), message)

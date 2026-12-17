@@ -3,6 +3,22 @@ package vct.test.integration.examples
 import vct.test.integration.helper.VercorsSpec
 
 class CSpec extends VercorsSpec {
+  // extract_body is only for GPU kernels; before a loop it used to be ignored
+  vercors should error withCode "parseError" in "extract_body before a loop" c
+"""
+/*@ context a != NULL;
+    context Perm(a[0], write);*/
+void f(int* a) {
+
+  int j = 0;
+  /*@ extract_body
+   loop_invariant Perm(a[0], write); */
+  while (j < 4) {
+    a[0] = a[0] + 1;
+  }
+}
+"""
+
   // Contract clauses after extract belong to the loop that follows
   vercors should verify using silicon in "Extract with the loop invariant in the same comment" c
 """

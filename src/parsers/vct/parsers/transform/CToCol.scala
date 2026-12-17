@@ -1073,8 +1073,7 @@ case class CToCol[G](
   ): T = {
     val result = f(collector)
     collector.nodes.headOption match {
-      case Some(node) =>
-        fail(node, "This specification clause may not occur here")
+      case Some(node) => fail(node, unusedClauseMessage(collector))
       case None => result
     }
   }

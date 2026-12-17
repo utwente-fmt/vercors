@@ -34,7 +34,7 @@ case object EncodeExtract extends RewriterBuilder {
     override def code: String = "extractUsesOld"
     override def text: String =
       old.o.messageInContext(
-        "The contract of an extracted part (e.g. the invariant of an extracted loop) cannot use \\old: the extracted part only knows its own contract. Store the old value in a ghost variable before the extracted part instead."
+        "The precondition of an extracted part (e.g. the invariant of an extracted loop) cannot use \\old: the extracted part only knows its own contract. Store the old value in a ghost variable before the extracted part instead."
       )
   }
 
@@ -131,9 +131,11 @@ case class EncodeExtract[Pre <: Generation]() extends Rewriter[Pre] {
     body.collectFirst { case ret: Return[Pre] => ret }
       .foreach(ret => throw ExtractMayNotReturn(region, ret))
 
-    (requires +: ensures +: Nil).foreach(_.collectFirst { case old: Old[Pre] =>
-      old
-    }.foreach(old => throw ExtractUsesOld(old)))
+    // \old in the precondition of the extracted part (e.g. in the invariant of
+    // an extracted loop) cannot refer to anything. In its postcondition it
+    // refers to the state at the start of the extracted part.
+    requires.collectFirst { case old: Old[Pre] => old }
+      .foreach(old => throw ExtractUsesOld(old))
 
     val jumps = body.collect {
       case s @ Goto(Ref(label)) => label -> s
