@@ -3843,7 +3843,35 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val ref = RefCPPLocalDeclaration(decl, 0)
     cudaSharedMem += ref
     implicit val o: Origin = init.o.where(name = name)
+    // T s[n][m]: a multi-dimensional array, as in the C frontend
+    def dims(t: Type[Pre]): (Type[Pre], Seq[Option[Expr[Pre]]]) =
+      t match {
+        case CPPTArray(size, inner) =>
+          val (element, rest) = dims(inner)
+          (element, size +: rest)
+        case other => (other, Nil)
+      }
     decl.decl.specs.collectFirst { case CPPSpecificationType(t) => t } match {
+      case Some(cta @ CPPTArray(_, _))
+          if dims(cta)._2.size > 1 && !extern &&
+            dims(cta)._2.forall(_.isDefined) =>
+        val (element, sizes) = dims(cta)
+        val elementType = rw.dispatch(element)
+        val v =
+          new Variable[Post](TNonNullPointerArray(
+            elementType,
+            sizes.map(s => Some(rw.dispatch(s.get))),
+            None,
+          ))
+        cppNameSuccessor(ref) = v
+        GpuStaticSharedMemory(
+          v,
+          NewPointerArray[Post](
+            elementType,
+            sizes.map(s => rw.dispatch(s.get)),
+            None,
+          )(cta.blame),
+        )
       case Some(cta @ CPPTArray(size, inner)) =>
         val elementType = rw.dispatch(inner)
         val v = new Variable[Post](TNonNullPointer(elementType, None))
