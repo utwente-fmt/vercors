@@ -183,6 +183,28 @@ int main() {
 }
 """
 
+  // A barrier in a 2D kernel that hands out more permission than the threads of
+  // the block have: TILE threads each get 1\8 of a column element of Bs
+  vercors should fail withCode "inconsistent:perm" using silicon in "Barrier that hands out too much permission in 2D" cuda
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 2;
+  context blockDim.x == 16 && blockDim.y == 16 && gridDim.x == 1 && gridDim.y == 1;
+  requires Perm({:Bs[threadIdx.y * 16 + threadIdx.x]:}, write);
+@*/
+__global__ void k() {
+  __shared__ float Bs[256];
+  Bs[threadIdx.y * 16 + threadIdx.x] = 0;
+  /*@
+    requires Perm({:Bs[threadIdx.y * 16 + threadIdx.x]:}, write);
+    ensures (\forall* int k; 0 <= k && k < 16; Perm({:Bs[k * 16 + threadIdx.x]:}, 1\8));
+  @*/
+  __syncthreads();
+}
+"""
+
   // Other preprocessor directives used to be taken for line markers
   vercors should verify using silicon in "Loop with pragma unroll" cuda
 """

@@ -411,13 +411,18 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
           ) =>
         implicit val o: Origin = barrier.o
         val block = blockDecl(decl)
+        // A barrier is only reached by a thread of the block, so the block is
+        // not empty. A part of the contract that does not depend on all thread
+        // variables is therefore scaled by the size of the others, instead of
+        // being quantified over them: e.g. every thread receiving
+        // Perm(s[0], 1\n), or in 2D a thread receiving a row of a tile.
         IndetBranch[Post](Seq(
           // Prove the barrier for all threads (and inhale false)
           Block(Seq(
             FramedProof(
               pre = tt,
               body = Block(Seq(
-                Inhale(quantify(block, requires, false)),
+                Inhale(quantify(block, requires, nonEmpty = true)),
                 Block(suspendedInvariants.map { case Ref(decl) =>
                   Inhale(dispatch(invDecl(decl)))
                 }),
@@ -428,7 +433,7 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
                   )
                 }),
               )),
-              post = quantify(block, ensures, false),
+              post = quantify(block, ensures, nonEmpty = true),
             )(ParBarrierProofFailed(barrier)),
             Inhale(ff),
           )),

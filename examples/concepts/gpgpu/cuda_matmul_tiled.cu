@@ -13,13 +13,8 @@
 // usual CUDA matrix multiplication sample, without templates. Verified: memory
 // safety and data race freedom, including the shared tiles.
 //
-// After the first barrier every thread may read the whole tile: it gets
-// 1\(TILE * TILE) of every element, which adds up to 1 for the TILE * TILE
-// threads of a block. (Giving each thread only its row of As and column of Bs
-// is not injective over the threads, which the barrier encoding cannot handle
-// yet.) The barrier contracts have no explicit triggers: the encoding
-// quantifies them over the threads, so a trigger would have to mention
-// threadIdx.
+// After the first barrier each thread may read its row of As and its column of
+// Bs: 1\TILE of each element, as TILE threads read it.
 /*@
   kernel_dim 2;
   context blockDim.x == TILE() && blockDim.y == TILE() && gridDim.x == N() / TILE() && gridDim.y == N() / TILE();
@@ -53,21 +48,21 @@ __global__ void matMulTiled(const float *A, const float *B, float *C, int n) {
 
     /*@
       requires Perm({:As[threadIdx.y * TILE() + threadIdx.x]:}, write) ** Perm({:2:Bs[threadIdx.y * TILE() + threadIdx.x]:}, write);
-      ensures (\forall* int i; 0 <= i && i < TILE() * TILE(); Perm(As[i], 1\(TILE() * TILE())) ** Perm(Bs[i], 1\(TILE() * TILE())));
+      ensures (\forall* int k; 0 <= k && k < TILE(); Perm({:As[threadIdx.y * TILE() + k]:}, 1\TILE())) ** (\forall* int k; 0 <= k && k < TILE(); Perm({:Bs[k * TILE() + threadIdx.x]:}, 1\TILE()));
     @*/
     __syncthreads();
 
     /*@
       loop_invariant 0 <= k && k <= TILE();
       loop_invariant tx == threadIdx.x && ty == threadIdx.y;
-      loop_invariant (\forall* int i; 0 <= i && i < TILE() * TILE(); Perm({:As[i]:}, 1\(TILE() * TILE())) ** Perm({:2:Bs[i]:}, 1\(TILE() * TILE())));
+      loop_invariant (\forall* int k; 0 <= k && k < TILE(); Perm({:As[ty * TILE() + k]:}, 1\TILE())) ** (\forall* int k; 0 <= k && k < TILE(); Perm({:Bs[k * TILE() + tx]:}, 1\TILE()));
     @*/
     for (int k = 0; k < TILE; k++) {
       sum = sum + As[ty * TILE + k] * Bs[k * TILE + tx];
     }
 
     /*@
-      requires (\forall* int i; 0 <= i && i < TILE() * TILE(); Perm(As[i], 1\(TILE() * TILE())) ** Perm(Bs[i], 1\(TILE() * TILE())));
+      requires (\forall* int k; 0 <= k && k < TILE(); Perm({:As[threadIdx.y * TILE() + k]:}, 1\TILE())) ** (\forall* int k; 0 <= k && k < TILE(); Perm({:Bs[k * TILE() + threadIdx.x]:}, 1\TILE()));
       ensures Perm({:As[threadIdx.y * TILE() + threadIdx.x]:}, write) ** Perm({:2:Bs[threadIdx.y * TILE() + threadIdx.x]:}, write);
     @*/
     __syncthreads();
