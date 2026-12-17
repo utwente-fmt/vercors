@@ -140,7 +140,7 @@ int test12() {
 int test13() {
     // You can add decreases clauses to let VerCors proof that the extracted loop/frame terminates
     int x = 2;
-    extract decreases
+    extract(decreases)
      loop_invariant 0 <= i && i<=10;
      loop_invariant x == 2+i;
      decreases 10-i;
@@ -175,7 +175,7 @@ int test14(int p) {
     int res;
     if(p == 0) return 0;
     [/expect extractDecreasesFailedClause]
-    extract decreases p frame
+    extract(decreases p) frame
     requires p > 0;
     {
         res = test14(p-1);
@@ -192,7 +192,7 @@ int test14(int p) {
     int res;
     if(p == 0) return 0;
 
-    extract decreases p, 0 frame
+    extract(decreases p, 0) frame
     requires p > 0;
     {
         res = test14(p-1);
