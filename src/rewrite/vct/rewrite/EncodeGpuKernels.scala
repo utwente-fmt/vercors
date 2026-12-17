@@ -465,9 +465,21 @@ case class EncodeGpuKernels[Pre <: Generation]()
       case other => allScopes.anySucceed(other, other.rewriteDefault())
     }
 
+  /** Facts about the shared memory of the kernel being encoded (its length),
+    * which an extracted body cannot see from the allocation.
+    */
+  private var sharedMemoryFacts: Seq[Expr[Post]] = Nil
+
   private def declareSharedMemory(
       kernel: GpuKernel[Pre]
   ): (Seq[Variable[Post]], Seq[Variable[Post]], Seq[Statement[Post]]) = {
+    sharedMemoryFacts = Nil
+    def lengthIs(v: Variable[Post], size: Expr[Post])(
+        implicit o: Origin
+    ): Unit =
+      sharedMemoryFacts :+= PointerLength[Post](v.get)(PanicBlame(
+        "Shared memory is allocated, so it is not null."
+      )) === size
     var sizes: Seq[Variable[Post]] = Nil
     var decls: Seq[Variable[Post]] = Nil
     var inits: Seq[Statement[Post]] = Nil
@@ -484,6 +496,7 @@ case class EncodeGpuKernels[Pre <: Generation]()
             )
           dynamicSharedSize(pre) = size
           sizes :+= size
+          lengthIs(v, size.get)
           inits :+= assignLocal(
             v.get,
             NewNonNullPointer[Post](v.t.asPointer.get.element, size.get, None)(
@@ -491,7 +504,13 @@ case class EncodeGpuKernels[Pre <: Generation]()
             ),
           )
         case GpuStaticSharedMemory(_, init) =>
-          inits :+= assignLocal(v.get, dispatch(init))
+          val alloc = dispatch(init)
+          alloc match {
+            case NewNonNullPointer(_, size, _) => lengthIs(v, size)
+            case NewPointerArray(_, Seq(size), _) => lengthIs(v, size)
+            case _ =>
+          }
+          inits :+= assignLocal(v.get, alloc)
       }
     }
     (sizes, decls, inits)
@@ -669,7 +688,10 @@ case class EncodeGpuKernels[Pre <: Generation]()
                     bounds(blockIdxVec, currentGridDim.top),
                     Star(
                       nonZeroThreads,
-                      sub.dispatch(dispatch(contract.contextEverywhere)),
+                      Star(
+                        foldStar(sharedMemoryFacts),
+                        sub.dispatch(dispatch(contract.contextEverywhere)),
+                      ),
                     ),
                   ),
                 )

@@ -160,6 +160,22 @@ case object CPP {
       specs: Seq[CPPDeclarationSpecifier[G]],
       context: Option[Node[G]] = None,
   ): Type[G] =
+    specs.collectFirst { case u: CPPUnique[G] => u } match {
+      case Some(u) =>
+        TUnique(
+          getBaseTypeFromSpecs(
+            specs.filterNot(_.isInstanceOf[CPPUnique[G]]),
+            context,
+          ),
+          u.i,
+        )(u.o)
+      case None => getUnqualifiedTypeFromSpecs(specs, context)
+    }
+
+  private def getUnqualifiedTypeFromSpecs[G](
+      specs: Seq[CPPDeclarationSpecifier[G]],
+      context: Option[Node[G]],
+  ): Type[G] =
     specs.collect { case spec: CPPTypeSpecifier[G] => spec } match {
       case Seq(CPPVoid()) => TVoid()
       case Seq(CPPChar()) => TChar()

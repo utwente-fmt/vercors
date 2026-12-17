@@ -71,6 +71,15 @@ case object LangCPPToCol {
       )
   }
 
+  case class CudaExtractBodyOnNonKernel(e: CPPGpuExtractBody[_])
+      extends UserError {
+    override def code: String = "extractBodyOnNonKernel"
+    override def text: String =
+      e.o.messageInContext(
+        "`extract_body` can only be used in the contract of a GPU kernel."
+      )
+  }
+
   case class CudaKernelNotVoid(func: CPPFunctionDefinition[_])
       extends UserError {
     override def code: String = "kernelNotVoid"
@@ -1101,6 +1110,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case None =>
         func.specs.collectFirst { case d: CPPGpuKernelDim[Pre] =>
           throw CudaKernelDimOnNonKernel(d)
+        }
+        func.specs.collectFirst { case e: CPPGpuExtractBody[Pre] =>
+          throw CudaExtractBodyOnNonKernel(e)
         }
     }
     func.drop()
@@ -3249,11 +3261,32 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val dstP = stripCasts(dst)
     val srcP = stripCasts(src)
     val element = pointerElement(dstP, throw CudaUnsupportedRuntimeCall(inv))
+    val srcElement = pointerElement(srcP, throw CudaUnsupportedRuntimeCall(inv))
     val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
-    val helper = cudaMemcpyHelpers.getOrElse(
-      CPP.unwrappedType(element),
-      throw CudaUnsupportedRuntimeCall(inv),
+    if (!sameType(element, srcElement))
+      throw CudaUnsupportedRuntimeCall(inv)
+    if (
+      element != withoutUnique(element) ||
+      srcElement != withoutUnique(srcElement)
     )
+      return With(
+        Eval(
+          ProcedureInvocation[Post](
+            uniqueMemcpy(
+              rw.dispatch(CPP.unwrappedType(dstP.t)),
+              rw.dispatch(CPP.unwrappedType(srcP.t)),
+            ).ref,
+            Seq(rw.dispatch(dstP), rw.dispatch(srcP), n),
+            Nil,
+            Nil,
+            Nil,
+            Nil,
+          )(inv.blame)
+        ),
+        c_const[Post](0),
+      )
+    val helper = cudaMemcpyHelpers
+      .getOrElse(withoutUnique(element), throw CudaUnsupportedRuntimeCall(inv))
     With(
       Eval(
         ProcedureInvocation[Post](
@@ -3269,8 +3302,94 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     )
   }
 
+  private val uniqueMemcpys
+      : mutable.Map[(Type[Post], Type[Post]), Procedure[Post]] = mutable.Map()
+
+  /** A copy between pointers of which one has a `unique<i>` element type. The
+    * helpers in cuda_runtime.h cannot be used for those: their two pointer
+    * parameters have the same type, while here they differ in their unique. So
+    * a procedure with the same contract is made for each pair of types.
+    */
+  private def uniqueMemcpy(dstT: Type[Post], srcT: Type[Post])(
+      implicit o: Origin
+  ): Procedure[Post] =
+    uniqueMemcpys.getOrElseUpdate(
+      (dstT, srcT), {
+        val po = o.where(name = "__vercors_cuda_memcpy_unique")
+        val dst = new Variable[Post](dstT)(o.where(name = "dst"))
+        val src = new Variable[Post](srcT)(o.where(name = "src"))
+        val n = new Variable[Post](TCInt())(o.where(name = "n"))
+        val panic = PanicBlame("The contract of the copy is framed.")
+        def at(p: Variable[Post], i: Variable[Post]): Expr[Post] =
+          PointerSubscript[Post](p.get, i.get)(panic)
+        def all(
+            body: Variable[Post] => Expr[Post],
+            trigger: Variable[Post] => Expr[Post],
+        ): Expr[Post] = {
+          val i = new Variable[Post](TCInt())(o.where(name = "i"))
+          Starall[Post](
+            Seq(i),
+            Seq(Seq(trigger(i))),
+            (const[Post](0) <= i.get && i.get < n.get) ==> body(i),
+          )(panic)
+        }
+        def allPure(
+            body: Variable[Post] => Expr[Post],
+            trigger: Variable[Post] => Expr[Post],
+        ): Expr[Post] = {
+          val i = new Variable[Post](TCInt())(o.where(name = "i"))
+          Forall[Post](
+            Seq(i),
+            Seq(Seq(trigger(i))),
+            (const[Post](0) <= i.get && i.get < n.get) ==> body(i),
+          )
+        }
+        val positive = const[Post](0) < n.get
+        val context = foldStar[Post](Seq(
+          positive ==>
+            ((dst.get !== Null[Post]()) && (src.get !== Null[Post]())),
+          positive ==>
+            (PointerLength[Post](dst.get)(panic) >= n.get &&
+              PointerLength[Post](src.get)(panic) >= n.get),
+          all(
+            i => Perm[Post](AmbiguousLocation(at(dst, i)), WritePerm()),
+            i => at(dst, i),
+          ),
+          all(
+            i =>
+              Perm[Post](
+                AmbiguousLocation(at(src, i)),
+                RatDiv[Post](const(1), const(2))(panic),
+              ),
+            i => at(src, i),
+          ),
+        ))
+        rw.globalDeclarations.declare(
+          procedure[Post](
+            blame = PanicBlame("The copy has no body."),
+            contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
+            args = Seq(dst, src, n),
+            requires = UnitAccountedPredicate(
+              (const[Post](0) <= n.get) &* context
+            ),
+            ensures = UnitAccountedPredicate(
+              context &*
+                allPure(i => at(dst, i) === at(src, i), i => at(dst, i))
+            ),
+          )(po)
+        )
+      },
+    )
+
+  /** The type without `unique<i>`, which does not change its size. */
+  private def withoutUnique(t: Type[Pre]): Type[Pre] =
+    CPP.unwrappedType(t) match {
+      case TUnique(inner, _) => withoutUnique(inner)
+      case other => other
+    }
+
   private def sameType(a: Type[Pre], b: Type[Pre]): Boolean =
-    CPP.unwrappedType(a) == CPP.unwrappedType(b)
+    withoutUnique(a) == withoutUnique(b)
 
   private def isInt(t: Type[Pre]): Boolean =
     CPP.unwrappedType(t) match {
@@ -3497,7 +3616,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             sharedMemory = sharedMemory,
             body = Some(rw.dispatch(body)),
             contract = contract,
-            extractBody = false,
+            extractBody = func.specs
+              .exists(_.isInstanceOf[CPPGpuExtractBody[Pre]]),
             kernelDim = kernelDim,
           )(CudaKernelBlame(kernel, func.blame))(namedO)
         }

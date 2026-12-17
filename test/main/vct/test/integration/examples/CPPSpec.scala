@@ -243,6 +243,45 @@ void f(int x) {
 }
 """
 
+  // An extracted loop only knows its loop invariant. The smoke check used to
+  // crash on its (then unsatisfiable) postcondition.
+  vercors should fail withCode "ptrNull" using silicon in "Extracted loop without the facts it needs" cpp
+"""
+//@ context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+//@ requires a[0] == 1;
+void f(int* a) {
+  int sum = 0;
+  //@ extract
+  /*@
+    loop_invariant 0 <= j && j <= 4;
+    loop_invariant Perm(a[0], write);
+    loop_invariant a[0] == 1;
+    loop_invariant sum == j;
+  @*/
+  for (int j = 0; j < 4; j++) {
+    sum = sum + a[0];
+  }
+}
+"""
+
+  vercors should verify using silicon in "Unique pointer types" cpp
+"""
+//@ context x != NULL ** \pointer_length(x) == 1 ** Perm(x[0], write);
+//@ context y != NULL ** \pointer_length(y) == 1 ** Perm(y[0], write);
+void f(/*@ unique<1> @*/ int* x, /*@ unique<2> @*/ int* y) {
+  x[0] = 1;
+  y[0] = 2;
+  //@ assert x[0] == 1;
+}
+"""
+
+  vercors should error withCode "disallowedQualifiedCoercion" in "Assigning between different unique pointer types" cpp
+"""
+void f(/*@ unique<1> @*/ int* x, /*@ unique<2> @*/ int* y) {
+  y = x;
+}
+"""
+
   vercors should fail withCode "memberFunctionOnNull" using silicon in "Calling a member function on a possibly null pointer" cpp
 """
 struct Counter {

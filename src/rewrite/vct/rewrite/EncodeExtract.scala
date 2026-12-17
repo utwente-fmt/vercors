@@ -17,7 +17,8 @@ import vct.col.util.Substitute
 import vct.result.Message
 import vct.result.VerificationError.UserError
 
-case object EncodeExtract extends RewriterBuilder {
+case object EncodeExtract
+    extends RewriterBuilder with com.typesafe.scalalogging.LazyLogging {
   override def key: String = "extract"
   override def desc: String = "Extract contracted nodes into separate methods"
 
@@ -53,6 +54,13 @@ case object EncodeExtract extends RewriterBuilder {
               .blame(ExtractTerminationMeasureFailedNoClause(extract))
         case error: ContextEverywhereFailedInPost =>
           PanicBlame("Extracted method has no context contract").blame(error)
+        // Smoke check: an extracted part only knows its own contract (e.g. the
+        // loop invariant), so this usually means a fact is missing from it.
+        // Report it without failing: the missing fact also causes a real error.
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          logger.warn(extract.o.messageInContext(
+            "The postcondition of this extracted part may be unsatisfiable. An extracted part only knows its own contract (e.g. its loop invariant), which may be missing facts such as `p != NULL` or `\\pointer_length(p) == n`."
+          ))
         case error: SignalsFailed =>
           PanicBlame("Extracted method cannot throw?").blame(error)
         case error: ExceptionNotInSignals =>

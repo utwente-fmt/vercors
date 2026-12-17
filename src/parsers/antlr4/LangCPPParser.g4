@@ -609,7 +609,7 @@ pointerOperatorWithDoubleStar:
 
 cvqualifierseq: cvQualifier+;
 
-cvQualifier: Const | Volatile;
+cvQualifier: Const | Volatile | valEmbedTypeQualifier;
 
 refqualifier: And | AndAnd;
 

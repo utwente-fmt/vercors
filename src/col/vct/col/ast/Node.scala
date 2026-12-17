@@ -3383,6 +3383,12 @@ final case class CPPMemberOf[G](
 final case class CPPGpuKernelDim[G](dim: BigInt)(implicit val o: Origin)
     extends CPPDeclarationSpecifier[G] with CPPGpuKernelDimImpl[G]
 
+/** `extract_body` in the contract of a GPU kernel: its body is verified
+  * separately, for one thread, from its contract.
+  */
+final case class CPPGpuExtractBody[G]()(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPGpuExtractBodyImpl[G]
+
 sealed trait CPPSpecificationModifier[G]
     extends CPPDeclarationSpecifier[G] with CPPSpecificationModifierImpl[G]
 final case class CPPPure[G]()(implicit val o: Origin)
@@ -3429,6 +3435,12 @@ final class CPPClassField[G](
     val declarator: CPPDeclarator[G],
 )(implicit val o: Origin)
     extends Declaration[G] with CPPClassFieldImpl[G]
+
+/** `unique<i>` on a type: pointers to it point into a separate heap, so they
+  * cannot alias pointers of other unique types.
+  */
+final case class CPPUnique[G](i: BigInt)(implicit val o: Origin)
+    extends CPPTypeSpecifier[G] with CPPUniqueImpl[G]
 
 final case class CPPTypedefName[G](
     var nestedName: String,

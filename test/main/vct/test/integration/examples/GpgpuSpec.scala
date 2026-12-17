@@ -205,6 +205,44 @@ __global__ void k() {
 }
 """
 
+  // The extracted body did not know the length of shared memory
+  vercors should verify using silicon in "Extracted kernel body with shared memory" cuda
+"""
+#include <cuda.h>
+
+/*@ extract_body
+  kernel_dim 1;
+  context blockDim.x == 16 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 16;
+  context Perm({:a[threadIdx.x]:}, write);
+  requires Perm({:s[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == threadIdx.x;
+@*/
+__global__ void k(int* a) {
+  __shared__ int s[16];
+  s[threadIdx.x] = threadIdx.x;
+  a[threadIdx.x] = s[threadIdx.x];
+}
+"""
+
+  vercors should verify using silicon in "Kernel with unique pointer parameters" cuda
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 16 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 16;
+  context_everywhere b != NULL && \pointer_length(b) == 16;
+  context Perm({:a[threadIdx.x]:}, 1\2);
+  context Perm({:b[threadIdx.x]:}, write);
+  ensures {:b[threadIdx.x]:} == a[threadIdx.x];
+@*/
+__global__ void copy(/*@ unique<1> @*/ const int* a, /*@ unique<2> @*/ int* b) {
+  b[threadIdx.x] = a[threadIdx.x];
+}
+"""
+
   // Other preprocessor directives used to be taken for line markers
   vercors should verify using silicon in "Loop with pragma unroll" cuda
 """

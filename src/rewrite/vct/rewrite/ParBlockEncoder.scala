@@ -138,14 +138,19 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
           vars
       val nonQuantVars = vars.diff(quantVars)
 
+      // Only resources are scaled: a pure fact that does not depend on a
+      // variable holds for all its values alike.
       val scale =
         (x: Expr[Post]) =>
-          nonQuantVars.foldLeft(x)((body, iter) => {
-            val scale = to(iter) - from(iter)
-            Scale(scale, body)(PanicBlame(
-              "Par block was checked to be non-empty"
-            ))(body.o)
-          })
+          if (x.t != TResource[Post]())
+            x
+          else
+            nonQuantVars.foldLeft(x)((body, iter) => {
+              val scale = to(iter) - from(iter)
+              Scale(scale, body)(PanicBlame(
+                "Par block was checked to be non-empty"
+              ))(body.o)
+            })
 
       if (quantVars.isEmpty)
         scale(dispatch(e))

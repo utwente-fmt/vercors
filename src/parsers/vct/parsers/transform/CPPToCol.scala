@@ -168,7 +168,9 @@ case class CPPToCol[G](
               contract.consumeApplicableContract(blame(funcDef)),
               maybeDeclSpecs.toSeq.flatMap(convert(_)) ++
                 contract.consumeOpt(contract.kernel_dim)
-                  .map(CPPGpuKernelDim[G](_)(OriginProvider(funcDef))),
+                  .map(CPPGpuKernelDim[G](_)(OriginProvider(funcDef))) ++
+                contract.consumeOpt(contract.extract_gpu_body)
+                  .map(_ => CPPGpuExtractBody[G]()(OriginProvider(funcDef))),
               convertedDeclarator,
               convert(body),
             )(blame(funcDef)),
@@ -1003,6 +1005,7 @@ case class CPPToCol[G](
       // const only restricts what the program may write, which the compiler
       // checks; for verification it can be ignored
       case TrailingTypeSpecifier3(CvQualifier0(_)) => Seq()
+      case TrailingTypeSpecifier3(CvQualifier2(qual)) => Seq(convert(qual))
       case TrailingTypeSpecifier3(_) => ??(typeSpec)
     }
 
@@ -1493,6 +1496,20 @@ case class CPPToCol[G](
       case ParametersAndQualifiers0(_, _, _, _, _, _, _) => ??(paramsAndQuals)
     }
 
+  def convert(
+      implicit qual: ValEmbedTypeQualifierContext
+  ): CPPTypeSpecifier[G] =
+    qual match {
+      case ValEmbedTypeQualifier0(_, inner, _) => convert(inner)
+      case ValEmbedTypeQualifier1(inner) => convert(inner)
+    }
+
+  def convert(implicit qual: ValTypeQualifierContext): CPPTypeSpecifier[G] =
+    qual match {
+      case ValUnique(_, _, uniqueId, _) => CPPUnique[G](convert(uniqueId))
+      case ValUniquePointerField(_, _, _, _, _, _) => ??(qual)
+    }
+
   private def isConstOnly(quals: CvqualifierseqContext): Boolean =
     quals match {
       case Cvqualifierseq0(qs) =>
@@ -1729,6 +1746,11 @@ case class CPPToCol[G](
   ): Unit =
     contract match {
       case ValEmbedContract0(blocks) => blocks.foreach(convert(_, collector))
+      case ValEmbedContract1(_, _, clauses, _, blocks) =>
+        clauses.foreach(convert(_, collector))
+        blocks.foreach(convert(_, collector))
+        collector.extract_gpu_body +=
+          ((contract, CExtractGPUKernelBody()(OriginProvider(contract))))
     }
 
   def convert(
