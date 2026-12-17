@@ -582,10 +582,18 @@ case object ResolveReferences extends LazyLogging {
         if (!CPP.isFunctionDeclarator(func.declarator)) {
           throw MissingFunctionParameters(func.declarator)
         }
-        ctx.copy(currentResult = Some(RefCPPFunctionDefinition(func))).declare(
-          CPP.paramsFromDeclarator(func.declarator) ++ scanLabels(func.body) ++
-            func.contract.givenArgs ++ func.contract.yieldsArgs
-        )
+        var res = ctx.copy(currentResult = Some(RefCPPFunctionDefinition(func)))
+          .declare(
+            CPP.paramsFromDeclarator(func.declarator) ++
+              scanLabels(func.body) ++ func.contract.givenArgs ++
+              func.contract.yieldsArgs
+          )
+        // In a member function, the fields of the class are in scope and `this` points to the object
+        CPP.memberOf(func, ctx).foreach { cls =>
+          res = res.copy(currentThis = Some(RefCPPClass(cls)))
+            .declare(CPP.classDefinition(cls).get.members)
+        }
+        res
       case func: CPPGlobalDeclaration[G] =>
         if (func.decl.contract.nonEmpty && func.decl.inits.size > 1) {
           throw MultipleForwardDeclarationContractError(func)

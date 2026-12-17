@@ -130,15 +130,13 @@ unaryExpression:
 	| MinusMinus unaryExpression
 	| unaryOperator unaryExpression
 	| Sizeof unaryExpression
-	| Sizeof (
-		LeftParen theTypeId RightParen
-		| Ellipsis LeftParen clangppIdentifier RightParen
-	)
+	| Sizeof LeftParen theTypeId RightParen
 	| Alignof LeftParen theTypeId RightParen
 	| noExceptExpression
 	| newExpression
 	| deleteExpression
-	| specPrefix unaryExpression;
+	| specPrefix unaryExpression
+	| Sizeof Ellipsis LeftParen clangppIdentifier RightParen;
 
 specPrefix: {specLevel>0}? valPrefix;
 
@@ -289,7 +287,7 @@ constantExpression: conditionalExpression;
 
 // Statements
 statement:
-  attributeSpecifierSeq? statementTwo
+  {!startsWithClassName()}? attributeSpecifierSeq? statementTwo
   | blockDeclaration
 	| labeledStatement;
 
@@ -463,11 +461,9 @@ decltypeSpecifier:
 	Decltype LeftParen (oneOrMoreExpressions | Auto) RightParen;
 
 elaboratedTypeSpecifier:
-	classKey (
-		attributeSpecifierSeq? nestedNameSpecifier? clangppIdentifier
-		| simpleTemplateId
-		| nestedNameSpecifier Template? simpleTemplateId
-	)
+	classKey attributeSpecifierSeq? nestedNameSpecifier? clangppIdentifier
+	| classKey simpleTemplateId
+	| classKey nestedNameSpecifier Template? simpleTemplateId
 	| Enum nestedNameSpecifier? clangppIdentifier;
 
 enumName: clangppIdentifier;
@@ -516,11 +512,9 @@ usingDirective:
 
 asmDefinition: Asm LeftParen StringLiteral RightParen Semi;
 
-linkageSpecification:
-	Extern StringLiteral (
-		LeftBrace declarationseq? RightBrace
-		| declaration
-	);
+linkageSpecification: Extern StringLiteral linkageBody;
+
+linkageBody: LeftBrace declarationseq? RightBrace | declaration;
 
 attributeSpecifierSeq: attributeSpecifier+;
 
@@ -596,7 +590,7 @@ pointerOperatorWithDoubleStar:
 
 cvqualifierseq: cvQualifier+;
 
-cvQualifier: Const | Volatile;
+cvQualifier: Const | Volatile | valEmbedTypeQualifier;
 
 refqualifier: And | AndAnd;
 
@@ -610,7 +604,8 @@ abstractDeclarator:
 	| abstractPackDeclarator;
 
 pointerAbstractDeclarator:
-    pointerOperatorWithDoubleStar* (noPointerAbstractDeclarator | pointerOperatorWithDoubleStar);
+    pointerOperatorWithDoubleStar* noPointerAbstractDeclarator
+    | pointerOperatorWithDoubleStar+;
 
 noPointerAbstractDeclarator:
     (parametersAndQualifiers | LeftParen pointerAbstractDeclarator RightParen) (
@@ -628,7 +623,8 @@ noPointerAbstractPackDeclarator:
 	)*;
 
 parameterDeclarationClause:
-	parameterDeclarationList parameterDeclarationVarargs?;
+	parameterDeclarationList parameterDeclarationVarargs?
+	| Ellipsis;
 
 parameterDeclarationVarargs: Comma? Ellipsis;
 
@@ -675,15 +671,11 @@ bracedInitList:
 className: clangppIdentifier | simpleTemplateId;
 
 classSpecifier:
-	classHead LeftBrace memberSpecification? RightBrace;
+	classHead LeftBrace memberSpecification? RightBrace {collectClassName($ctx);};
 
 classHead:
-	classKey attributeSpecifierSeq? (
-		classHeadName classVirtSpecifier?
-	)? baseClause?
-	| Union attributeSpecifierSeq? (
-		classHeadName classVirtSpecifier?
-	)?;
+	classKey attributeSpecifierSeq? classHeadName? classVirtSpecifier? baseClause?
+	| Union attributeSpecifierSeq? classHeadName? classVirtSpecifier?;
 
 classHeadName: nestedNameSpecifier? className;
 
@@ -691,8 +683,9 @@ classVirtSpecifier: Final;
 
 classKey: Class | Struct;
 
-memberSpecification:
-	(memberdeclaration | accessSpecifier Colon)+;
+memberSpecification: memberSpecificationItem+;
+
+memberSpecificationItem: memberdeclaration | accessSpecifier Colon;
 
 memberdeclaration:
 	attributeSpecifierSeq? declSpecifierSeq? memberDeclaratorList? Semi
@@ -704,11 +697,15 @@ memberdeclaration:
 	| emptyDeclaration;
 
 memberDeclaratorList:
-	memberDeclarator (Comma memberDeclarator)*;
+	memberDeclarator
+	| memberDeclaratorList Comma memberDeclarator;
 
 memberDeclarator:
-	 declarator (virtualSpecifierSeq | { this.IsPureSpecifierAllowed() }? pureSpecifier | { this.IsPureSpecifierAllowed() }? virtualSpecifierSeq pureSpecifier | braceOrEqualInitializer)
-    | declarator
+	declarator
+	| declarator braceOrEqualInitializer
+	| declarator virtualSpecifierSeq
+	| declarator { this.IsPureSpecifierAllowed() }? pureSpecifier
+	| declarator { this.IsPureSpecifierAllowed() }? virtualSpecifierSeq pureSpecifier
     | clangppIdentifier? attributeSpecifierSeq? Colon constantExpression
     ;
 
@@ -753,13 +750,12 @@ conversionDeclarator: pointerOperator conversionDeclarator?;
 constructorInitializer: Colon memInitializerList;
 
 memInitializerList:
-	memInitializer Ellipsis? (Comma memInitializer Ellipsis?)*;
+	memInitializer
+	| memInitializerList Comma memInitializer;
 
 memInitializer:
-	meminitializerid (
-		LeftParen expressionList? RightParen
-		| bracedInitList
-	);
+	meminitializerid LeftParen expressionList? RightParen
+	| meminitializerid bracedInitList;
 
 meminitializerid: classOrDeclType | clangppIdentifier;
 

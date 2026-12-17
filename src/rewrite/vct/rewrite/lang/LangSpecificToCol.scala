@@ -386,6 +386,8 @@ case class LangSpecificToCol[Pre <: Generation](
           case RefLLVMSpecFunction(decl) => Result[Post](anySucc(decl))
         }
 
+      case diz @ AmbiguousThis() if cpp.cppCurrentThis.nonEmpty =>
+        Local[Post](cpp.cppCurrentThis.top.ref)(diz.o)
       case diz @ AmbiguousThis() => currentThis.top
 
       case local: JavaLocal[Pre] => java.local(local)
@@ -422,6 +424,7 @@ case class LangSpecificToCol[Pre <: Generation](
       case shared: SharedMemSize[Pre] => c.sharedSize(shared)
       case kernel: GpgpuCudaKernelInvocation[Pre] =>
         c.cudaKernelInvocation(kernel)
+      case cast: CPPCast[Pre] => cpp.cast(cast)
       case local: LocalThreadId[Pre] => c.cudaLocalThreadId(local)
       case global: GlobalThreadId[Pre] => c.cudaGlobalThreadId(global)
       case cast: CCast[Pre] => c.cast(cast)
@@ -632,6 +635,7 @@ case class LangSpecificToCol[Pre <: Generation](
             t.o
           ) // TODO: Ignore these by just assuming they're integers... or could we do TVoid?
         case t: CPPTArray[Pre] => cpp.arrayType(t)
+        case t: CPPTClass[Pre] => cpp.classType(t)
         case other => super.dispatch(other)
       },
       t.storedBits,

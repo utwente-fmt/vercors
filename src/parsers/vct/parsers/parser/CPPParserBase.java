@@ -1,12 +1,45 @@
 package vct.parsers.parser;
 
 import org.antlr.v4.runtime.*;
+import org.antlr.v4.runtime.tree.ParseTree;
+
+import java.util.HashSet;
+import java.util.Set;
 
 public abstract class CPPParserBase extends Parser
 {
     protected CPPParserBase(TokenStream input)
     {
         super(input);
+    }
+
+    /** Names of the structs and classes defined so far. */
+    private final Set<String> classNames = new HashSet<>();
+
+    /** Records the name of a struct or class once its definition is parsed. */
+    protected void collectClassName(ParserRuleContext classSpecifier) {
+        ParseTree head = classSpecifier.getChild(0);
+        for (int i = 0; i < head.getChildCount(); i++) {
+            ParseTree child = head.getChild(i);
+            if (child.getClass().getSimpleName().startsWith("ClassHeadName")) {
+                ParseTree className = child.getChild(child.getChildCount() - 1);
+                classNames.add(className.getText());
+            }
+        }
+    }
+
+    /**
+     * Whether the next tokens start a declaration of a variable with a class
+     * type, e.g. `P *q;` or `P p;`. Without this, `P *q;` would be parsed as
+     * a multiplication.
+     */
+    protected boolean startsWithClassName() {
+        Token first = getTokenStream().LT(1);
+        if (first == null || !classNames.contains(first.getText())) return false;
+        Token second = getTokenStream().LT(2);
+        if (second == null) return false;
+        String next = second.getText();
+        return !next.equals("::") && !next.equals("(") && !next.equals(".") && !next.equals("=");
     }
 
     protected boolean IsPureSpecifierAllowed()

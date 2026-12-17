@@ -14,7 +14,7 @@ import vct.col.ast.{
   _,
 }
 import vct.col.origin._
-import vct.col.ref.Ref
+import vct.col.ref.{LazyRef, Ref}
 import vct.col.resolve.NotApplicable
 import vct.col.resolve.ctx._
 import vct.col.resolve.lang.CPP
@@ -29,6 +29,43 @@ import vct.rewrite.lang.LangSpecificToCol.NotAValue
 import scala.collection.mutable
 
 case object LangCPPToCol {
+  private case class CPPMallocFailed(inv: CPPInvocation[_])
+      extends Blame[ArraySizeError] {
+    override def blame(error: ArraySizeError): Unit =
+      inv.blame.blame(MallocSize(inv))
+  }
+
+  case class CPPUnsupportedMalloc(c: Expr[_]) extends UserError {
+    override def code: String = "unsupportedMalloc"
+    override def text: String =
+      c.o.messageInContext(
+        "Only 'malloc' of the form '(t *) malloc(n * sizeof(t))' is supported."
+      )
+  }
+
+  case class CPPUnsupportedCast(c: Expr[_]) extends UserError {
+    override def code: String = "unsupportedCast"
+    override def text: String =
+      c.o.messageInContext("This cast is not supported")
+  }
+
+  /** Calls of member functions: the implicit precondition `this != NULL` and
+    * the implicit field permissions of constructors come before the contract of
+    * the user.
+    */
+  case class MemberCallBlame(
+      node: Node[_],
+      blame: Blame[FrontendInvocationError],
+  ) extends Blame[InvocationFailure] {
+    override def blame(error: InvocationFailure): Unit =
+      error match {
+        case PreconditionFailed(FailLeft +: _, _, _) =>
+          blame.blame(MemberFunctionOnNull(node))
+        case PreconditionFailed(FailRight +: FailRight +: path, failure, n) =>
+          blame.blame(PreconditionFailed(path, failure, n))
+        case other => blame.blame(other)
+      }
+  }
 
   private case class WrongCPPType(decl: CPPLocalDeclaration[_])
       extends UserError {
@@ -682,6 +719,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   type Post = Rewritten[Pre]
   implicit val implicitRewriter: AbstractRewriter[Pre, Post] = rw
 
+  // Structs and classes
+  private val cppClassesByName: mutable.Map[String, CPPGlobalDeclaration[Pre]] =
+    mutable.Map()
+  // Default constructors (without parameters), by class name
+  private val cppDefaultConstructors
+      : mutable.Map[String, CPPFunctionDefinition[Pre]] = mutable.Map()
+  val cppCurrentThis: ScopedStack[Variable[Post]] = ScopedStack()
+  val cppClassSuccessor: SuccessionMap[CPPGlobalDeclaration[Pre], Class[Post]] =
+    SuccessionMap()
+  val cppClassFieldSuccessor
+      : SuccessionMap[CPPClassField[Pre], InstanceField[Post]] = SuccessionMap()
+  val cppLocalHeapNameSuccessor
+      : SuccessionMap[CPPNameTarget[Pre], LocalHeapVariable[Post]] =
+    SuccessionMap()
+
   val cppFunctionSuccessor
       : SuccessionMap[CPPFunctionDefinition[Pre], Procedure[Post]] =
     SuccessionMap()
@@ -919,27 +971,95 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
 
     val namedO = func.o.where(name = info.name)
-    val rewrittenContract = rw
-      .dispatch(
-        contract
-      ) // First rewrite contract to register given and yields variables
+
+    func.specs.collectFirst { case m: CPPMemberOf[Pre] if m.isConstructor => m }
+      .foreach { m =>
+        if (params.isEmpty)
+          cppDefaultConstructors(m.className) = func
+      }
+
+    // A member function gets the object as an explicit `this` pointer
+    val thisVar = func.specs.collectFirst { case m: CPPMemberOf[Pre] => m }
+      .map { m =>
+        val cls = cppClassesByName
+          .getOrElse(m.className, throw CPP.CPPTypeNotSupported(Some(func)))
+        new Variable[Post](TPointer(classType(CPPTClass[Pre](cls.ref)), None))(
+          func.o.where(name = "this")
+        )
+      }
+    def withThis[T](f: => T): T =
+      thisVar match {
+        case Some(v) => cppCurrentThis.having(v)(f)
+        case None => f
+      }
+
+    val rewrittenContract = withThis {
+      val c = rw.dispatch(contract)
+      thisVar match {
+        case None => c
+        case Some(v) =>
+          // Calling a member function on a null pointer is undefined behaviour
+          implicit val o: Origin = func.o
+          // A constructor initialises the fields of a fresh object, so it
+          // gets and returns write permission on all fields
+          val fieldPerms: Expr[Post] =
+            func.specs.collectFirst {
+              case m: CPPMemberOf[Pre] if m.isConstructor =>
+                CPP.classDefinition(cppClassesByName(m.className)).get.members
+            }.toSeq.flatten.map { field =>
+              Perm[Post](
+                FieldLocation(
+                  DerefPointer(v.get)(PanicBlame("this is not null")),
+                  cppClassFieldSuccessor.ref(field),
+                ),
+                WritePerm(),
+              ): Expr[Post]
+            }.foldLeft[Expr[Post]](tt)(_ &* _)
+          // The implicit preconditions come first, see MemberCallBlame
+          ApplicableContract[Post](
+            SplitAccountedPredicate(
+              UnitAccountedPredicate(v.get !== Null[Post]()),
+              SplitAccountedPredicate(
+                UnitAccountedPredicate(fieldPerms),
+                c.requires,
+              ),
+            ),
+            SplitAccountedPredicate(
+              UnitAccountedPredicate(fieldPerms),
+              c.ensures,
+            ),
+            c.contextEverywhere,
+            c.kernelInvariant,
+            c.signals,
+            c.givenArgs,
+            c.yieldsArgs,
+            c.decreases,
+          )(c.blame)(c.o)
+      }
+    } // First rewrite contract to register given and yields variables
 
     val proc =
       cppCurrentDefinitionParamSubstitutions.having(subs) {
-        rw.globalDeclarations.declare({
-          val rewrittenParams =
-            rw.variables.collect { params.foreach(rw.dispatch) }._1
-          rw.labelDecls.scope {
-            new Procedure[Post](
-              returnType = returnType,
-              args = rewrittenParams,
-              outArgs = Nil,
-              typeArgs = Nil,
-              body = Some(rw.dispatch(func.body)),
-              contract = rewrittenContract,
-            )(func.blame)(namedO)
-          }
-        })
+        withThis {
+          rw.globalDeclarations.declare({
+            val rewrittenParams =
+              thisVar.toSeq ++ rw.variables.collect {
+                params.foreach(rw.dispatch)
+              }._1
+            rw.labelDecls.scope {
+              new Procedure[Post](
+                returnType = returnType,
+                args = rewrittenParams,
+                outArgs = Nil,
+                typeArgs = Nil,
+                body = Some(rw.dispatch(func.body)),
+                contract = rewrittenContract,
+                inline = func.specs.exists(_.isInstanceOf[CPPInline[Pre]]),
+                pure = func.specs.exists(_.isInstanceOf[CPPPure[Pre]]),
+              )(func.blame)(namedO)
+            }
+          })
+        }
       }
 
     cppFunctionSuccessor(func) = proc
@@ -951,7 +1071,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  private val cppGlobalConstants
+      : mutable.Map[RefCPPGlobalDeclaration[Pre], Expr[Pre]] = mutable.Map()
+
+  private def isLiteral(e: Expr[Pre]): Boolean =
+    e match {
+      case _: CIntegerValue[Pre] | _: IntegerValue[Pre] | _: BooleanValue[Pre] |
+          _: FloatValue[Pre] | _: CPPCast[Pre] =>
+        e.collectFirst { case _: CPPLocal[Pre] => () }.isEmpty
+      case UMinus(inner) => isLiteral(inner)
+      case _ => false
+    }
+
   def rewriteGlobalDecl(decl: CPPGlobalDeclaration[Pre]): Unit = {
+    if (CPP.classDefinition(decl).isDefined)
+      return rewriteClass(decl)
     val t =
       decl.decl.specs.collectFirst { case t: CPPSpecificationType[Pre] =>
         rw.dispatch(t.t)
@@ -985,6 +1119,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 )(AbstractApplicable)(namedO)
               )
             declared = true
+          // A global constant with a literal value, such as
+          // `const int N = 64;`, is that value: then it needs no permission.
+          case None
+              if decl.decl.specs.exists(_.isInstanceOf[CPPConst[Pre]]) &&
+                init.init.exists(isLiteral) =>
+            cppGlobalConstants(RefCPPGlobalDeclaration(decl, idx)) =
+              init.init.get
           case None =>
             cppGlobalNameSuccessor(RefCPPGlobalDeclaration(decl, idx)) = rw
               .globalDeclarations
@@ -996,6 +1137,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   def rewriteLocalDecl(decl: CPPLocalDeclaration[Pre]): Statement[Post] = {
     decl.drop()
+
+    decl.decl.specs.collectFirst { case CPPSpecificationType(t) =>
+      CPP.unwrappedType(t)
+    } match {
+      case Some(t: CPPTClass[Pre]) => return rewriteClassLocalDecl(decl, t)
+      case _ =>
+    }
 
     val isArray =
       decl.decl.specs.collectFirst {
@@ -1009,6 +1157,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }.get
     decl.decl.specs.foreach {
       case _: CPPSpecificationType[Pre] =>
+      // Qualifiers that do not change the type
+      case _: CPPConst[Pre] =>
       case _ => throw WrongCPPType(decl)
     }
 
@@ -1093,6 +1243,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         else
           Local(cppNameSuccessor.ref(ref))
       case RefCPPFunctionDefinition(_) => throw NotAValue(local)
+      case ref: RefCPPGlobalDeclaration[Pre]
+          if cppGlobalConstants.contains(ref) =>
+        rw.dispatch(cppGlobalConstants(ref))
       case ref @ RefCPPGlobalDeclaration(decl, initIdx) =>
         CPP.getDeclaratorInfo(decl.decl.inits(initIdx).decl).params match {
           case None =>
@@ -1101,6 +1254,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             )
           case Some(_) => throw NotAValue(local)
         }
+      case ref: RefCPPLocalDeclaration[Pre]
+          if cppLocalHeapNameSuccessor.contains(ref) =>
+        // TODO: a proper blame once the address of a struct local can be taken
+        DerefPointer(HeapLocal[Post](cppLocalHeapNameSuccessor.ref(ref)))(
+          PanicBlame("A struct local can always be accessed")
+        )
       case ref: RefCPPLocalDeclaration[Pre] =>
         CPP.unwrappedType(local.t) match {
           case _: SYCLTAccessor[Pre] =>
@@ -1118,6 +1277,16 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         }
       case RefSYCLAccessMode(decl) => rw.dispatch(decl)
       case RefSYCLConstructorDefinition(_) => throw NotAValue(local)
+      case _: RefCudaVec[Pre] => throw NotAValue(local)
+      case _: RefCPPClass[Pre] => throw NotAValue(local)
+      // A field used inside a member function is this->field
+      case RefCPPClassField(field) if cppCurrentThis.nonEmpty =>
+        Deref[Post](
+          DerefPointer(cppCurrentThis.top.get)(PanicBlame(
+            "this is not null, which every member function requires"
+          )),
+          cppClassFieldSuccessor.ref(field),
+        )(local.blame)
     }
   }
 
@@ -1174,9 +1343,38 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  /** Arguments for the variable part of the parameters of a function like
+    * printf cannot be referred to by its contract, so they are only evaluated
+    * (reading memory still needs permission) before the call. String literals
+    * need no evaluation.
+    */
+  private def withVarargs(
+      target: CPPInvocationTarget[Pre],
+      args: Seq[Expr[Pre]],
+  )(call: Seq[Expr[Post]] => Expr[Post])(implicit o: Origin): Expr[Post] = {
+    if (!CPP.isVarargs(target))
+      return call(args.map(rw.dispatch))
+    val fixed = CPP.getParamTypes(target).size
+    val extra = args.drop(fixed).filter {
+      case _: StringValue[Pre] => false
+      case _ => true
+    }
+    val result = call(args.take(fixed).map(rw.dispatch))
+    if (extra.isEmpty)
+      result
+    else
+      With(Block(extra.map(e => Eval(rw.dispatch(e)))), result)
+  }
+
   def invocation(inv: CPPInvocation[Pre]): Expr[Post] = {
     val CPPInvocation(_, args, givenMap, yields) = inv
     implicit val o: Origin = inv.o
+    (inv.applicable, args) match {
+      case (CPPLocal("__vercors_free", Seq()), Seq(ptr))
+          if CPP.unwrappedType(ptr.t).asPointer.isDefined =>
+        return FreePointer[Post](rw.dispatch(ptr))(inv.blame)
+      case _ =>
+    }
     inv.ref.get match {
       case spec: SpecInvocationTarget[Pre] =>
         rw.specInvocation(
@@ -1191,14 +1389,34 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           inv.blame,
         )
       case ref: RefCPPFunctionDefinition[Pre] =>
-        ProcedureInvocation[Post](
-          cppFunctionSuccessor.ref(ref.decl),
-          args.map(rw.dispatch),
-          Nil,
-          Nil,
-          givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
-          yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
-        )(inv.blame)
+        // Member functions get the object as first argument
+        val thisArg: Seq[Expr[Post]] =
+          if (!ref.decl.specs.exists(_.isInstanceOf[CPPMemberOf[Pre]]))
+            Nil
+          else
+            inv.applicable match {
+              case CPPClassMethodOrFieldAccess(DerefPointer(ptr), _) =>
+                Seq(rw.dispatch(ptr))
+              case CPPClassMethodOrFieldAccess(obj, _) =>
+                Seq(AddrOf(rw.dispatch(obj)))
+              case _ if cppCurrentThis.nonEmpty => Seq(cppCurrentThis.top.get)
+              case _ => throw CPP.CPPTypeNotSupported(Some(inv))
+            }
+        withVarargs(ref, args) { dispatchedArgs =>
+          ProcedureInvocation[Post](
+            cppFunctionSuccessor.ref(ref.decl),
+            thisArg ++ dispatchedArgs,
+            Nil,
+            Nil,
+            givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
+            yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
+          )(
+            if (thisArg.isEmpty)
+              inv.blame
+            else
+              MemberCallBlame(inv, inv.blame)
+          )
+        }
       case RefCPPLambdaDefinition(_) => ???
       case e: RefCPPGlobalDeclaration[Pre] => globalInvocation(e, inv)
       case RefSYCLConstructorDefinition(typ) =>
@@ -1282,14 +1500,16 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case _ =>
         val procedureRef: Ref[Post, Procedure[Post]] = cppFunctionDeclSuccessor
           .ref((decls, initIdx))
-        ProcedureInvocation[Post](
-          procedureRef,
-          args.map(rw.dispatch),
-          Nil,
-          Nil,
-          givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
-          yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
-        )(inv.blame)
+        withVarargs(e, args) { dispatchedArgs =>
+          ProcedureInvocation[Post](
+            procedureRef,
+            dispatchedArgs,
+            Nil,
+            Nil,
+            givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
+            yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
+          )(inv.blame)
+        }
     }
   }
 
@@ -2614,6 +2834,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   def deref(deref: CPPClassMethodOrFieldAccess[Pre]): Expr[Post] = {
     deref.ref.get match {
+      case RefCPPClassField(field) =>
+        Deref[Post](
+          rw.dispatch(deref.classInstance),
+          cppClassFieldSuccessor.ref(field),
+        )(deref.blame)(deref.o)
       case spec: SpecDerefTarget[Pre] =>
         rw.specDeref(deref.classInstance, spec, deref, deref.blame)
       case target: RefCPPGlobalDeclaration[Pre] => ???
@@ -2799,6 +3024,224 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case Some(defn) => Result[Post](cppFunctionSuccessor.ref(defn.decl))
       case None =>
         Result[Post](cppFunctionDeclSuccessor.ref((ref.decls, ref.initIdx)))
+    }
+  }
+
+  private def stripCasts(e: Expr[Pre]): Expr[Pre] =
+    e match {
+      case CPPCast(inner, _) => stripCasts(inner)
+      case other => other
+    }
+
+  /** The number of elements of type `element` in `bytes`, which should have the
+    * form `n * sizeof(element)`.
+    */
+  private def elementCountOpt(
+      bytes: Expr[Pre],
+      element: Type[Pre],
+  ): Option[Expr[Post]] =
+    bytes match {
+      case SizeOf(t) if sameType(t, element) => Some(c_const[Post](1)(bytes.o))
+      case AmbiguousMult(l, SizeOf(t)) if sameType(t, element) =>
+        Some(rw.dispatch(l))
+      case AmbiguousMult(SizeOf(t), r) if sameType(t, element) =>
+        Some(rw.dispatch(r))
+      case _ => None
+    }
+
+  private def elementCount(
+      bytes: Expr[Pre],
+      element: Type[Pre],
+      orElse: => Nothing,
+  ): Expr[Post] = elementCountOpt(bytes, element).getOrElse(orElse)
+
+  private def pointerElement(e: Expr[Pre], orElse: => Nothing): Type[Pre] =
+    CPP.unwrappedType(e.t) match {
+      case TPointer(element, _) => element
+      // A local array, which is passed as a pointer to its first element
+      case CPPTArray(_, element) => element
+      case _ => orElse
+    }
+
+  /** The type without `unique<i>`, which does not change its size. */
+  private def withoutUnique(t: Type[Pre]): Type[Pre] =
+    CPP.unwrappedType(t) match {
+      case TUnique(inner, _) => withoutUnique(inner)
+      case other => other
+    }
+
+  private def sameType(a: Type[Pre], b: Type[Pre]): Boolean =
+    withoutUnique(a) == withoutUnique(b)
+
+  private def isInt(t: Type[Pre]): Boolean =
+    CPP.unwrappedType(t) match {
+      case _: TCInt[Pre] | _: TInt[Pre] | _: TChar[Pre] => true
+      case _ => false
+    }
+
+  private def isFloat(t: Type[Pre]): Boolean =
+    CPP.unwrappedType(t) match {
+      case _: FloatType[Pre] => true
+      case _ => false
+    }
+
+  /** C-style casts. `(T*) malloc(n * sizeof(T))` allocates n elements, as in
+    * the C frontend.
+    */
+  def cast(c: CPPCast[Pre]): Expr[Post] = {
+    implicit val o: Origin = c.o
+    val target = CPP.unwrappedType(c.castType)
+    (c.expr, target) match {
+      case (
+            inv @ CPPInvocation(
+              CPPLocal("__vercors_malloc", Seq()),
+              Seq(arg),
+              Nil,
+              Nil,
+            ),
+            TPointer(element, _),
+          ) =>
+        val size =
+          arg match {
+            case SizeOf(t) if sameType(t, element) => c_const[Post](1)
+            case AmbiguousMult(l, SizeOf(t)) if sameType(t, element) =>
+              rw.dispatch(l)
+            case AmbiguousMult(SizeOf(t), r) if sameType(t, element) =>
+              rw.dispatch(r)
+            case _ => throw CPPUnsupportedMalloc(c)
+          }
+        NewPointer[Post](rw.dispatch(element), size, None)(CPPMallocFailed(inv))
+      case (_: Null[Pre], _: TPointer[Pre]) => rw.dispatch(c.expr)
+      case (e, _) if sameType(e.t, c.castType) => rw.dispatch(e)
+      case (e, _) if isInt(e.t) && isInt(target) =>
+        Cast(rw.dispatch(e), TypeValue(rw.dispatch(target)))
+      case (e, _)
+          if (isFloat(target) && (isInt(e.t) || isFloat(e.t))) ||
+            (isInt(target) && isFloat(e.t)) =>
+        CastFloat[Post](rw.dispatch(e), rw.dispatch(target))
+      case (e, TPointer(tElement, _))
+          if CPP.unwrappedType(e.t).asPointer.isDefined =>
+        val eElement = CPP.unwrappedType(e.t).asPointer.get.element
+        PointerCast(
+          rw.dispatch(e),
+          rw.dispatch(target),
+          rw.c.sizeOf(eElement, o),
+          rw.c.sizeOf(tElement, o),
+        )
+      case _ => throw CPPUnsupportedCast(c)
+    }
+  }
+
+  /** A struct or class becomes a class with value semantics, as a C struct
+    * does. Member access is not relevant for verification.
+    */
+  private def rewriteClass(decl: CPPGlobalDeclaration[Pre]): Unit = {
+    decl.drop()
+    val defn = CPP.classDefinition(decl).get
+    cppClassesByName(defn.name) = decl
+    implicit val o: Origin = defn.o
+    val fieldTypes = defn.members.map { field =>
+      field.specs.collectFirst { case CPPSpecificationType(t) => t }.get
+    }
+    val fields =
+      rw.classDeclarations.collect {
+        defn.members.zip(fieldTypes).foreach { case (field, t) =>
+          field.drop()
+          cppClassFieldSuccessor(field) = rw.classDeclarations
+            .declare(new InstanceField[Post](rw.dispatch(t), Nil)(
+              field.o.where(name = CPP.nameFromDeclarator(field.declarator))
+            ))
+        }
+      }._1
+    cppClassSuccessor(decl) = rw.globalDeclarations.declare(
+      new ByValueClass[Post](
+        Seq(),
+        fields,
+        false,
+        rw.c.sizeOf(CPPTClass[Pre](decl.ref), o),
+        fieldTypes.map(t => rw.c.sizeOf(t, o)),
+      )(o.where(name = defn.name))
+    )
+  }
+
+  private def isConstructorCall(inv: CPPInvocation[Pre]): Boolean =
+    inv.ref match {
+      case Some(RefCPPFunctionDefinition(f)) =>
+        f.specs.exists {
+          case m: CPPMemberOf[Pre] => m.isConstructor
+          case _ => false
+        }
+      case _ => false
+    }
+
+  def classType(t: CPPTClass[Pre]): Type[Post] =
+    TByValueClass[Post](
+      new LazyRef[Post, Class[Post]](cppClassSuccessor(t.ref.decl)),
+      Seq(),
+    )(t.o)
+
+  /** Locals of a struct or class type live on the heap, so that their fields
+    * can be accessed with permissions, as for C structs.
+    */
+  private def rewriteClassLocalDecl(
+      decl: CPPLocalDeclaration[Pre],
+      t: CPPTClass[Pre],
+  ): Statement[Post] = {
+    val init = decl.decl.inits.head
+    val info = CPP.getDeclaratorInfo(init.decl)
+    implicit val o: Origin = init.o
+    val v =
+      new LocalHeapVariable[Post](TNonNullPointer(classType(t), None))(
+        o.where(name = info.name)
+      )
+    cppLocalHeapNameSuccessor(RefCPPLocalDeclaration(decl, 0)) = v
+    val className = CPP.classDefinition(t.ref.decl).get.name
+    init.init match {
+      // `P p;` calls the default constructor, if there is one
+      case None if cppDefaultConstructors.contains(className) =>
+        Block(Seq(
+          HeapLocalDecl(v),
+          Eval(
+            ProcedureInvocation[Post](
+              cppFunctionSuccessor.ref(cppDefaultConstructors(className)),
+              Seq(HeapLocal[Post](v.ref)),
+              Nil,
+              Nil,
+              Nil,
+              Nil,
+            )(PanicBlame("TODO: blame for the default constructor of a local"))
+          ),
+        ))
+      case None => HeapLocalDecl(v)
+      // `P p(args)` and `P p = P(args)` call the constructor on the new object
+      case Some(inv @ CPPInvocation(_, args, givenMap, yields))
+          if isConstructorCall(inv) =>
+        val ctor = inv.ref.get.asInstanceOf[RefCPPFunctionDefinition[Pre]].decl
+        Block(Seq(
+          HeapLocalDecl(v),
+          Eval(
+            ProcedureInvocation[Post](
+              cppFunctionSuccessor.ref(ctor),
+              HeapLocal[Post](v.ref) +: args.map(rw.dispatch),
+              Nil,
+              Nil,
+              givenMap.map { case (Ref(gv), e) =>
+                (rw.succ(gv), rw.dispatch(e))
+              },
+              yields.map { case (e, Ref(yv)) => (rw.dispatch(e), rw.succ(yv)) },
+            )(MemberCallBlame(inv, inv.blame))
+          ),
+        ))
+      case Some(value) =>
+        Block(Seq(
+          HeapLocalDecl(v),
+          Assign(
+            v.get(PanicBlame(
+              "Dereferencing a freshly declared struct should never fail"
+            )),
+            rw.dispatch(value),
+          )(AssignLocalOk),
+        ))
     }
   }
 

@@ -15,7 +15,7 @@ import LangCPPParser, SpecParser;
 langExpr: expression;
 langId: clangppIdentifier;
 langConstInt: literal;
-langType: typeSpecifier;
+langType: typeSpecifier Star*;
 langStatement: statement;
 langStatic: NEVER;
 langGlobalDecl: declaration;

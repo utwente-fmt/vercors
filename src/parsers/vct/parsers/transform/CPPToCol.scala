@@ -34,10 +34,22 @@ case class CPPToCol[G](
         val interpretedOrigin = baseOrigin.withContent(pos)
         val startOffset = lineDirectiveIndex.lineOffset(pos.startLineIdx)
         val endOffset = lineDirectiveIndex.lineOffset(pos.endLineIdx)
+        // Code from an included header is shown from that header
+        val sourceOrigin =
+          lineDirectiveIndex.fileName(pos.startLineIdx) match {
+            case Some(file)
+                if !file.startsWith("<") &&
+                  java.nio.file.Files
+                    .isRegularFile(java.nio.file.Paths.get(file)) =>
+              Origin(Seq(ReadableOrigin(
+                hre.io.RWFile(java.nio.file.Paths.get(file), doWatch = false)
+              )))
+            case _ => cOrigin
+          }
         val posCOrigin =
-          Try((startOffset.get, endOffset.get)).toOption.fold(cOrigin) {
+          Try((startOffset.get, endOffset.get)).toOption.fold(sourceOrigin) {
             case (startOffset, endOffset) =>
-              cOrigin.withContent(PositionRange(
+              sourceOrigin.withContent(PositionRange(
                 pos.startLineIdx + startOffset,
                 pos.endLineIdx + endOffset,
                 startEndColIdx = None,
@@ -94,13 +106,23 @@ case class CPPToCol[G](
   // Only support block declarations, function declarations, namespace declarations, empty declarations, and VerCors global declarations
   def convert(implicit decl: DeclarationContext): Seq[GlobalDeclaration[G]] =
     decl match {
-      case Declaration0(funcDecl) => Seq(convert(funcDecl))
+      case Declaration0(funcDecl) => Seq(asOutOfClassMember(convert(funcDecl)))
       case Declaration1(blockDecl) =>
-        Seq(new CPPGlobalDeclaration(convert(blockDecl)))
+        val global = new CPPGlobalDeclaration(convert(blockDecl))
+        // Member functions defined in a class are placed after the class
+        val methods = pendingMemberFunctions.toSeq
+        pendingMemberFunctions.clear()
+        global +: methods
       case Declaration2(templateDecl) => ??(templateDecl)
       case Declaration3(explicitInst) => ??(explicitInst)
       case Declaration4(explicitSpec) => ??(explicitSpec)
-      case Declaration5(linkageSpec) => ??(linkageSpec)
+      // extern "C" { ... }: the linkage does not matter for verification
+      case Declaration5(LinkageSpecification0(_, _, body)) =>
+        body match {
+          case LinkageBody0(_, maybeDecls, _) =>
+            maybeDecls.toSeq.flatMap(convert(_))
+          case LinkageBody1(decl) => convert(decl)
+        }
       case Declaration6(namespaceDecl) => convert(namespaceDecl)
       case Declaration7(_) => Seq()
       case Declaration8(attrDecl) => ??(attrDecl)
@@ -158,7 +180,17 @@ case class CPPToCol[G](
   def convert(implicit funcBody: FunctionBodyContext): Statement[G] =
     funcBody match {
       case FunctionBody0(None, compoundStmnt) => convert(compoundStmnt)
-      case FunctionBody0(_, _) => ??(funcBody)
+      // A constructor initializer `: x(a), y(b)` assigns the fields first
+      case FunctionBody0(
+            Some(ConstructorInitializer0(_, inits)),
+            compoundStmnt,
+          ) =>
+        val assigns = convert(inits).map(Eval(_))
+        convert(compoundStmnt) match {
+          case Scope(locals, CPPLifetimeScope(Block(stats))) =>
+            Scope(locals, CPPLifetimeScope(Block(assigns ++ stats)))
+          case other => Block(assigns :+ other)
+        }
       case FunctionBody1(_) => ??(funcBody)
       case FunctionBody2(_, _, _) => ??(funcBody)
     }
@@ -217,8 +249,14 @@ case class CPPToCol[G](
     simpleDecl match {
       case SimpleDeclaration0(maybeContract, declSpecs, maybeInits, _) =>
         var convertedInits: Seq[CPPInit[G]] = Nil
-        if (maybeInits.isDefined) {
-          convert(maybeInits.get).foreach(init => {
+        val oldTypeName = declarationTypeName
+        declarationTypeName = convert(declSpecs).collectFirst {
+          case CPPTypedefName(name, Seq()) => name
+        }
+        val inits = maybeInits.map(convert(_))
+        declarationTypeName = oldTypeName
+        if (inits.isDefined) {
+          inits.get.foreach(init => {
             if (
               currentNamespacePath.nonEmpty && prependNamespace &&
               !init.decl.isInstanceOf[CPPTypedFunctionDeclarator[G]]
@@ -556,11 +594,11 @@ case class CPPToCol[G](
         convert(expr, specOp, convert(left), convert(right))
     }
 
-  // Do not support cast expressions
-  def convert(expr: CastExpressionContext): Expr[G] =
+  def convert(implicit expr: CastExpressionContext): Expr[G] =
     expr match {
       case CastExpression0(inner) => convert(inner)
-      case CastExpression1(_, _, _, expr) => ??(expr)
+      case CastExpression1(_, typeId, _, inner) =>
+        CPPCast(convert(inner), convertType(typeId))
     }
 
   def convert(implicit initClause: InitializerClauseContext): Expr[G] =
@@ -611,7 +649,7 @@ case class CPPToCol[G](
       case UnaryExpression3(UnaryOperator5(_), arg) => col.Not(convert(arg))
       case UnaryExpression3(UnaryOperator6(_), arg) => col.Not(convert(arg))
       case UnaryExpression4(_, _) => ??(expr)
-      case _: UnaryExpression5Context => ??(expr)
+      case UnaryExpression5(_, _, typeId, _) => SizeOf(convertType(typeId))
       case UnaryExpression6(_, _, _, _) => ??(expr)
       case UnaryExpression7(_) => ??(expr)
       case UnaryExpression8(_) => ??(expr)
@@ -636,6 +674,14 @@ case class CPPToCol[G](
   def convert(implicit expr: InitializerContext): Expr[G] =
     expr match {
       case Initializer0(expr) => convert(expr)
+      // `P p(args)` calls the constructor of P
+      case Initializer1(_, args, _) if declarationTypeName.isDefined =>
+        CPPInvocation(
+          CPPLocal(declarationTypeName.get, Nil)(blame(expr)),
+          convert(args),
+          Nil,
+          Nil,
+        )(blame(expr))
       case Initializer1(_, _, _) => ??(expr)
     }
 
@@ -671,6 +717,16 @@ case class CPPToCol[G](
         }
       case PostfixExpression4(_, _, _, _) => ??(expr)
       case PostfixExpression5(_, _, _) => ??(expr)
+      // p->f is (*p).f
+      case PostfixExpression6(ptr, _, None, idExpr) =>
+        convert(idExpr) match {
+          case CPPTypedefName(name, Seq()) =>
+            CPPClassMethodOrFieldAccess(
+              DerefPointer(convert(ptr))(blame(expr)),
+              name,
+            )(blame(expr))
+          case _ => ??(expr)
+        }
       case PostfixExpression6(_, _, _, _) => ??(expr)
       case PostfixExpression7(_, _, _) => ??(expr)
       case PostfixExpression8(targetNode, _) =>
@@ -836,6 +892,7 @@ case class CPPToCol[G](
       implicit declSpec: DeclSpecifierContext
   ): Seq[CPPDeclarationSpecifier[G]] =
     declSpec match {
+      case DeclSpecifier0(StorageClassSpecifier3(_)) => Seq(CPPExtern[G]())
       case DeclSpecifier0(_) => ??(declSpec)
       case DeclSpecifier1(typeSpec) => convert(typeSpec)
       case DeclSpecifier2(_) => ??(declSpec)
@@ -846,15 +903,22 @@ case class CPPToCol[G](
         withModifiers(
           valEmbedModifier,
           m => {
-            if (m.consume(m.pure))
-              Seq(new CPPPure[G]())
-            else if (m.consume(m.inline))
-              Seq(new CPPInline[G]())
-            else
+            val pure =
+              if (m.consume(m.pure))
+                Seq(new CPPPure[G]())
+              else
+                Nil
+            val inline =
+              if (m.consume(m.inline))
+                Seq(new CPPInline[G]())
+              else
+                Nil
+            if (pure.isEmpty && inline.isEmpty)
               fail(
                 m.nodes.head,
                 "This modifier cannot be attached to a declaration in C++",
               )
+            pure ++ inline
           },
         )
     }
@@ -865,18 +929,27 @@ case class CPPToCol[G](
   ): Seq[CPPTypeSpecifier[G]] =
     typeSpec match {
       case TypeSpecifier0(trailingTypeSpec) => convert(trailingTypeSpec)
-      case TypeSpecifier1(_) => ??(typeSpec)
+      case TypeSpecifier1(classSpec) => Seq(convert(classSpec))
       case TypeSpecifier2(_) => ??(typeSpec)
     }
 
-  // Do not support elaboratedTypeSpec, typeNameSpec, and cvQualifier
+  // Do not support typeNameSpec and volatile
   def convert(
       implicit typeSpec: TrailingTypeSpecifierContext
   ): Seq[CPPTypeSpecifier[G]] =
     typeSpec match {
       case TrailingTypeSpecifier0(simpleTypeSpec) => convert(simpleTypeSpec)
+      // `struct P` or `class P`, which is the same as just `P`
+      case TrailingTypeSpecifier1(
+            ElaboratedTypeSpecifier0(_, None, None, name)
+          ) =>
+        Seq(CPPTypedefName(convert(name), Seq()))
       case TrailingTypeSpecifier1(_) => ??(typeSpec)
       case TrailingTypeSpecifier2(_) => ??(typeSpec)
+      // const only restricts what the program may write, which the compiler
+      // checks; for verification it can be ignored
+      case TrailingTypeSpecifier3(CvQualifier0(_)) => Seq(CPPConst[G]())
+      case TrailingTypeSpecifier3(CvQualifier2(qual)) => Seq(convert(qual))
       case TrailingTypeSpecifier3(_) => ??(typeSpec)
     }
 
@@ -908,11 +981,11 @@ case class CPPToCol[G](
       // Bool
       case SimpleTypeSpecifier6(_) => Seq(new CPPBool[G]())
       // Short
-      case SimpleTypeSpecifier7(_) => ??(typeSpec)
+      case SimpleTypeSpecifier7(_) => Seq(new CPPShort[G]())
       // Int
       case SimpleTypeSpecifier8(_) => Seq(new CPPInt[G]())
       // Long
-      case SimpleTypeSpecifier9(_) => ??(typeSpec)
+      case SimpleTypeSpecifier9(_) => Seq(new CPPLong[G]())
       // Signed
       case SimpleTypeSpecifier10(_) => Seq(new CPPSigned[G]())
       // Signed
@@ -1028,6 +1101,30 @@ case class CPPToCol[G](
     templateName match { case TemplateName0(identifier) => convert(identifier) }
 
   // Do not support abstractDeclarator
+  /** A type in a cast or sizeof, e.g. `float*`. */
+  def convertType(implicit theTypeId: TheTypeIdContext): Type[G] =
+    theTypeId match {
+      case TheTypeId0(specs, None) => CPPPrimitiveType(convert(specs))
+      case TheTypeId0(
+            specs,
+            Some(AbstractDeclarator0(PointerAbstractDeclarator1(ops))),
+          ) =>
+        ops.foldLeft[Type[G]](CPPPrimitiveType(convert(specs))) {
+          case (
+                t,
+                PointerOperatorWithDoubleStar0(
+                  PointerOperator2(None, _, None, None)
+                ),
+              ) =>
+            TPointer(t, None)
+          // `**` is lexed as one token
+          case (t, PointerOperatorWithDoubleStar1(None, _, None, None)) =>
+            TPointer(TPointer(t, None), None)
+          case (_, op) => ??(op)
+        }
+      case _ => ??(theTypeId)
+    }
+
   def convert(implicit theTypeId: TheTypeIdContext): Seq[CPPTypeSpecifier[G]] =
     theTypeId match {
       case TheTypeId0(typeSpecSeq, None) => convert(typeSpecSeq)
@@ -1044,6 +1141,204 @@ case class CPPToCol[G](
     }
 
   // Do not support trailing return types
+  def convert(implicit inits: MemInitializerListContext): Seq[Expr[G]] =
+    inits match {
+      case MemInitializerList0(init) => Seq(convert(init))
+      case MemInitializerList1(init, _, last) => convert(init) :+ convert(last)
+    }
+
+  def convert(implicit init: MemInitializerContext): Expr[G] =
+    init match {
+      // The member name may be parsed as a type name
+      case MemInitializer0(id, _, Some(args), _) =>
+        convert(args) match {
+          case Seq(value) =>
+            PreAssignExpression(CPPLocal(id.getText, Nil)(blame(init)), value)(
+              blame(init)
+            )
+          case _ => ??(init)
+        }
+      case _ => ??(init)
+    }
+
+  // The type of the declaration whose initializers are being converted, for
+  // `P p(args)`, which calls the constructor of P
+  private var declarationTypeName: Option[String] = None
+
+  // Member functions declared (but not defined) in a class, by qualified name
+  // `Class::member`, with their access and whether they are a constructor.
+  // Their definition comes later, outside of the class.
+  private val memberPrototypes: mutable.Map[String, (String, String, Boolean)] =
+    mutable.Map()
+
+  private def isFunctionDeclarator(decl: CPPDeclarator[G]): Boolean =
+    decl match {
+      case _: CPPTypedFunctionDeclarator[G] => true
+      case CPPAddressingDeclarator(_, inner) => isFunctionDeclarator(inner)
+      case _ => false
+    }
+
+  private def renameDeclarator(
+      decl: CPPDeclarator[G],
+      name: String,
+  ): CPPDeclarator[G] =
+    decl match {
+      case f: CPPTypedFunctionDeclarator[G] =>
+        CPPTypedFunctionDeclarator[G](
+          f.params,
+          f.varargs,
+          renameDeclarator(f.inner, name),
+        )(f.o)
+      case a: CPPAddressingDeclarator[G] =>
+        CPPAddressingDeclarator[G](
+          a.operators,
+          renameDeclarator(a.inner, name),
+        )(a.o)
+      case n: CPPName[G] => CPPName[G](name)(n.o)
+      case other => other
+    }
+
+  /** A definition `T C::f(...) { ... }` outside of class C, of a member
+    * function that is declared in C, becomes a member function of C, as if it
+    * was defined in the class.
+    */
+  private def asOutOfClassMember(
+      f: CPPFunctionDefinition[G]
+  ): CPPFunctionDefinition[G] = {
+    val declaredName = CPP.nameFromDeclarator(f.declarator)
+    // A constructor `C::C(...)` parses as type C with a declarator `::C(...)`
+    val (name, specs) =
+      (declaredName, f.specs) match {
+        case (s"::$member", init :+ CPPTypedefName(className, Nil))
+            if memberPrototypes.contains(className + "::" + member) =>
+          (className + "::" + member, init)
+        case _ => (declaredName, f.specs)
+      }
+    memberPrototypes.get(name) match {
+      case None => f
+      case Some((className, access, isConstructor)) =>
+        val memberName = name.stripPrefix(className + "::")
+        new CPPFunctionDefinition[G](
+          f.contract,
+          (if (isConstructor)
+             specs :+ new CPPVoid[G]()(f.o)
+           else
+             specs) :+ CPPMemberOf[G](className, access, isConstructor)(f.o),
+          renameDeclarator(f.declarator, memberName),
+          f.body,
+        )(f.blame)(f.o)
+    }
+  }
+
+  // Member functions found while converting a class definition
+  private val pendingMemberFunctions
+      : scala.collection.mutable.ArrayBuffer[CPPFunctionDefinition[G]] = scala
+    .collection.mutable.ArrayBuffer()
+
+  // Structs and classes with data members. Structs and classes only differ in
+  // the default access of their members: public for a struct, private for a class.
+  def convert(
+      implicit classSpec: ClassSpecifierContext
+  ): CPPClassDefinition[G] =
+    classSpec match {
+      case ClassSpecifier0(
+            ClassHead0(
+              key,
+              None,
+              Some(ClassHeadName0(None, ClassName0(name))),
+              None,
+              None,
+            ),
+            _,
+            members,
+            _,
+          ) =>
+        val isStruct =
+          key match {
+            case ClassKey0(_) => false
+            case ClassKey1(_) => true
+          }
+        var access =
+          if (isStruct)
+            "public"
+          else
+            "private"
+        val items = members.toSeq.flatMap { case MemberSpecification0(items) =>
+          items
+        }
+        val fields = items.flatMap {
+          case MemberSpecificationItem1(spec, _) =>
+            access =
+              spec match {
+                case AccessSpecifier0(a) => a
+                case AccessSpecifier1(a) => a
+                case AccessSpecifier2(a) => a
+              }
+            Nil
+          case MemberSpecificationItem0(
+                member @ Memberdeclaration0(None, maybeSpecs, Some(decls), _)
+              ) =>
+            val convertedSpecs = maybeSpecs.toSeq.flatMap(convert(_))
+            val className = convert(name)
+            // Declarations of member functions, defined outside of the class
+            val (functions, dataMembers) = convert(decls)
+              .partition(isFunctionDeclarator)
+            functions.foreach { d =>
+              val memberName = CPP.nameFromDeclarator(d)
+              val isConstructor =
+                memberName == className &&
+                  !convertedSpecs.exists(_.isInstanceOf[CPPTypeSpecifier[G]])
+              memberPrototypes(className + "::" + memberName) =
+                (className, access, isConstructor)
+            }
+            if (dataMembers.nonEmpty && maybeSpecs.isEmpty)
+              ??(member)
+            dataMembers.map(d =>
+              new CPPClassField[G](access, convertedSpecs, d)(OriginProvider(
+                member
+              ))
+            )
+          case MemberSpecificationItem0(Memberdeclaration1(funcDef)) =>
+            val f = convert(funcDef)
+            val className = convert(name)
+            // A constructor has the name of the class and no return type
+            val isConstructor =
+              CPP.nameFromDeclarator(f.declarator) == className &&
+                !f.specs.exists(_.isInstanceOf[CPPTypeSpecifier[G]])
+            pendingMemberFunctions += new CPPFunctionDefinition[G](
+              f.contract,
+              (if (isConstructor)
+                 f.specs :+ new CPPVoid[G]()(OriginProvider(funcDef))
+               else
+                 f.specs) :+
+                CPPMemberOf[G](className, access, isConstructor)(OriginProvider(
+                  funcDef
+                )),
+              f.declarator,
+              f.body,
+            )(f.blame)(f.o)
+            Nil
+          case MemberSpecificationItem0(member) => ??(member)
+        }
+        CPPClassDefinition(convert(name), isStruct, fields)
+      case _ => ??(classSpec)
+    }
+
+  def convert(
+      implicit decls: MemberDeclaratorListContext
+  ): Seq[CPPDeclarator[G]] =
+    decls match {
+      case MemberDeclaratorList0(d) => Seq(convert(d))
+      case MemberDeclaratorList1(init, _, last) =>
+        convert(init) :+ convert(last)
+    }
+
+  def convert(implicit decl: MemberDeclaratorContext): CPPDeclarator[G] =
+    decl match {
+      case MemberDeclarator0(declarator) => convert(declarator)
+      case _ => ??(decl)
+    }
+
   def convert(implicit declarator: DeclaratorContext): CPPDeclarator[G] =
     declarator match {
       case Declarator0(pointerDeclarator) => convert(pointerDeclarator)
@@ -1091,7 +1386,9 @@ case class CPPToCol[G](
       case PointerOperator0(_, None) => Seq(CPPReference())
       case PointerOperator0(_, _) => ??(pointerOp)
       case PointerOperator1(_, _) => ??(pointerOp)
-      case PointerOperator2(None, _, None, None) => Seq(CPPPointer())
+      case PointerOperator2(None, _, None, quals)
+          if quals.forall(isConstOnly) =>
+        Seq(CPPPointer())
       case PointerOperator2(_, _, _, _) => ??(pointerOp)
     }
 
@@ -1125,19 +1422,45 @@ case class CPPToCol[G](
       implicit paramsAndQuals: ParametersAndQualifiersContext
   ): (Seq[CPPParam[G]], Boolean) =
     paramsAndQuals match {
-      case ParametersAndQualifiers0(_, None, _, None, None, None, None) =>
+      // A const member function, `int get() const`, cannot change the object;
+      // VerCors checks this through permissions instead
+      case ParametersAndQualifiers0(_, None, _, quals, None, None, None)
+          if quals.forall(isConstOnly) =>
         (Seq(), false)
       case ParametersAndQualifiers0(
             _,
             Some(paramDeclClause),
             _,
+            quals,
             None,
             None,
             None,
-            None,
-          ) =>
+          ) if quals.forall(isConstOnly) =>
         convert(paramDeclClause)
       case ParametersAndQualifiers0(_, _, _, _, _, _, _) => ??(paramsAndQuals)
+    }
+
+  def convert(
+      implicit qual: ValEmbedTypeQualifierContext
+  ): CPPTypeSpecifier[G] =
+    qual match {
+      case ValEmbedTypeQualifier0(_, inner, _) => convert(inner)
+      case ValEmbedTypeQualifier1(inner) => convert(inner)
+    }
+
+  def convert(implicit qual: ValTypeQualifierContext): CPPTypeSpecifier[G] =
+    qual match {
+      case ValUnique(_, _, uniqueId, _) => CPPUnique[G](convert(uniqueId))
+      case ValUniquePointerField(_, _, _, _, _, _) => ??(qual)
+    }
+
+  private def isConstOnly(quals: CvqualifierseqContext): Boolean =
+    quals match {
+      case Cvqualifierseq0(qs) =>
+        qs.forall {
+          case CvQualifier0(_) => true
+          case _ => false
+        }
     }
 
   def convert(
@@ -1148,6 +1471,7 @@ case class CPPToCol[G](
         (convert(paramDeclList), false)
       case ParameterDeclarationClause0(paramDeclList, Some(_)) =>
         (convert(paramDeclList), true)
+      case ParameterDeclarationClause1(_) => (Seq(), true)
     }
 
   def convert(
@@ -1263,7 +1587,12 @@ case class CPPToCol[G](
     stat match { case LangStatement0(stat) => convert(stat) }
 
   def convert(implicit t: LangTypeContext): Type[G] =
-    t match { case LangType0(typeSpec) => CPPPrimitiveType(convert(typeSpec)) }
+    t match {
+      case LangType0(typeSpec, stars) =>
+        stars.foldLeft[Type[G]](CPPPrimitiveType(convert(typeSpec)))((t, _) =>
+          TPointer(t, None)
+        )
+    }
 
   def convert(id: LangIdContext): String =
     id match { case LangId0(id) => convert(id) }
@@ -1361,6 +1690,8 @@ case class CPPToCol[G](
   ): Unit =
     contract match {
       case ValEmbedContract0(blocks) => blocks.foreach(convert(_, collector))
+      // extract_body is only for GPU kernels
+      case ValEmbedContract1(_, _, _, _, _) => ??(contract)
     }
 
   def convert(
@@ -1445,6 +1776,7 @@ case class CPPToCol[G](
         name match {
           case "pure" => collector.pure += mod
           case "inline" => collector.inline += mod
+          case "opaque" => collector.opaque += mod
           case "thread_local" => collector.threadLocal += mod
           case "bip_annotation" =>
             fail(mod, "This modifier is not allowed here.")
@@ -1861,6 +2193,7 @@ case class CPPToCol[G](
                   convert(definition),
                   c.consumeApplicableContract(blame(decl)),
                   m.consume(m.inline),
+                  opaque = m.consume(m.opaque),
                 )(blame(decl))(namedOrigin)
               },
             ),

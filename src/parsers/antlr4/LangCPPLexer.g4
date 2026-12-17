@@ -39,7 +39,7 @@ StringLiteral:
 
 BooleanLiteral: False | True;
 
-PointerLiteral: Nullptr;
+PointerLiteral: Nullptr | 'NULL';
 
 UserDefinedLiteral:
 	UserDefinedIntegerLiteral

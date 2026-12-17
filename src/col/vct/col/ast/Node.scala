@@ -3302,6 +3302,53 @@ final case class CPPUnsigned[G]()(implicit val o: Origin)
     extends CPPTypeSpecifier[G] with CPPUnsignedImpl[G]
 final case class CPPBool[G]()(implicit val o: Origin)
     extends CPPTypeSpecifier[G] with CPPBoolImpl[G]
+final case class CPPExtern[G]()(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPExternImpl[G]
+
+/** Marks a function definition as a member function of the struct or class
+  * `className`. Member functions defined inside a class are moved out of it by
+  * the parser.
+  */
+final case class CPPMemberOf[G](
+    className: String,
+    access: String,
+    isConstructor: Boolean,
+)(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPMemberOfImpl[G]
+
+/** A struct or class definition, e.g. `struct P { int x; };`. Structs and
+  * classes only differ in the default access of their members.
+  */
+final case class CPPClassDefinition[G](
+    name: String,
+    isStruct: Boolean,
+    members: Seq[CPPClassField[G]],
+)(implicit val o: Origin)
+    extends CPPTypeSpecifier[G] with CPPClassDefinitionImpl[G]
+
+/** A data member of a struct or class. `access` is "public", "protected" or
+  * "private".
+  */
+@family
+final class CPPClassField[G](
+    val access: String,
+    val specs: Seq[CPPDeclarationSpecifier[G]],
+    val declarator: CPPDeclarator[G],
+)(implicit val o: Origin)
+    extends Declaration[G] with CPPClassFieldImpl[G]
+
+/** `unique<i>` on a type: pointers to it point into a separate heap, so they
+  * cannot alias pointers of other unique types.
+  */
+final case class CPPUnique[G](i: BigInt)(implicit val o: Origin)
+    extends CPPTypeSpecifier[G] with CPPUniqueImpl[G]
+
+/** `const`: it does not change the type, as writes are checked through
+  * permissions, but a global constant with a literal value is that value.
+  */
+final case class CPPConst[G]()(implicit val o: Origin)
+    extends CPPTypeSpecifier[G] with CPPConstImpl[G]
+
 final case class CPPTypedefName[G](
     var nestedName: String,
     genericArgs: Seq[CPPExprOrTypeSpecifier[G]],
@@ -3429,6 +3476,12 @@ final case class CPPInvocation[G](
     extends CPPExpr[G] with CPPInvocationImpl[G] {
   var ref: Option[CPPInvocationTarget[G]] = None
 }
+
+/** A C-style cast `(T) e` or `static_cast<T>(e)`. */
+final case class CPPCast[G](expr: Expr[G], castType: Type[G])(
+    implicit val o: Origin
+) extends CPPExpr[G] with CPPCastImpl[G]
+
 final case class CPPLambdaRef[G]()(implicit val o: Origin)
     extends CPPExpr[G] with CPPLambdaRefImpl[G]
 final case class CPPLambdaDefinition[G](
@@ -3442,6 +3495,11 @@ final case class CPPLiteralArray[G](exprs: Seq[Expr[G]])(implicit val o: Origin)
     extends CPPExpr[G] with CPPLiteralArrayImpl[G]
 
 sealed trait CPPType[G] extends Type[G] with CPPTypeImpl[G]
+
+/** The type of a value of a C++ struct or class. */
+final case class CPPTClass[G](ref: Ref[G, CPPGlobalDeclaration[G]])(
+    implicit val o: Origin = DiagnosticOrigin
+) extends CPPType[G] with CPPTClassImpl[G]
 final case class CPPPrimitiveType[G](
     specifiers: Seq[CPPDeclarationSpecifier[G]]
 )(implicit val o: Origin = DiagnosticOrigin)

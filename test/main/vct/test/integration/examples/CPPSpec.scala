@@ -24,6 +24,459 @@ class CPPSpec extends VercorsSpec {
   vercors should verify using silicon example "concepts/cpp/methods/Predicates.cpp"
   vercors should verify using silicon example "concepts/cpp/methods/PureGhostMethod.cpp"
 
+  // Structs and classes
+  vercors should verify using silicon example "concepts/cpp/Structs.cpp"
+
+  // Constructors
+  vercors should verify using silicon in "Constructor with member initializer list" cpp
+"""
+struct P {
+  int x;
+  int y;
+
+  //@ ensures x == a && y == b;
+  P(int a, int b) : x(a), y(b) {}
+};
+
+//@ ensures \result == 3;
+int f() {
+  P p(1, 2);
+  return p.x + p.y;
+}
+"""
+
+  vercors should verify using silicon in "Constructor assigning fields in its body, called as P(5)" cpp
+"""
+struct P {
+  int x;
+  int y;
+
+  //@ ensures x == a && y == 0;
+  P(int a) {
+    x = a;
+    y = 0;
+  }
+};
+
+//@ ensures \result == 5;
+int f() {
+  P p = P(5);
+  return p.x + p.y;
+}
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "Wrong postcondition after a constructor" cpp
+"""
+struct P {
+  int x;
+
+  //@ ensures x == a;
+  P(int a) : x(a) {}
+};
+
+//@ ensures \result == 2;
+int f() {
+  P p(1);
+  return p.x;
+}
+"""
+
+  // Member functions
+  vercors should verify using silicon in "Member functions called on a struct value" cpp
+"""
+struct Counter {
+  int count;
+
+  //@ context Perm(count, write);
+  //@ ensures count == \old(count) + 1;
+  void inc() {
+    count = count + 1;
+  }
+
+  //@ context Perm(this->count, 1\2);
+  //@ ensures \result == this->count;
+  int get() {
+    return this->count;
+  }
+};
+
+//@ ensures \result == 2;
+int f() {
+  Counter c;
+  c.count = 0;
+  c.inc();
+  c.inc();
+  return c.get();
+}
+"""
+
+  vercors should verify using silicon in "Member functions calling each other, called through a pointer" cpp
+"""
+struct Counter {
+  int count;
+
+  //@ context Perm(count, write);
+  //@ ensures count == \old(count) + 1;
+  void inc() {
+    count = count + 1;
+  }
+
+  //@ context Perm(count, write);
+  //@ ensures count == \old(count) + 2;
+  void inc2() {
+    inc();
+    inc();
+  }
+};
+
+//@ context p != NULL ** Perm(p->count, write);
+//@ ensures p->count == \old(p->count) + 2;
+void f(Counter* p) {
+  p->inc2();
+}
+"""
+
+  vercors should verify using silicon in "Member functions and a constructor defined outside of the class" cpp
+"""
+class Counter {
+public:
+  int count;
+  Counter(int start);
+  void inc();
+  int get();
+};
+
+//@ ensures count == start;
+Counter::Counter(int start) {
+  count = start;
+}
+
+//@ context Perm(count, write);
+//@ ensures count == \old(count) + 1;
+void Counter::inc() {
+  count = count + 1;
+}
+
+//@ context Perm(count, 1\2);
+//@ ensures \result == count;
+int Counter::get() {
+  return this->count;
+}
+
+//@ ensures \result == 6;
+int f() {
+  Counter c(4);
+  c.inc();
+  c.inc();
+  return c.get();
+}
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "Member function defined outside of the class with a wrong postcondition" cpp
+"""
+struct Counter {
+  int count;
+  void inc();
+};
+
+//@ context Perm(count, write);
+//@ ensures count == \old(count) + 2;
+void Counter::inc() {
+  count = count + 1;
+}
+"""
+
+  // const only restricts writes, which the compiler checks; VerCors ignores it
+  vercors should verify using silicon in "Const qualifiers" cpp
+"""
+struct Counter {
+  int count;
+
+  //@ context Perm(count, 1\2);
+  //@ ensures \result == count;
+  int get() const {
+    return count;
+  }
+};
+
+//@ context p != NULL ** \pointer_length(p) == 2 ** Perm(p[0], 1\2) ** Perm(p[1], 1\2);
+//@ ensures \result == p[0] + p[1];
+int sum(const int* const p) {
+  const int a = p[0];
+  return a + p[1];
+}
+"""
+
+  vercors should verify using silicon in "Calls to functions with a variable number of arguments" cpp
+"""
+#include <stdio.h>
+
+//@ ensures \result == x;
+int first(int x, ...);
+
+//@ requires x == 3;
+void f(int x) {
+  printf("%d and %d\n", x, x + 1);
+  int y = first(x, 1, 2);
+  //@ assert y == 3;
+}
+"""
+
+  vercors should verify using silicon in "Nothing after exit is executed" cpp
+"""
+#include <stdlib.h>
+
+void f(int x) {
+  if (x < 0) {
+    exit(EXIT_FAILURE);
+  }
+  //@ assert x >= 0;
+}
+"""
+
+  vercors should verify using silicon in "Unique pointer types" cpp
+"""
+//@ context x != NULL ** \pointer_length(x) == 1 ** Perm(x[0], write);
+//@ context y != NULL ** \pointer_length(y) == 1 ** Perm(y[0], write);
+void f(/*@ unique<1> @*/ int* x, /*@ unique<2> @*/ int* y) {
+  x[0] = 1;
+  y[0] = 2;
+  //@ assert x[0] == 1;
+}
+"""
+
+  vercors should error withCode "disallowedQualifiedCoercion" in "Assigning between different unique pointer types" cpp
+"""
+void f(/*@ unique<1> @*/ int* x, /*@ unique<2> @*/ int* y) {
+  y = x;
+}
+"""
+
+  // The linkage does not matter for verification
+  vercors should verify using silicon in "Declarations with C linkage" cpp
+"""
+extern "C" {
+//@ ensures \result == x * 2;
+int twice(int x) {
+  return x + x;
+}
+}
+
+extern "C" /*@ ensures \result == 8; @*/ int eight() {
+  return twice(4);
+}
+"""
+
+  // Other preprocessor directives used to be taken for line markers
+  vercors should verify using silicon in "Loop with a pragma" cpp
+"""
+//@ ensures \result == 4;
+int count() {
+  int s = 0;
+  //@ loop_invariant 0 <= i && i <= 4 && s == i;
+  #pragma unroll
+  for (int i = 0; i < 4; i++) {
+    s = s + 1;
+  }
+  return s;
+}
+"""
+
+  // A global constant is its value, and needs no permission
+  vercors should verify using silicon in "Global constant" cpp
+"""
+const int N = 64;
+
+//@ ensures \result == N + 1;
+int f() {
+  return N + 1;
+}
+"""
+
+  vercors should fail withCode "memberFunctionOnNull" using silicon in "Calling a member function on a possibly null pointer" cpp
+"""
+struct Counter {
+  int count;
+
+  //@ context Perm(count, write);
+  void inc() {
+    count = count + 1;
+  }
+};
+
+void f(Counter* p) {
+  p->inc();
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "Member function of a class with private fields" cpp
+"""
+class Counter {
+private:
+  int count;
+public:
+  //@ context Perm(count, write);
+  //@ ensures count == 0;
+  void reset() {
+    count = 0;
+  }
+};
+
+//@ ensures true;
+void f() {
+  Counter c;
+  c.reset();
+  //@ assert false;
+}
+"""
+
+  vercors should verify using silicon in "malloc and free" cpp
+"""
+#include <stdlib.h>
+
+//@ ensures \result == 3;
+int f() {
+  int* a = (int*) malloc(4 * sizeof(int));
+  //@ assume a != NULL;
+  a[0] = 1;
+  a[3] = 2;
+  int r = a[0] + a[3];
+  free(a);
+  return r;
+}
+"""
+
+  vercors should fail withCode "ptrBlock" using silicon in "Access beyond a malloc-ed block" cpp
+"""
+#include <stdlib.h>
+
+void f() {
+  int* a = (int*) malloc(4 * sizeof(int));
+  //@ assume a != NULL;
+  a[4] = 1;
+}
+"""
+
+  vercors should verify using silicon in "C-style casts between numbers" cpp
+"""
+//@ ensures \result == 2;
+int f(float x) {
+  int i = (int) 2.5f;
+  float y = (float) i;
+  return i;
+}
+"""
+
+  vercors should verify using silicon in "Struct with fields" cpp
+"""
+struct P {
+  int x;
+  int y;
+};
+
+//@ ensures \result == 3;
+int f() {
+  P p;
+  p.x = 1;
+  p.y = 2;
+  return p.x + p.y;
+}
+"""
+
+  vercors should verify using silicon in "Class with access specifiers" cpp
+"""
+class P {
+public:
+  int x;
+private:
+  int y;
+};
+
+//@ ensures \result == 1;
+int f() {
+  P p;
+  p.x = 1;
+  return p.x;
+}
+"""
+
+  vercors should verify using silicon in "Struct fields through a pointer" cpp
+"""
+struct P {
+  int x;
+  int y;
+};
+
+//@ context p != NULL ** Perm(p->x, write) ** Perm(p->y, 1\2);
+//@ ensures p->x == \old(p->x) + p->y;
+void add(P* p) {
+  p->x = p->x + p->y;
+}
+"""
+
+  vercors should verify using silicon in "Struct passed by value" cpp
+"""
+struct P {
+  int x;
+  int y;
+};
+
+//@ context Perm(p.x, read) ** Perm(p.y, read);
+//@ ensures \result == p.x + p.y;
+int sum(P p) {
+  return p.x + p.y;
+}
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "Wrong postcondition about a struct field" cpp
+"""
+struct P {
+  int x;
+};
+
+//@ ensures \result == 2;
+int f() {
+  P p;
+  p.x = 1;
+  return p.x;
+}
+"""
+
+  vercors should verify using silicon in "Declaring a pointer to a struct is not a multiplication" cpp
+"""
+struct P { int x; };
+void f() {
+  P p;
+  P *q;
+  q = &p;
+}
+"""
+
+  vercors should verify using silicon in "Elaborated struct type names" cpp
+"""
+struct P { int x; };
+void f() {
+  struct P p;
+  struct P *q;
+  q = &p;
+  q->x = 1;
+}
+"""
+
+  vercors should verify using silicon in "Two structs with the same field names" cpp
+"""
+struct A { int x; };
+struct B { int x; };
+//@ ensures \result == 3;
+int f() {
+  A a;
+  B b;
+  a.x = 1;
+  b.x = 2;
+  return a.x + b.x;
+}
+"""
+
   vercors should error withCode "preprocessorError" in "Source file with preprocessor error" cpp
   """
   #define foo(

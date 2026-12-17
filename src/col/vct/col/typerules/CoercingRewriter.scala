@@ -1697,6 +1697,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
     }
   }
 
+  override def coerceCPPCast(e: CPPCast[Pre]): Expr[Pre] = e
+
   override def coerceCPPLambdaRef(e: CPPLambdaRef[Pre]): Expr[Pre] = {
     implicit val o: Origin = e.o
     e match { case CPPLambdaRef() => e }
@@ -5246,6 +5248,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case definition: CFunctionDefinition[Pre] => definition
       case declaration: CGlobalDeclaration[Pre] => declaration
       case declaration: CStructMemberDeclarator[Pre] => declaration
+      case declaration: CPPClassField[Pre] => declaration
       case cons: Constructor[Pre] => cons
       case definition: CPPFunctionDefinition[Pre] => definition
       case declaration: CPPGlobalDeclaration[Pre] => declaration

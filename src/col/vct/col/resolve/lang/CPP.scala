@@ -3,6 +3,7 @@ package vct.col.resolve.lang
 import hre.util.FuncTools
 import vct.col.ast._
 import vct.col.origin._
+import vct.col.ref.Ref
 import vct.col.resolve._
 import vct.col.resolve.ctx._
 import vct.col.typerules.Types
@@ -32,6 +33,8 @@ case object CPP {
 
   val NUMBER_LIKE_TYPES: Seq[Seq[CPPDeclarationSpecifier[_]]] = Seq(
     Seq(CPPInt()),
+    Seq(CPPShort()),
+    Seq(CPPShort(), CPPInt()),
     Seq(CPPLong()),
     Seq(CPPLong(), CPPInt()),
     Seq(CPPLong(), CPPLong()),
@@ -111,13 +114,76 @@ case object CPP {
         DeclaratorInfo(params = None, typeOrReturnType = t => t, name)
     }
 
+  /** The struct or class defined by a global declaration, if any. */
+  def classDefinition[G](
+      decl: CPPGlobalDeclaration[G]
+  ): Option[CPPClassDefinition[G]] =
+    decl.decl.specs.collectFirst { case d: CPPClassDefinition[G] => d }
+
+  /** The class that a member function belongs to, if any. */
+  def memberOf[G](
+      func: CPPFunctionDefinition[G],
+      ctx: ReferenceResolutionContext[G],
+  ): Option[CPPGlobalDeclaration[G]] =
+    func.specs.collectFirst { case m: CPPMemberOf[G] => m.className }
+      .flatMap(name =>
+        ctx.stack.flatten.collectFirst {
+          case RefCPPClass(decl) if classDefinition(decl).get.name == name =>
+            decl
+        }
+      )
+
+  def findClassMethods[G](
+      decl: CPPGlobalDeclaration[G],
+      name: String,
+      ctx: ReferenceResolutionContext[G],
+  ): Seq[RefCPPFunctionDefinition[G]] = {
+    val className = classDefinition(decl).get.name
+    ctx.stack.flatten.collect {
+      case ref @ RefCPPFunctionDefinition(func)
+          if ref.name == name && func.specs.exists {
+            case CPPMemberOf(`className`, _, false) => true
+            case _ => false
+          } =>
+        ref
+    }.distinct
+  }
+
+  def findClassField[G](
+      decl: CPPGlobalDeclaration[G],
+      name: String,
+  ): Option[RefCPPClassField[G]] =
+    classDefinition(decl).toSeq.flatMap(_.members).map(RefCPPClassField(_))
+      .find(_.name == name)
+
   def getBaseTypeFromSpecs[G](
       specs: Seq[CPPDeclarationSpecifier[G]],
       context: Option[Node[G]] = None,
   ): Type[G] =
+    specs.collectFirst { case u: CPPUnique[G] => u } match {
+      case Some(u) =>
+        TUnique(
+          getBaseTypeFromSpecs(
+            specs.filterNot(_.isInstanceOf[CPPUnique[G]]),
+            context,
+          ),
+          u.i,
+        )(u.o)
+      case None =>
+        getUnqualifiedTypeFromSpecs(
+          specs.filterNot(s => s.isInstanceOf[CPPConst[G]]),
+          context,
+        )
+    }
+
+  private def getUnqualifiedTypeFromSpecs[G](
+      specs: Seq[CPPDeclarationSpecifier[G]],
+      context: Option[Node[G]],
+  ): Type[G] =
     specs.collect { case spec: CPPTypeSpecifier[G] => spec } match {
       case Seq(CPPVoid()) => TVoid()
       case Seq(CPPChar()) => TChar()
+      case Seq(CPPSigned() | CPPUnsigned(), CPPChar()) => TChar()
       case t if CPP.NUMBER_LIKE_SPECIFIERS.contains(t) => {
         val cint = TCInt[G]()
         cint.signed = isSigned(specs);
@@ -179,7 +245,13 @@ case object CPP {
           case _ => throw CPPTypeNotSupported(context)
         }
       case Seq(CPPTypedefName("VERCORS::LAMBDA", _)) => CPPTLambda()
-      case Seq(defn @ CPPTypedefName(_, _)) => Types.notAValue(defn.ref.get)
+      case Seq(defn @ CPPTypedefName(_, _)) =>
+        defn.ref.get match {
+          case RefCPPClass(decl) => CPPTClass(decl.ref)
+          case ref => Types.notAValue(ref)
+        }
+      // Using a struct or class right where it is defined, e.g. `struct P {...} p;`
+      case Seq(defn: CPPClassDefinition[G]) => TVoid()
       case Seq(CPPSpecificationType(typ)) => typ
       case spec +: _ => throw CPPTypeNotSupported(context.orElse(Some(spec)))
       case _ => throw CPPTypeNotSupported(context)
@@ -264,6 +336,8 @@ case object CPP {
             }
           case _ => Nil
         }
+      case CPPTClass(Ref(decl)) =>
+        findClassField(decl, name).toSeq ++ findClassMethods(decl, name, ctx)
       case t: SYCLTClass[G] =>
         findCPPName(t.namespacePath + "::" + name, ctx).collect({
           case decl: CPPDerefTarget[G]
@@ -292,6 +366,26 @@ case object CPP {
       case target: RefCPPFunctionDefinition[G]
           if target.name == nameFromDeclarator(declarator) =>
         target
+    }
+
+  def declaratorIsVarargs(decl: CPPDeclarator[_]): Boolean =
+    decl match {
+      case f: CPPTypedFunctionDeclarator[_] => f.varargs
+      case CPPAddressingDeclarator(_, inner) => declaratorIsVarargs(inner)
+      case _ => false
+    }
+
+  /** Whether the target is a C++ function with a variable number of arguments,
+    * like `int printf(const char *format, ...)`.
+    */
+  def isVarargs[G](ref: CPPInvocationTarget[G]): Boolean =
+    ref match {
+      case globalDeclRef: RefCPPGlobalDeclaration[G]
+          if globalDeclRef.decls.decl.inits.size == 1 =>
+        declaratorIsVarargs(globalDeclRef.decls.decl.inits.head.decl)
+      case functionDeclRef: RefCPPFunctionDefinition[G] =>
+        declaratorIsVarargs(functionDeclRef.decl.declarator)
+      case _ => false
     }
 
   def getParamTypes[G](ref: CPPInvocationTarget[G]): Seq[Type[G]] =
@@ -326,11 +420,31 @@ case object CPP {
       case _ => Seq()
     }
 
+  /** Argument compatibility for C++ calls: as for other languages, but any
+    * pointer may be passed for a `void*` parameter.
+    */
+  def compatTypes[G](
+      args: Seq[Expr[G]],
+      types: Seq[Type[G]],
+      varargs: Boolean = false,
+  ): Boolean =
+    (args.size == types.size || (varargs && args.size > types.size)) &&
+      types.zip(args).forall { case (t, e) =>
+        (unwrappedType(t), unwrappedType(e.t)) match {
+          case (TPointer(TVoid(), _), other) if other.asPointer.isDefined =>
+            true
+          case (TPointer(TPointer(TVoid(), _), _), TPointer(inner, _))
+              if unwrappedType(inner).asPointer.isDefined =>
+            true
+          case _ => t.superTypeOf(e.t)
+        }
+      }
+
   def resolveInvocation[G](
       applicable: Expr[G],
       args: Seq[Expr[G]],
       ctx: ReferenceResolutionContext[G],
-  ): CPPInvocationTarget[G] =
+  ): CPPInvocationTarget[G] = {
     applicable.t match {
       case t: TNotAValue[G] =>
         (t.decl.get, applicable) match {
@@ -344,7 +458,7 @@ case object CPP {
             }
           // The previously found method is already the correct one
           case (target: CPPInvocationTarget[G], _)
-              if Util.compatTypes(args, getParamTypes(target)) =>
+              if compatTypes(args, getParamTypes(target), isVarargs(target)) =>
             target
           case (_, local @ CPPLocal(name, genericArgs)) =>
             // Currently linked method does not have correct params
@@ -373,13 +487,15 @@ case object CPP {
         }
       case _ => throw NotApplicable(applicable)
     }
+  }
 
   private def findAlternativeInvocationTarget[G](
       applicable: Expr[G],
       args: Seq[Expr[G]],
       decls: Seq[CPPInvocationTarget[G]],
   ): CPPInvocationTarget[G] = {
-    decls.find(value => Util.compatTypes(args, getParamTypes(value)))
+    decls
+      .find(value => compatTypes(args, getParamTypes(value), isVarargs(value)))
       .getOrElse(throw NotApplicable(applicable))
   }
 }

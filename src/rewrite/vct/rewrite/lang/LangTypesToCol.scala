@@ -355,18 +355,21 @@ case class LangTypesToCol[Pre <: Generation](platformContext: PlatformContext)
       // Only accept reference parameters for type sycl::handler, as we only need & support for a lambda method with that parameter
       throw CPP.CPPTypeNotSupported(Some(declarator))
     }
-    val otherSpecifiers = specifiers
-      .filter(!_.isInstanceOf[CPPTypeSpecifier[Pre]]).map(dispatch)
+    // `const` does not change the type, but is kept for LangCPPToCol
+    val otherSpecifiers = specifiers.filter {
+      case _: CPPConst[Pre] => true
+      case _: CPPTypeSpecifier[Pre] => false
+      case _ => true
+    }.map(dispatch)
     val newSpecifiers =
       CPPSpecificationType[Post](dispatch(info.typeOrReturnType(baseType))) +:
         otherSpecifiers
     val newDeclarator =
       info.params match {
         case Some(params) =>
-          // PB TODO: varargs is discarded here.
           CPPTypedFunctionDeclarator[Post](
             cPPParams.dispatch(params),
-            varargs = false,
+            varargs = CPP.declaratorIsVarargs(declarator),
             CPPName(info.name),
           )
         case None => CPPName[Post](info.name)
@@ -487,6 +490,33 @@ case class LangTypesToCol[Pre <: Generation](platformContext: PlatformContext)
             )
           ))
         })
+      case declaration: CPPGlobalDeclaration[Pre]
+          if CPP.classDefinition(declaration).isDefined =>
+        // A struct or class definition: normalize the types of its fields
+        implicit val o: Origin = declaration.o
+        if (declaration.decl.inits.nonEmpty)
+          throw CPP.CPPTypeNotSupported(Some(declaration))
+        val defn = CPP.classDefinition(declaration).get
+        val members = defn.members.map { field =>
+          val (specs, decl) = normalizeCPPDeclaration(
+            field.specs,
+            field.declarator,
+            context = Some(field),
+          )
+          val newField =
+            new CPPClassField[Post](field.access, specs, decl)(field.o)
+          newField
+        }
+        globalDeclarations.succeed(
+          declaration,
+          declaration.rewrite(decl =
+            declaration.decl.rewrite(specs =
+              Seq(CPPClassDefinition[Post](defn.name, defn.isStruct, members)(
+                defn.o
+              ))
+            )
+          ),
+        )
       case declaration: CPPGlobalDeclaration[Pre] =>
         declaration.decl.inits.foreach(init => {
           implicit val o: Origin = init.o

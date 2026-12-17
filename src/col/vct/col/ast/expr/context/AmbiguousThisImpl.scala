@@ -23,6 +23,8 @@ trait AmbiguousThisImpl[G] extends AmbiguousThisOps[G] {
       case RefModel(decl) => TModel(decl.ref)
       case RefPVLChoreography(decl) => TPVLChoreography(decl.ref)
       case RefChoreography(decl) => TChoreography(decl.ref)
+      // In C++, `this` is a pointer to the object
+      case RefCPPClass(decl) => TPointer(CPPTClass(decl.ref), None)
     }
 
   override def precedence: Int = Precedence.ATOMIC
