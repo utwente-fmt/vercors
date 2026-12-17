@@ -15,6 +15,7 @@ class GpgpuSpec extends VercorsSpec {
   vercors should verify using silicon example "concepts/gpgpu/cuda_matmul.cu"
   vercors should verify using silicon example "concepts/gpgpu/cuda_matmul_tiled.cu"
   vercors should verify using silicon example "concepts/gpgpu/cuda_reduce.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_jacobi.cu"
 
   vercors should verify using silicon example "concepts/gpgpu/dynamic_shared_cuda.cu"
   vercors should verify using silicon example "concepts/gpgpu/dynamic_shared_opencl.cl"
