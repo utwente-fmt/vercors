@@ -461,7 +461,7 @@ case class ExtractPostconditionUnsatisfiable(node: Extract[_])
     extends ExtractFailure with NodeVerificationFailure {
   override def code: String = "extractPostUnsatisfiable"
   override def descInContext: String =
-    "The postcondition of this extracted part may be unsatisfiable. An extracted part only knows its own contract (e.g. its loop invariant), which may be missing facts such as `p != NULL` or `\\pointer_length(p) == n`."
+    "The postcondition of this extracted part may be unsatisfiable. An extracted part only knows its own contract, which may be missing facts."
   override def inlineDescWithSource(source: String): String =
     s"The postcondition of the extracted part `$source` may be unsatisfiable: it only knows its own contract, which may be missing facts."
 }
