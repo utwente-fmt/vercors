@@ -76,6 +76,19 @@ case object LangCToCol {
       }
   }
 
+  private case class ExtractedGPUBodyFail(kernel: CGpgpuKernelSpecifier[_])
+      extends Blame[ExtractFailure] {
+    override def blame(error: ExtractFailure): Unit =
+      error match {
+        case _: ExtractPostconditionUnsatisfiable =>
+          kernel.blame.blame(ExtractedKernelPostconditionUnsatisfiable(kernel))
+        case failure: ExtractTerminationMeasureFailed =>
+          PanicBlame(
+            "The decrease clause should fail on the kernel, not the extracted body"
+          ).blame(failure)
+      }
+  }
+
   private case class WrongGPUDimension(o: Origin) extends UserError {
     override def code: String = "wrongGPUDimension"
     override def text: String =
@@ -1272,9 +1285,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                               ExtractedGPUBodyContractFail(kernelSpec)
                             ),
                             contract.decreases.map(rw.dispatch),
-                          )(PanicBlame(
-                            "The decrease clause should fail on the kernel, not the extracted body"
-                          ))
+                          )(ExtractedGPUBodyFail(kernelSpec))
                         } else { rw.dispatch(implFiltered.get) }
 
                       val innerContent = ParStatement(

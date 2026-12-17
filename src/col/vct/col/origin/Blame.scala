@@ -922,6 +922,16 @@ case class ExtractedKernelPostconditionFailed(
     s"The postcondition of `$node` may not hold, since $failure."
 }
 
+case class ExtractedKernelPostconditionUnsatisfiable(
+    node: CGpgpuKernelSpecifier[_]
+) extends KernelFailure with NodeVerificationFailure {
+  override def code: String = "postExtractedKernelUnsatisfiable"
+  override def descInContext: String =
+    "The postcondition of this extracted kernel body, including its thread bounds and context, may be unsatisfiable (equivalent to false)."
+  override def inlineDescWithSource(source: String): String =
+    s"The postcondition of the extracted body of `$source` may be unsatisfiable."
+}
+
 case class KernelPredicateNotInjective(
     kernel: Either[CGpgpuKernelSpecifier[_], CPPLambdaDefinition[_]],
     predicate: Expr[_],
