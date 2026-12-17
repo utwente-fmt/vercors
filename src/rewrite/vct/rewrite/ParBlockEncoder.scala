@@ -127,7 +127,18 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
   def quantify(block: ParBlock[Pre], expr: Expr[Pre], nonEmpty: Boolean)(
       implicit o: Origin
   ): Expr[Post] = {
-    val exprs = AstBuildHelpers.unfoldStar(expr)
+    // c ==> (P ** Q) is quantified as (c ==> P) ** (c ==> Q), so that each
+    // part can be injective on its own. Only when c binds no variables, as it
+    // is rewritten once for each part.
+    def splitImplies(e: Expr[Pre]): Seq[Expr[Pre]] =
+      e match {
+        case i @ Implies(c, body)
+            if AstBuildHelpers.unfoldStar(body).size > 1 &&
+              !c.exists { case _: Binder[Pre] => true } =>
+          AstBuildHelpers.unfoldStar(body).map(part => Implies(c, part)(i.o))
+        case other => Seq(other)
+      }
+    val exprs = AstBuildHelpers.unfoldStar(expr).flatMap(splitImplies)
     val vars = block.iters.map(_.variable).toSet
 
     val rewrittenExpr = exprs.map(e => {
@@ -138,14 +149,19 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
           vars
       val nonQuantVars = vars.diff(quantVars)
 
+      // Only resources are scaled: a pure fact that does not depend on a
+      // variable holds for all its values alike.
       val scale =
         (x: Expr[Post]) =>
-          nonQuantVars.foldLeft(x)((body, iter) => {
-            val scale = to(iter) - from(iter)
-            Scale(scale, body)(PanicBlame(
-              "Par block was checked to be non-empty"
-            ))(body.o)
-          })
+          if (x.t != TResource[Post]())
+            x
+          else
+            nonQuantVars.foldLeft(x)((body, iter) => {
+              val scale = to(iter) - from(iter)
+              Scale(scale, body)(PanicBlame(
+                "Par block was checked to be non-empty"
+              ))(body.o)
+            })
 
       if (quantVars.isEmpty)
         scale(dispatch(e))
@@ -411,13 +427,18 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
           ) =>
         implicit val o: Origin = barrier.o
         val block = blockDecl(decl)
+        // A barrier is only reached by a thread of the block, so the block is
+        // not empty. A part of the contract that does not depend on all thread
+        // variables is therefore scaled by the size of the others, instead of
+        // being quantified over them: e.g. every thread receiving
+        // Perm(s[0], 1\n), or in 2D a thread receiving a row of a tile.
         IndetBranch[Post](Seq(
           // Prove the barrier for all threads (and inhale false)
           Block(Seq(
             FramedProof(
               pre = tt,
               body = Block(Seq(
-                Inhale(quantify(block, requires, false)),
+                Inhale(quantify(block, requires, nonEmpty = true)),
                 Block(suspendedInvariants.map { case Ref(decl) =>
                   Inhale(dispatch(invDecl(decl)))
                 }),
@@ -428,7 +449,7 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
                   )
                 }),
               )),
-              post = quantify(block, ensures, false),
+              post = quantify(block, ensures, nonEmpty = true),
             )(ParBarrierProofFailed(barrier)),
             Inhale(ff),
           )),

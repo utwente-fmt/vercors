@@ -100,6 +100,46 @@ abstract class VercorsSpec extends AnyFlatSpec {
     }
   }
 
+  /** Also compile CUDA and OpenCL programs with the real toolchain, see
+    * [[GpuToolchain]]. Programs with a main are run as well: they must exit
+    * normally, unless the program should fail to verify through an assert,
+    * in which case it should also fail when run through a failing assert.
+    */
+  private def registerToolchainTest(desc: String, fileName: String, verdict: Verdict, program: => String)(implicit pos: source.Position): Unit = {
+    val (toolchain, available) =
+      if (fileName.endsWith(".cu")) ("nvcc", GpuToolchain.nvcc.isDefined)
+      else if (fileName.endsWith(".cl")) ("clang -x cl", GpuToolchain.clang.isDefined)
+      else return
+    val what = if (verdict.isInstanceOf[Error]) "is rejected by" else "compiles with"
+    registerTest(s"${desc.capitalize} $what $toolchain", Tag("gpuToolchain")) {
+      if (!available) cancel(s"$toolchain is not installed")
+      val src = program
+      if (GpuToolchain.skip(src)) cancel("marked as vercors-only")
+      // A program that fails to verify through an assert should also fail
+      // through that assert when run. Programs that fail to verify otherwise
+      // (e.g. a data race or a missing permission) are only compiled, since
+      // running them is not meaningful.
+      val shouldFailAtRuntime = verdict match {
+        case Fail(code) => code.startsWith("assertFailed") && GpuToolchain.hasMain(src)
+        case _ => false
+      }
+      val execute = verdict == Pass || shouldFailAtRuntime
+      val result =
+        if (fileName.endsWith(".cu")) GpuToolchain.cuda(src, fileName, execute)
+        else GpuToolchain.opencl(src, fileName)
+      if (verdict.isInstanceOf[Error]) {
+        // Programs that VerCors rejects as ill-formed should not compile either.
+        // Programs that are fine for the compiler, but have an ill-formed
+        // specification, are marked vercors-only.
+        if (result.ok) fail(s"The program should not compile with $toolchain, as VerCors rejects it, but it does:\n${result.output}")
+      } else if (shouldFailAtRuntime) {
+        if (result.ok) fail(s"The program should fail when run, like its verification, but it did not:\n${result.output}")
+        if (!result.output.contains("Assertion") && !result.output.contains("assert"))
+          fail(s"The program should fail when run, through an assert, but it failed otherwise:\n${result.output}")
+      } else if (!result.ok) fail(s"The program does not compile or run with $toolchain:\n${result.output}")
+    }
+  }
+
   private def matchVerdict(verdict: Verdict, value: Either[VerificationError, (Seq[VerificationFailure], VerificationReport)]): Unit = {
     value match {
       case Left(err: TemporarilyUnsupported) =>
@@ -205,6 +245,8 @@ abstract class VercorsSpec extends AnyFlatSpec {
       for(backend <- backends) {
         registerTest(verdict, s"Examples ${paths.mkString(", ")}$flagsString", Seq(new Tag("exampleCase")), backend, inputs, _flags)
       }
+      for(path <- paths)
+        registerToolchainTest(s"Example $path", path.getFileName.toString, verdict, java.nio.file.Files.readString(path))
     }
 
     def in(desc: String): DescPhrase = new DescPhrase(verdict, backends, desc, _flags)
@@ -219,12 +261,15 @@ abstract class VercorsSpec extends AnyFlatSpec {
       for(backend <- backends) {
         registerTest(verdict, desc, Seq(new Tag("literalCase")), backend, inputs, flags)
       }
+      registerToolchainTest(desc, s"test.$suffix", verdict, data)
     }
 
     def pvl(data: String)(implicit pos: source.Position): Unit = literal("pvl", data)
     def java(data: String)(implicit pos: source.Position): Unit = literal("java", data)
     def c(data: String)(implicit pos: source.Position): Unit = literal("c", data)
     def cpp(data: String)(implicit pos: source.Position): Unit = literal("cpp", data)
+    def cuda(data: String)(implicit pos: source.Position): Unit = literal("cu", data)
+    def opencl(data: String)(implicit pos: source.Position): Unit = literal("cl", data)
     def llvm(data: String)(implicit pos: source.Position): Unit = literal("ll", data)
   }
 

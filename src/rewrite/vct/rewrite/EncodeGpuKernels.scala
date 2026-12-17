@@ -61,6 +61,14 @@ case object EncodeGpuKernels extends RewriterBuilder {
       )
   }
 
+  case class TriggerMissesThread(pattern: Expr[_]) extends UserError {
+    override def code: String = "triggerMissesThread"
+    override def text: String =
+      pattern.o.messageInContext(
+        "This quantifier is also quantified over the threads, so its trigger should depend on the thread. Express the location in terms of the thread, e.g. `a[\\gtid + 64 * k]` instead of `a[i]` with `i % 64 == \\gtid`."
+      )
+  }
+
   case class NotDynamicSharedMem(e: Expr[_]) extends UserError {
     override def code: String = "notDynamicSharedMem"
     override def text: String =
@@ -185,6 +193,8 @@ case class EncodeGpuKernels[Pre <: Generation]()
     * corresponding block or grid dimension is constrained to be 1. These do not
     * get a quantified variable, but a variable that is assigned 0.
     */
+  private val knownDims: ScopedStack[Map[(IdxKind, Int), BigInt]] =
+    ScopedStack()
   private val constantDims
       : ScopedStack[ListMap[(IdxKind, Int), Variable[Post]]] = ScopedStack()
 
@@ -197,17 +207,6 @@ case class EncodeGpuKernels[Pre <: Generation]()
     SuccessionMap()
 
   private var inRequiresOfKernel = false
-
-  private lazy val workDimFunction: Function[Post] = {
-    implicit val o: Origin = DiagnosticOrigin
-    globalDeclarations.declare(
-      function[Post](
-        blame = AbstractApplicable,
-        contractBlame = TrueSatisfiable,
-        returnType = TInt(),
-      )(o.where(name = "gpu_work_dim"))
-    )
-  }
 
   private def sharedVariables(kernel: GpuKernel[Pre]): Set[Variable[Pre]] =
     kernel.sharedMemory.map(_.variable).toSet
@@ -233,52 +232,33 @@ case class EncodeGpuKernels[Pre <: Generation]()
       case _ => None
     }
 
-  /** Returns the indices that are constant zero, given that `e` holds. E.g.
-    * `blockDim.y == 1` means `threadIdx.y` is always 0.
+  /** The sizes of dimensions that the contract fixes, e.g. 32 for `blockDim.x
+    * \== 32`. These are substituted by the constant in the encoding.
     */
-  private def dimsOfSize1Expr(e: Expr[Pre]): Seq[(IdxKind, Int)] = {
-    def ofDim(d: Expr[Pre], value: Expr[Pre]): Seq[(IdxKind, Int)] =
+  private def knownDimSizes(
+      contract: ApplicableContract[Pre]
+  ): Map[(IdxKind, Int), BigInt] = {
+    def ofDim(d: Expr[Pre], value: Expr[Pre]): Seq[((IdxKind, Int), BigInt)] =
       (d, intValue(value)) match {
-        case (GpuBlockDim(i, _), Some(v)) if v == 1 => Seq((ThreadIdx, i))
-        case (GpuGridDim(i, _), Some(v)) if v == 1 => Seq((BlockIdx, i))
-        case (GpuWorkDim(_), Some(v)) =>
-          if (v > 3)
-            throw WrongGPUDimension(e.o)
-          (if (v < 3)
-             Seq((ThreadIdx, 2), (BlockIdx, 2))
-           else
-             Nil) ++
-            (if (v < 2)
-               Seq((ThreadIdx, 1), (BlockIdx, 1))
-             else
-               Nil)
+        case (GpuBlockDim(i, _), Some(v)) => Seq((BlockDim, i) -> v)
+        case (GpuGridDim(i, _), Some(v)) => Seq((GridDim, i) -> v)
         case _ => Nil
       }
-
-    e match {
-      case Eq(l, r) => ofDim(l, r) ++ ofDim(r, l)
-      case AmbiguousEq(l, r, _, _) => ofDim(l, r) ++ ofDim(r, l)
-      case And(l, r) => dimsOfSize1Expr(l) ++ dimsOfSize1Expr(r)
-      case _ => Nil
-    }
+    def of(e: Expr[Pre]): Seq[((IdxKind, Int), BigInt)] =
+      e match {
+        case Eq(l, r) => ofDim(l, r) ++ ofDim(r, l)
+        case AmbiguousEq(l, r, _, _) => ofDim(l, r) ++ ofDim(r, l)
+        case And(l, r) => of(l) ++ of(r)
+        case _ => Nil
+      }
+    val UnitAccountedPredicate(requires: Expr[Pre]) = contract.requires
+    (unfoldStar(requires) ++ unfoldStar(contract.contextEverywhere)).flatMap(of)
+      .toMap
   }
 
-  private def isSizeOneConstraint(dim: Expr[Pre], value: Expr[Pre]): Boolean =
-    (dim, intValue(value)) match {
-      case (_: GpuBlockDim[Pre] | _: GpuGridDim[Pre], Some(v)) => v == 1
-      case _ => false
-    }
-
-  /** All uses of a GPU dimension in `node`, except for constraints of the form
-    * `blockDim.y == 1`, which are consistent with any kernel dimension.
-    */
+  /** All uses of a GPU dimension in `node`. */
   private def dimensionUses(node: Node[Pre]): Seq[(Int, Node[Pre])] =
     node match {
-      case Eq(l, r) if isSizeOneConstraint(l, r) || isSizeOneConstraint(r, l) =>
-        Nil
-      case AmbiguousEq(l, r, _, _)
-          if isSizeOneConstraint(l, r) || isSizeOneConstraint(r, l) =>
-        Nil
       case GpuThreadIdx(d, _) => Seq((d, node))
       case GpuBlockIdx(d, _) => Seq((d, node))
       case GpuBlockDim(d, _) => Seq((d, node))
@@ -304,17 +284,10 @@ case class EncodeGpuKernels[Pre <: Generation]()
     }
     val highestUsed = uses.map(_._1).maxOption.getOrElse(0)
     if (kernel.kernelDim >= 2 && highestUsed < kernel.kernelDim - 1)
-      logger.warn(kernel.o.messageInContext(
-        s"This kernel is declared with `kernel_dim ${kernel.kernelDim};`, but never uses dimension ${dimNames(kernel.kernelDim - 1)}. It probably has a lower dimension, e.g. `kernel_dim ${highestUsed + 1};`."
-      ))
-  }
-
-  private def dimsOfSize1(
-      contract: ApplicableContract[Pre]
-  ): Seq[(IdxKind, Int)] = {
-    val UnitAccountedPredicate(requires: Expr[Pre]) = contract.requires
-    (unfoldStar(requires) ++ unfoldStar(contract.contextEverywhere))
-      .flatMap(dimsOfSize1Expr).distinct
+      logger.warn(
+        s"${kernel.o.shortPositionText}: the kernel is declared with `kernel_dim ${kernel
+            .kernelDim};`, but never uses dimension ${dimNames(kernel.kernelDim - 1)}; it probably has `kernel_dim ${highestUsed + 1};`."
+      )
   }
 
   private def constantVars(
@@ -350,11 +323,20 @@ case class EncodeGpuKernels[Pre <: Generation]()
     constantDims.top.get((BlockIdx, d)).getOrElse(currentBlockIdx.top(d)).get
   }
 
+  /** A block or grid dimension: its size if that is known, its variable
+    * otherwise.
+    */
+  private def dimValue(vec: Vec, d: Int)(implicit o: Origin): Expr[Post] =
+    knownDims.topOption.flatMap(_.get((vec.kind, d))) match {
+      case Some(size) => const[Post](size)
+      case None => vec(d).get
+    }
+
   private def blockDim(d: Int)(implicit o: Origin): Expr[Post] =
-    currentBlockDim.top(checkDim(d, o)).get
+    dimValue(currentBlockDim.top, checkDim(d, o))
 
   private def gridDim(d: Int)(implicit o: Origin): Expr[Post] =
-    currentGridDim.top(checkDim(d, o)).get
+    dimValue(currentGridDim.top, checkDim(d, o))
 
   private def globalId(d: Int)(implicit o: Origin): Expr[Post] =
     blockIdx(d) * blockDim(d) + threadIdx(d)
@@ -408,7 +390,7 @@ case class EncodeGpuKernels[Pre <: Generation]()
 
     val vars: Set[Variable[Post]] = e.collect { case Local(Ref(v)) => v }.toSet
     val nonConstant = (0 until 3).filterNot(d => isConstant(idx.kind, d))
-      .map(d => (idx(d), dim(d)))
+      .map(d => (idx(d), dimValue(dim, d)))
 
     val (filteredIdx, otherIdx) = nonConstant.partition { case (i, _) =>
       vars.contains(i)
@@ -432,7 +414,7 @@ case class EncodeGpuKernels[Pre <: Generation]()
         case TResource() =>
           otherIdx.map { case (_, range) => range }
             .foldLeft(b)((newE, scaleFactor) =>
-              Scale(scaleFactor.get, newE)(PanicBlame("Framed positive"))
+              Scale(scaleFactor, newE)(PanicBlame("Framed positive"))
             )
         case _ => b
       }
@@ -446,12 +428,23 @@ case class EncodeGpuKernels[Pre <: Generation]()
         }
       }
     } else {
+      // The explicit triggers of the quantifier must also mention the thread
+      // variables, or Viper rejects the program
+      if (prevBindings.nonEmpty) {
+        val threadVars = filteredIdx.map(_._1).toSet
+        body.collect { case p: InlinePattern[Post] if p.parent == 0 => p }
+          .foreach { p =>
+            val mentioned = p.inner.collect { case Local(Ref(v)) => v }.toSet
+            if (!threadVars.subsetOf(mentioned))
+              throw TriggerMissesThread(p)
+          }
+      }
       Starall(
         filteredIdx.map { case (v, _) => v } ++ prevBindings,
         Nil,
         Implies(
           foldAnd(filteredIdx.map { case (idx, dim) =>
-            const[Post](0) <= idx.get && idx.get < dim.get
+            const[Post](0) <= idx.get && idx.get < dim
           }),
           body,
         ),
@@ -491,9 +484,21 @@ case class EncodeGpuKernels[Pre <: Generation]()
       case other => allScopes.anySucceed(other, other.rewriteDefault())
     }
 
+  /** Facts about the shared memory of the kernel being encoded (its length),
+    * which an extracted body cannot see from the allocation.
+    */
+  private var sharedMemoryFacts: Seq[Expr[Post]] = Nil
+
   private def declareSharedMemory(
       kernel: GpuKernel[Pre]
   ): (Seq[Variable[Post]], Seq[Variable[Post]], Seq[Statement[Post]]) = {
+    sharedMemoryFacts = Nil
+    def lengthIs(v: Variable[Post], size: Expr[Post])(
+        implicit o: Origin
+    ): Unit =
+      sharedMemoryFacts :+= PointerLength[Post](v.get)(PanicBlame(
+        "Shared memory is allocated, so it is not null."
+      )) === size
     var sizes: Seq[Variable[Post]] = Nil
     var decls: Seq[Variable[Post]] = Nil
     var inits: Seq[Statement[Post]] = Nil
@@ -510,6 +515,7 @@ case class EncodeGpuKernels[Pre <: Generation]()
             )
           dynamicSharedSize(pre) = size
           sizes :+= size
+          lengthIs(v, size.get)
           inits :+= assignLocal(
             v.get,
             NewNonNullPointer[Post](v.t.asPointer.get.element, size.get, None)(
@@ -517,7 +523,13 @@ case class EncodeGpuKernels[Pre <: Generation]()
             ),
           )
         case GpuStaticSharedMemory(_, init) =>
-          inits :+= assignLocal(v.get, dispatch(init))
+          val alloc = dispatch(init)
+          alloc match {
+            case NewNonNullPointer(_, size, _) => lengthIs(v, size)
+            case NewPointerArray(_, Seq(size), _) => lengthIs(v, size)
+            case _ =>
+          }
+          inits :+= assignLocal(v.get, alloc)
       }
     }
     (sizes, decls, inits)
@@ -532,7 +544,14 @@ case class EncodeGpuKernels[Pre <: Generation]()
     // Dimensions beyond the kernel dimension have size 1, so their indices are 0.
     val unusedDims = (kernel.kernelDim until 3)
       .flatMap(d => Seq((ThreadIdx, d), (BlockIdx, d)))
-    val constants = constantVars((dimsOfSize1(contract) ++ unusedDims).distinct)
+    val constants = constantVars(unusedDims)
+    // Sizes that are fixed by the contract or by the kernel dimension. They
+    // are only substituted in the body: the precondition must still check them
+    // at a launch.
+    val knownSizes =
+      knownDimSizes(contract) ++ (kernel.kernelDim until 3).flatMap(d =>
+        Seq((BlockDim, d) -> BigInt(1), (GridDim, d) -> BigInt(1))
+      )
     val noShared = hasNoSharedMemNames(kernel) _
 
     currentKernel.having(kernel) {
@@ -565,15 +584,17 @@ case class EncodeGpuKernels[Pre <: Generation]()
               contract.ensures
 
             val parBody = kernel.body.map(impl =>
-              encodeBody(
-                kernel,
-                impl,
-                contractRequires,
-                contractEnsures,
-                nonZeroThreads,
-                sharedDecls,
-                sharedInits,
-              )(impl.o)
+              knownDims.having(knownSizes) {
+                encodeBody(
+                  kernel,
+                  impl,
+                  contractRequires,
+                  contractEnsures,
+                  nonZeroThreads,
+                  sharedDecls,
+                  sharedInits,
+                )(impl.o)
+              }
             )
 
             val gridContext: Expr[Post] = foldStar(
@@ -655,12 +676,13 @@ case class EncodeGpuKernels[Pre <: Generation]()
 
             def getIters(idxs: Vec, dims: Vec): Seq[IterVariable[Post]] = {
               var innerIters: Seq[IterVariable[Post]] = (0 until 3)
-                .filterNot(d => isConstant(idxs.kind, d))
-                .map(d => IterVariable(idxs(d), const[Post](0), dims(d).get))
+                .filterNot(d => isConstant(idxs.kind, d)).map(d =>
+                  IterVariable(idxs(d), const[Post](0), dimValue(dims, d))
+                )
               // Always have at least the x dimension
               if (innerIters.isEmpty) {
                 innerIters = Seq(
-                  IterVariable(idxs(0), const[Post](0), dims(0).get)
+                  IterVariable(idxs(0), const[Post](0), dimValue(dims, 0))
                 )
               }
               innerIters
@@ -685,7 +707,10 @@ case class EncodeGpuKernels[Pre <: Generation]()
                     bounds(blockIdxVec, currentGridDim.top),
                     Star(
                       nonZeroThreads,
-                      sub.dispatch(dispatch(contract.contextEverywhere)),
+                      Star(
+                        foldStar(sharedMemoryFacts),
+                        sub.dispatch(dispatch(contract.contextEverywhere)),
+                      ),
                     ),
                   ),
                 )
@@ -819,8 +844,9 @@ case class EncodeGpuKernels[Pre <: Generation]()
       case GpuBlockIdx(d, _) => inKernel(e); blockIdx(d)
       case GpuBlockDim(d, _) => inKernel(e); blockDim(d)
       case GpuGridDim(d, _) => inKernel(e); gridDim(d)
+      // The number of dimensions of the kernel
       case GpuWorkDim(_) =>
-        functionInvocation[Post](TrueSatisfiable, workDimFunction.ref)
+        inKernel(e); const[Post](currentKernel.top.kernelDim)
       case _: LocalThreadId[Pre] => inKernel(e); localLinearId
       case _: GlobalThreadId[Pre] => inKernel(e); globalLinearId
       case GpuLinearId(global, _) =>

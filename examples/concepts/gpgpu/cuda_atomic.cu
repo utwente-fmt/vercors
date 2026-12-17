@@ -97,10 +97,11 @@ opaque pure seq<int> toSeqH(int* arr, int len, int j) = j == 0 ?
 */
 
 /*@
+    kernel_dim 1;
     given int* contrib;
     given seq<int> in_seq;
-    context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-    context gridDim.x > 0 && gridDim.y == 1 && gridDim.z == 1;    
+    context blockDim.x == 32;
+    context gridDim.x > 0;
     context_everywhere contrib != NULL && \pointer_length(contrib) >= len;
     context_everywhere in != NULL && \pointer_length(in) >= len;
     context_everywhere out != NULL && \pointer_length(out) >= 1;
@@ -117,7 +118,6 @@ opaque pure seq<int> toSeqH(int* arr, int len, int j) = j == 0 ?
         sumContrib(in_seq, toSeq(contrib, len), len) == out[0]
         ;
 @*/
-//@ kernel_dim 1;
 __global__ void sum_kernel(int* in, int len, int* out) {
     int tid = threadIdx.x + blockIdx.x * blockDim.x;
     if (tid < len){

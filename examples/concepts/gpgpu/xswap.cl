@@ -1,4 +1,3 @@
-#include "opencl.h"
 // =================================================================================================
 // This file adapated from the CLBlast project. Author(s):
 //   Cedric Nugteren <www.cedricnugteren.nl>
@@ -35,12 +34,12 @@ inline pure int ceil_div(int a, int b) = (a + b - 1) / b;
 
 /*@ extract_body */
 /*@
-  context get_local_size(0) == 32 && get_local_size(1) == 1 && get_local_size(2) == 1;
+  context get_local_size(0) == 32;
   // Making this num of groups concrete (==10) makes verification a lot faster.
   // This is better for the automated tests which needs to be faster than 300s, and otherwise fail.
   // In general this can be any get_num_groups(0)>=0, but it takes longer.
   // run with '--prover-config:smt.arith.solver=6' if using nonconcrete num of groups.
-  context get_num_groups(0) == 10 && get_num_groups(1) == 1 && get_num_groups(2) == 1;
+  context get_num_groups(0) == 10;
   context n >= 1;
   context x_inc >= 1 && x_offset >= 0 && xgm != NULL && \pointer_length(xgm) >= n*x_inc+x_offset;
   context y_inc >= 1 && y_offset >= 0 && ygm != NULL && \pointer_length(ygm) >= n*y_inc+y_offset;
@@ -58,7 +57,7 @@ inline pure int ceil_div(int a, int b) = (a + b - 1) / b;
         {:ygm[acc1d(\gtid + i*get_global_size(0), y_offset, n, y_inc)]:});
 @*/
 // Full version of the kernel with offsets and strided accesses
-//@ kernel_dim 1;
+/*@ kernel_dim 1; @*/
 __kernel void Xswap(const int n,
            /*@unique<1>*/ __global float* xgm, const int x_offset, const int x_inc,
            /*@unique<2>*/ __global float* ygm, const int y_offset, const int y_inc) {
