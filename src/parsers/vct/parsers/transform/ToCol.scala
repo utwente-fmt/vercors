@@ -126,6 +126,8 @@ abstract class ToCol[G](
         given,
         yields,
         loop_invariant,
+        lock_invariant,
+        extract_gpu_body,
       ).flatMap(_.map(_._1))
   }
 
@@ -228,8 +230,53 @@ abstract class ToCol[G](
       case None => // do nothing
     }
 
+  /** The message for a contract clause that the construct it is attached to
+    * does not use.
+    */
+  def unusedClauseMessage(collector: ContractCollector[_]): String =
+    if (collector.extract_gpu_body.nonEmpty)
+      "`extract_body` can only be used in the contract of a GPU kernel. To verify a loop or a block separately, use `extract`."
+    else
+      "This specification clause may not occur here"
+
   def fail(tree: ParserRuleContext, message: String): Nothing = {
     throw ParseError(origin(tree), message)
+  }
+
+  /** `/*@ extract [decreases ...;] loop_invariant ...; @*/ for (...)`: the
+    * contract clauses after extract belong to the loop that follows, together
+    * with a contract that the loop may have itself.
+    */
+  def addLoopContract[G1](
+      tree: ParserRuleContext,
+      stat: Statement[G1],
+      extra: LoopContract[G1],
+  ): Statement[G1] = {
+    def merge(existing: LoopContract[G1]): LoopContract[G1] =
+      (existing, extra) match {
+        case (LoopInvariant(BooleanValue(true), None), _) => extra
+        case (LoopInvariant(a, da), e @ LoopInvariant(b, db)) =>
+          if (da.isDefined && db.isDefined)
+            fail(tree, "This loop has two decreases clauses.")
+          LoopInvariant(Star(b, a)(e.o), db.orElse(da))(e.blame)(e.o)
+        case _ =>
+          fail(
+            tree,
+            "The contract after extract cannot be combined with the contract of this loop.",
+          )
+      }
+    def attach(s: Statement[G1]): Option[Statement[G1]] =
+      s match {
+        case l: Loop[G1] => Some(l.copy(contract = merge(l.contract))(l.o))
+        // A loop is converted to a Scope with the Loop in it
+        case sc @ Scope(locals, body) =>
+          attach(body).map(Scope(locals, _)(sc.o))
+        case _ => None
+      }
+    attach(stat).getOrElse(fail(
+      tree,
+      "Contract clauses after extract are only allowed before a loop.",
+    ))
   }
 
   /** Print notice and exit, because a rule is unimplemented in the conversion

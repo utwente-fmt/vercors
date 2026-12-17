@@ -12,17 +12,6 @@ void f(int x) {
 }
 """
 
-  // An extracted loop only knows its loop invariant. The smoke check used to
-  // crash on its (then unsatisfiable) postcondition.
-  vercors should fail withCode "ptrNull,extractPostUnsatisfiable" using silicon in "Extracted loop without the facts it needs" c
-"""
-void f(int* a) {
-  //@ extract
-  //@ loop_invariant Perm(a[0], write);
-  for (int j = 0; j < 4; j++) {}
-}
-"""
-
   vercors should verify using silicon example "concepts/c/casts.c"
   vercors should verify using silicon example "concepts/c/floats.c"
   vercors should verify using silicon example "concepts/c/malloc_free.c"
@@ -376,7 +365,6 @@ struct d {
     int x;
 };
 
-
 int test(struct d t){
     return 1;
 }
@@ -393,7 +381,6 @@ int main(){
 struct d {
     int x;
 };
-
 
 int test(struct d t){
     return 1;

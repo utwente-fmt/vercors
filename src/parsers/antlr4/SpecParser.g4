@@ -93,7 +93,7 @@ valStatement
  | 'action' '(' langExpr ',' langExpr ',' langExpr ',' langExpr ')' valActionImpl # valActionModel
  | 'atomic' '(' langId ')' langStatement # valAtomic
  | 'commit' langExpr ';' # valCommit
- | 'extract' valDecreases? langStatement # valExtract
+ | valExtractPrefix langStatement # valExtract
  | 'frame' valContractClause* langStatement # valFrame
  ;
 
@@ -460,10 +460,18 @@ valEmbedContractBlock
 valEmbedStatementBlock
  : startSpec valStatement* endSpec
  | {specLevel>0}? valStatement+
- | startSpec 'extract' valDecreases? endSpec langStatement
- | startSpec 'frame' valContractClause* '{' endSpec langStatement* startSpec '}' endSpec
- | startSpec 'extract' valDecreases? 'frame' valContractClause* '{' endSpec langStatement* startSpec '}' endSpec
- | startSpec 'extract' valDecreases? 'frame' endSpec valEmbedContract? startSpec '{' endSpec langStatement* startSpec '}' endSpec
+ | startSpec valExtractPrefix valContractClause* endSpec langStatement
+ | startSpec valExtractPrefix? 'frame' valContractClause* valFrameStart langStatement* startSpec '}' endSpec
+ ;
+
+// extract(decreases [measure]) also proves that the extracted part terminates
+valExtractPrefix: 'extract' '(' valDecreases ')'
+                | 'extract';
+
+// The contract of a frame can also be in separate comments before its `{`
+valFrameStart
+ : '{' endSpec
+ | endSpec valEmbedContract? startSpec '{' endSpec
  ;
 
 valEmbedWith: startSpec valWith? endSpec | {specLevel>0}? valWith;

@@ -905,8 +905,7 @@ case class PVLToCol[G](
   ): T = {
     val result = f(collector)
     collector.nodes.headOption match {
-      case Some(node) =>
-        fail(node, "This specification clause may not occur here")
+      case Some(node) => fail(node, unusedClauseMessage(collector))
       case None => result
     }
   }
@@ -976,6 +975,11 @@ case class PVLToCol[G](
   ): Unit =
     contract match {
       case ValEmbedContract0(blocks) => blocks.foreach(convert(_, collector))
+      case ValEmbedContract1(_, _, clauses, _, blocks) =>
+        clauses.foreach(convert(_, collector))
+        blocks.foreach(convert(_, collector))
+        collector.extract_gpu_body +=
+          ((contract, CExtractGPUKernelBody()(OriginProvider(contract))))
     }
 
   def convert(
@@ -1286,45 +1290,53 @@ case class PVLToCol[G](
     block match {
       case ValEmbedStatementBlock0(_, stats, _) => Block(stats.map(convert(_)))
       case ValEmbedStatementBlock1(stats) => Block(stats.map(convert(_)))
-      case ValEmbedStatementBlock2(_, extract, decreases, _, stat) =>
-        Extract(convert(stat), decreases.map(convert(_)))(blame(block))
-      case ValEmbedStatementBlock3(_, _, clauses, _, _, body, _, _, _) =>
-        withContract(
-          clauses,
-          contract => {
-            FramedProof(
-              AstBuildHelpers.foldStar(contract.consume(contract.requires)),
-              Block(body.map(convert(_))),
-              AstBuildHelpers.foldStar(contract.consume(contract.ensures)),
-            )(blame(block))
-          },
-        )
-      case ValEmbedStatementBlock4(
+      // Contract clauses after extract belong to the loop that follows
+      case ValEmbedStatementBlock2(_, extract, clauses, _, stat) =>
+        val extracted =
+          if (clauses.isEmpty)
+            convert(stat)
+          else
+            withContract(
+              clauses,
+              contract =>
+                addLoopContract(
+                  block,
+                  convert(stat),
+                  contract.consumeLoopContract(block),
+                ),
+            )
+        convert(extract, extracted)
+      case ValEmbedStatementBlock3(
             _,
-            _,
-            decreases,
+            extract,
             _,
             clauses,
-            _,
-            _,
+            start,
             body,
             _,
             _,
             _,
           ) =>
-        Extract(
-          withContract(
-            clauses,
-            contract => {
-              FramedProof(
-                AstBuildHelpers.foldStar(contract.consume(contract.requires)),
-                Block(body.map(convert(_))),
-                AstBuildHelpers.foldStar(contract.consume(contract.ensures)),
-              )(blame(block))
-            },
-          ),
-          decreases.map(convert(_)),
-        )(blame(block))
+        val collector = new ContractCollector[G]()
+        clauses.foreach(convert(_, collector))
+        start match {
+          case ValFrameStart0(_, _) =>
+          case ValFrameStart1(_, contract, _, _, _) =>
+            contract.foreach(convert(_, collector))
+        }
+        val framed = withCollector(
+          collector,
+          (contract: ContractCollector[G]) =>
+            FramedProof(
+              AstBuildHelpers.foldStar(contract.consume(contract.requires)),
+              Block(body.map(convert(_))),
+              AstBuildHelpers.foldStar(contract.consume(contract.ensures)),
+            )(blame(block)),
+        )
+        extract match {
+          case None => framed
+          case Some(prefix) => convert(prefix, framed)
+        }
     }
 
   def convert(implicit stat: ValStatementContext): Statement[G] =
@@ -1387,8 +1399,7 @@ case class PVLToCol[G](
           convert(body),
         )(blame(stat))
       case ValCommit(_, obj, _) => Commit(convert(obj))(blame(stat))
-      case ValExtract(extract, decreases, body) =>
-        Extract(convert(body), decreases.map(convert(_)))(blame(stat))
+      case ValExtract(extract, body) => convert(extract, convert(body))
       case ValFrame(_, clauses, body) =>
         withContract(
           clauses,
@@ -1400,6 +1411,17 @@ case class PVLToCol[G](
             )(blame(stat))
           },
         )
+    }
+
+  def convert(
+      implicit extract: ValExtractPrefixContext,
+      extractedStatement: Statement[G],
+  ): Extract[G] =
+    extract match {
+      case ValExtractPrefix0(_, _, decreases, _) =>
+        Extract(extractedStatement, Some(convert(decreases)))(blame(extract))
+      case ValExtractPrefix1(_) =>
+        Extract(extractedStatement, None)(blame(extract))
     }
 
   def convert(implicit block: ValBlockContext): Seq[Statement[G]] =

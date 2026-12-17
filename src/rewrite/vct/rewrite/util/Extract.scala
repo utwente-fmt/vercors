@@ -75,7 +75,7 @@ case class Extract[G]() {
         v -> Local(
           getOrElseUpdate(free, new Variable(extract(v.t))(v.ref.decl.o))
             .ref[Variable[G]]
-        )(ExtractOrigin(""))
+        )(v.o)
       case WriteFreeVar(v) =>
         write += v
         v -> Local(
@@ -83,13 +83,13 @@ case class Extract[G]() {
             ReadFreeVar(v),
             new Variable(extract(v.t))(v.ref.decl.o),
           ).ref[Variable[G]]
-        )(ExtractOrigin(""))
+        )(v.o)
       case free @ ReadFreeHeapVar(v) =>
         readHeap += v
         v -> Local(
           getOrElseUpdate(free, new Variable(extract(v.t))(v.ref.decl.o))
             .ref[Variable[G]]
-        )(ExtractOrigin(""))
+        )(v.o)
       case WriteFreeHeapVar(v) =>
         writeHeap += v
         v -> Local(
@@ -97,7 +97,7 @@ case class Extract[G]() {
             ReadFreeHeapVar(v),
             new Variable(extract(v.t))(v.ref.decl.o),
           ).ref[Variable[G]]
-        )(ExtractOrigin(""))
+        )(v.o)
       case free @ FreeThisObject(t) =>
         if (t.cls.decl.typeArgs.nonEmpty)
           throw GenericsNotSupported(t.cls.decl)
