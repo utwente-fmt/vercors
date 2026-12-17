@@ -53,6 +53,10 @@ case object EncodeExtract extends RewriterBuilder {
               .blame(ExtractTerminationMeasureFailedNoClause(extract))
         case error: ContextEverywhereFailedInPost =>
           PanicBlame("Extracted method has no context contract").blame(error)
+        // Smoke check: an extracted part only knows its own contract (e.g. the
+        // loop invariant), so this usually means a fact is missing from it.
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          extract.blame.blame(ExtractPostconditionUnsatisfiable(extract))
         case error: SignalsFailed =>
           PanicBlame("Extracted method cannot throw?").blame(error)
         case error: ExceptionNotInSignals =>

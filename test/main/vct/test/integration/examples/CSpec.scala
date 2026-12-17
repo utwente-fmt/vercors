@@ -9,6 +9,24 @@ class CSpec extends VercorsSpec {
 #include <assert.h>
 void f(int x) {
   assert(x == 1);
+  // An extracted loop only knows its loop invariant. The smoke check used to
+  // crash on its (then unsatisfiable) postcondition.
+  vercors should fail withCode "ptrNull,extractPostUnsatisfiable" using silicon in "Extracted loop without the facts it needs" c
+"""
+//@ context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+//@ requires a[0] == 1;
+void f(int* a) {
+  int sum = 0;
+  //@ extract
+  /*@
+    loop_invariant 0 <= j && j <= 4;
+    loop_invariant Perm(a[0], write);
+    loop_invariant a[0] == 1;
+    loop_invariant sum == j;
+  @*/
+  for (int j = 0; j < 4; j++) {
+    sum = sum + a[0];
+  }
 }
 """
 
