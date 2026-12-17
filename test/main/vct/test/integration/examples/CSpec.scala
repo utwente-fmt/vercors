@@ -530,22 +530,22 @@ void test(){
 }
 """
 
-  vercors should error withCode "resolutionError:type" in "OpenCL Vector wrong type initializer" c
+  vercors should error withCode "resolutionError:type" in "OpenCL Vector wrong type initializer" opencl
 """
 // type
-#include <opencl.h>
 
+/*@ kernel_dim 1; @*/
 __kernel void test(__global bool* a) {
     int2 x = (int4)(0, 0, 0, 0);
     return;
 }
 """
 
-  vercors should error withCode "noSuchName" in "OpenCL Vector wrong field name" c
+  vercors should error withCode "noSuchName" in "OpenCL Vector wrong field name" opencl
 """
 // field not found
-#include <opencl.h>
 
+/*@ kernel_dim 1; @*/
 __kernel void test(__global bool* a) {
     int4 x = (int4)(0, 0, 0, 0);
     int y = x.s5;
@@ -553,11 +553,11 @@ __kernel void test(__global bool* a) {
 }
 """
 
-  vercors should error withCode "noSuchName" in "OpenCL Vector wrong field name letter" c
+  vercors should error withCode "noSuchName" in "OpenCL Vector wrong field name letter" opencl
 """
 // field not found
-#include <opencl.h>
 
+/*@ kernel_dim 1; @*/
 __kernel void test(__global bool* a) {
     int2 x = (int2)(0, 0);
     int y = x.w;
@@ -565,11 +565,11 @@ __kernel void test(__global bool* a) {
 }
 """
 
-  vercors should error withCode "wrongOpenCLLiteralVector" in "OpenCL Vector field assign" c
+  vercors should error withCode "wrongOpenCLLiteralVector" in "OpenCL Vector field assign" opencl
 """
 // wrongOpenCLLiteralVector
-#include <opencl.h>
 
+/*@ kernel_dim 1; @*/
 __kernel void test(__global bool* a) {
     int2 x = (int2)(0, 0);
     x.xx = x;
@@ -577,21 +577,21 @@ __kernel void test(__global bool* a) {
 }
 """
 
-  vercors should error withCode "wrongOpenCLLiteralVector" in "OpenCL Vector initialize wrong type" c
+  vercors should error withCode "wrongOpenCLLiteralVector" in "OpenCL Vector initialize wrong type" opencl
 """
+// vercors-only: clang converts the float implicitly; VerCors is stricter
 // wrongOpenCLLiteralVector
-#include <opencl.h>
 
+/*@ kernel_dim 1; @*/
 __kernel void test(__global bool* a) {
     int4 x = (int4)((int2)(0,1), 0.0f, 0);
     return;
 }
 """
 
-  vercors should verify using silicon in "OpenCL vector initializer correctly uses stateful function" c
+  vercors should verify using silicon in "OpenCL vector initializer correctly uses stateful function" opencl
 """
    // pass
-#include <opencl.h>
 
 /*@ context y != NULL && \pointer_length(y) == 1 ** Perm(*y, write);
   ensures \old(*y)+1 == *y && \result.x == *y && \result.y == *y;
@@ -601,6 +601,7 @@ int2 alter_state(int* y){
     return (int2)(*y,*y);
 }
 
+/*@ kernel_dim 1; @*/
 __kernel void test(__global bool* a) {
     int y[1] = {0};
     int4 x = (int4)(alter_state(y), alter_state(y));

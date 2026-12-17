@@ -5,8 +5,9 @@
 #include <cuda.h>
 
 /*@
-  context blockDim.x == 32 && blockDim.y == 1 && blockDim.z == 1;
-  context gridDim.x > 0 && gridDim.y == 1 && gridDim.z == 1;
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context gridDim.x > 0;
 
   context in != NULL && out != NULL;
   context \pointer_length(in) == 1;

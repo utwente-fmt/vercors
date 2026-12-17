@@ -805,6 +805,7 @@ case object ResolveReferences extends LazyLogging {
             name,
             blocks,
             threads,
+            _,
             args,
             givenMap,
             yields,

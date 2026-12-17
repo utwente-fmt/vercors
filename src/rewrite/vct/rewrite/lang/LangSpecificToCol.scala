@@ -422,11 +422,13 @@ case class LangSpecificToCol[Pre <: Generation](
       case inv: CInvocation[Pre] => c.invocation(inv)
 
       case shared: SharedMemSize[Pre] => c.sharedSize(shared)
+      case local: LocalThreadId[Pre] =>
+        GpuLinearId[Post](global = false, TCInt())(local.o)
+      case global: GlobalThreadId[Pre] =>
+        GpuLinearId[Post](global = true, TCInt())(global.o)
       case kernel: GpgpuCudaKernelInvocation[Pre] =>
         c.cudaKernelInvocation(kernel)
       case cast: CPPCast[Pre] => cpp.cast(cast)
-      case local: LocalThreadId[Pre] => c.cudaLocalThreadId(local)
-      case global: GlobalThreadId[Pre] => c.cudaGlobalThreadId(global)
       case cast: CCast[Pre] => c.cast(cast)
       case sizeof: SizeOf[Pre] => c.sizeOf(sizeof.tname, sizeof.o)
 

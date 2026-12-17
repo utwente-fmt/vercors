@@ -1,5 +1,3 @@
-#include <opencl.h>
-
 /*@ pure @*/ bool check2(int2 v) {
   return v.s0 != 0 && v.s1 != 0;
 }
@@ -21,7 +19,7 @@
 }
 
 /*@
-  context get_work_dim() == 1;
+  kernel_dim 1;
   context get_local_size(0) == 32;
   context get_num_groups(0) > 0;
   context a != NULL && \pointer_length(a) >= 1;

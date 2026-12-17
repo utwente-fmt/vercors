@@ -34,7 +34,8 @@ trait GpgpuCudaKernelInvocationImpl[G] extends GpgpuCudaKernelInvocationOps[G] {
     Group(
       Group(
         Group(
-          Text(kernel) <> "<<<" <> Doc.args(Seq(blocks, threads)) <> ">>>"
+          Text(kernel) <> "<<<" <>
+            Doc.args(Seq(blocks, threads) ++ sharedMemBytes.toSeq) <> ">>>"
         ) <> "(" <> Doc.args(args) <> ")"
       ) <> DocUtil.givenYields(givenArgs, yields)
     )

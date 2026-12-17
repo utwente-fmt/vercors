@@ -115,6 +115,12 @@ case class Parsing[G <: Generation](
                   cOtherIncludes,
                 cDefines,
                 targetString,
+                // OpenCL has no header with its builtins; we declare them in opencl.h
+                implicitIncludes =
+                  if (readable.fileName.endsWith(".cl"))
+                    Seq("opencl.h")
+                  else
+                    Nil,
               )
             case Language.InterpretedC =>
               ColIParser(debugOptions, blameProvider, cOrigin = None)
