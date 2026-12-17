@@ -44,12 +44,39 @@ cudaError_t cudaFree(void* devPtr);
 // cudaMemcpy(dst, src, n * sizeof(T), kind) copies n elements of T, see __vercors_cuda_memcpy.
 cudaError_t cudaMemcpy(void* dst, void* src, size_t count, int kind);
 
-// Kernel launches are synchronous in VerCors, so this does nothing.
-//@ ensures \result == 0;
+// Kernel launches are synchronous in VerCors, so this does nothing. The
+// status of the calls of the runtime is unknown: VerCors does not model
+// errors of the device, so that the usual checks of errors are reachable.
 cudaError_t cudaDeviceSynchronize();
 
-//@ ensures \result == 0;
 cudaError_t cudaGetLastError();
+
+cudaError_t cudaPeekAtLastError();
+
+// The message of an error; VerCors does not model its contents.
+const char* cudaGetErrorString(cudaError_t error);
+
+// cudaMemset(p, value, n * sizeof(T)) sets the bytes of n elements of T to
+// value; with value 0, every element is 0.
+cudaError_t cudaMemset(void* devPtr, int value, size_t count);
+
+// Device functions of CUDA's math library
+//@ ensures \result == (a < b ? a : b);
+int min(int a, int b);
+//@ ensures \result == (a > b ? a : b);
+int max(int a, int b);
+//@ ensures \result == (a < b ? a : b);
+float min(float a, float b);
+//@ ensures \result == (a > b ? a : b);
+float max(float a, float b);
+//@ ensures \result == (a < b ? a : b);
+float fminf(float a, float b);
+//@ ensures \result == (a > b ? a : b);
+float fmaxf(float a, float b);
+//@ ensures \result == (a < 0 ? -a : a);
+int abs(int a);
+//@ ensures \result == (a < 0 ? -a : a);
+float fabsf(float a);
 
 /*@
   requires n >= 0;

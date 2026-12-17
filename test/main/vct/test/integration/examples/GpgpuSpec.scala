@@ -18,6 +18,7 @@ class GpgpuSpec extends VercorsSpec {
   vercors should verify using silicon example "concepts/gpgpu/cuda_jacobi.cu"
   vercors should verify using silicon example "concepts/gpgpu/cuda_transpose.cu"
   vercors should verify using silicon example "concepts/gpgpu/cuda_histogram.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_grid_stride.cu"
 
   vercors should verify using silicon example "concepts/gpgpu/dynamic_shared_cuda.cu"
   vercors should verify using silicon example "concepts/gpgpu/dynamic_shared_opencl.cl"
@@ -390,6 +391,48 @@ int main() {
   cudaFree(d_a);
   free(h_a);
   return 0;
+}
+"""
+
+  // The status of the runtime is unknown, so the check of the error is reachable
+  vercors should verify using silicon in "cudaMemset to zero and checking for errors" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <assert.h>
+int main() {
+  int* d;
+  int* h = (int*) malloc(16 * sizeof(int));
+  if (h == NULL) return 1;
+  cudaMalloc((void**)&d, 16 * sizeof(int));
+  cudaMemset(d, 0, 16 * sizeof(int));
+  cudaError_t err = cudaGetLastError();
+  if (err != cudaSuccess) {
+    printf("error: %s\n", cudaGetErrorString(err));
+  }
+  cudaMemcpy(h, d, 16 * sizeof(int), cudaMemcpyDeviceToHost);
+  assert(h[3] == 0);
+  cudaFree(d);
+  free(h);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "min and max in a kernel" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures 0 <= {:a[threadIdx.x]:} && a[threadIdx.x] <= 10;
+@*/
+__global__ void clamp(int* a) {
+  unsigned int i = threadIdx.x;
+  a[i] = min(a[i], 10);
+  a[i] = max(a[i], 0);
 }
 """
 

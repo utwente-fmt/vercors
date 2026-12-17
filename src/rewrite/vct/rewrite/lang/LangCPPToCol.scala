@@ -1548,10 +1548,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         return FreePointer[Post](rw.dispatch(ptr))(inv.blame)
       case (CPPLocal("cudaMalloc", Seq()), Seq(ptr, bytes)) =>
         return cudaMalloc(inv, ptr, bytes)
+      case (CPPLocal("cudaMemset", Seq()), Seq(ptr, value, bytes)) =>
+        return cudaMemset(inv, ptr, value, bytes)
       case (CPPLocal("cudaFree", Seq()), Seq(ptr)) =>
         return With(
           Eval(FreePointer[Post](rw.dispatch(stripCasts(ptr)))(inv.blame)),
-          c_const[Post](0),
+          cudaStatus(),
         )
       case (CPPLocal("cudaMemcpy", Seq()), Seq(dst, src, bytes, kind)) =>
         return cudaMemcpy(inv, dst, src, bytes, kind)
@@ -3269,7 +3271,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           inv
         )),
       )(AssignLocalOk),
-      c_const[Post](0),
+      cudaStatus(),
     )
   }
 
@@ -3309,7 +3311,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             Nil,
           )(inv.blame)
         ),
-        c_const[Post](0),
+        cudaStatus(),
       )
     val helper = cudaMemcpyHelpers
       .getOrElse(withoutUnique(element), throw CudaUnsupportedRuntimeCall(inv))
@@ -3324,7 +3326,112 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           Nil,
         )(inv.blame)
       ),
-      c_const[Post](0),
+      cudaStatus(),
+    )
+  }
+
+  private var cudaStatusProc: Option[Procedure[Post]] = None
+
+  /** The status that a call of the CUDA runtime returns. Decision: it is
+    * unknown, as VerCors does not model errors of the device, so that the usual
+    * checks of errors are reachable (and verified). Allocations and copies
+    * themselves do succeed.
+    */
+  private def cudaStatus()(implicit o: Origin): Expr[Post] = {
+    val proc = cudaStatusProc.getOrElse {
+      val p = rw.globalDeclarations.declare(
+        procedure[Post](
+          blame = PanicBlame("The status has no body."),
+          contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
+          returnType = TCInt(),
+        )(o.where(name = "__vercors_cuda_status"))
+      )
+      cudaStatusProc = Some(p)
+      p
+    }
+    ProcedureInvocation[Post](proc.ref, Nil, Nil, Nil, Nil, Nil)(PanicBlame(
+      "The status has no precondition."
+    ))
+  }
+
+  private val memsets: mutable.Map[(Type[Post], Boolean), Procedure[Post]] =
+    mutable.Map()
+
+  /** `cudaMemset(p, value, n * sizeof(T))`. Decision: only setting to 0 says
+    * something about the values (every element is 0); other values set bytes,
+    * which VerCors does not model, so they only need the permissions.
+    */
+  private def cudaMemset(
+      inv: CPPInvocation[Pre],
+      ptr: Expr[Pre],
+      value: Expr[Pre],
+      bytes: Expr[Pre],
+  ): Expr[Post] = {
+    implicit val o: Origin = inv.o
+    val p = stripCasts(ptr)
+    val element = pointerElement(p, throw CudaUnsupportedRuntimeCall(inv))
+    val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
+    val zero =
+      value match {
+        case CIntegerValue(v, _) => v == 0
+        case _ => false
+      }
+    val ptrT = rw.dispatch(CPP.unwrappedType(p.t))
+    val proc = memsets.getOrElseUpdate(
+      (ptrT, zero), {
+        val dst = new Variable[Post](ptrT)(o.where(name = "p"))
+        val count = new Variable[Post](TCInt())(o.where(name = "n"))
+        val panic = PanicBlame("The contract of the memset is framed.")
+        def at(i: Variable[Post]): Expr[Post] =
+          PointerSubscript[Post](dst.get, i.get)(panic)
+        def range(i: Variable[Post]): Expr[Post] =
+          const[Post](0) <= i.get && i.get < count.get
+        val i1 = new Variable[Post](TCInt())(o.where(name = "i"))
+        val context = foldStar[Post](Seq(
+          (const[Post](0) < count.get) ==>
+            ((dst.get !== Null[Post]()) &&
+              (PointerLength[Post](dst.get)(panic) >= count.get)),
+          Starall[Post](
+            Seq(i1),
+            Seq(Seq(at(i1))),
+            range(i1) ==> Perm[Post](AmbiguousLocation(at(i1)), WritePerm()),
+          )(panic),
+        ))
+        val i2 = new Variable[Post](TCInt())(o.where(name = "i"))
+        val values =
+          if (zero)
+            Forall[Post](
+              Seq(i2),
+              Seq(Seq(at(i2))),
+              range(i2) ==> (at(i2) === const[Post](0)),
+            )
+          else
+            tt[Post]
+        rw.globalDeclarations.declare(
+          procedure[Post](
+            blame = PanicBlame("The memset has no body."),
+            contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
+            args = Seq(dst, count),
+            requires = UnitAccountedPredicate(
+              (const[Post](0) <= count.get) &* context
+            ),
+            ensures = UnitAccountedPredicate(context &* values),
+          )(o.where(name = "__vercors_cuda_memset"))
+        )
+      },
+    )
+    With(
+      Eval(
+        ProcedureInvocation[Post](
+          proc.ref,
+          Seq(rw.dispatch(p), n),
+          Nil,
+          Nil,
+          Nil,
+          Nil,
+        )(inv.blame)
+      ),
+      cudaStatus(),
     )
   }
 
@@ -3532,6 +3639,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             case _ =>
           }
           Seq(dst, src, bytes, kind).foreach(walk)
+        case CPPInvocation(CPPLocal("cudaMemset", _), Seq(p, _, _), _, _)
+            if host(p) =>
+          throw CudaWrongMemoryKind(
+            p,
+            "cudaMemset sets device memory, but this points to host memory.",
+          )
         case CPPInvocation(CPPLocal("cudaFree", _), Seq(p), _, _) if host(p) =>
           throw CudaWrongMemoryKind(
             p,
