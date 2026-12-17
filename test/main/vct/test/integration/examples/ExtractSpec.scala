@@ -134,14 +134,39 @@ void f(int* a) {
 }
 """
 
-  // An extracted loop only knows its loop invariant. The smoke check used to
-  // crash on its (then unsatisfiable) postcondition.
-  vercors should fail withCode "ptrNull,extractPostUnsatisfiable" using silicon in "Extracted loop without the facts it needs" c
+  // The smoke check of the postcondition of an extracted part used to crash
+  vercors should fail withCode "framePost:false,extractPostUnsatisfiable" using silicon in "Extracted part with an unsatisfiable postcondition" c
+"""
+void f(int x) {
+  /*@ extract frame
+    ensures x > 0 && x < 0;
+  { @*/
+  /*@ } @*/
+}
+"""
+
+  // A precondition that is not well-formed (here: a may be null) is reported
+  // as such; the smoke check of the postcondition used to report it as an
+  // unsatisfiable postcondition as well.
+  vercors should fail withCode "ptrNull" using silicon in "Extracted loop whose invariant is not well-formed" c
 """
 void f(int* a) {
   //@ extract
   //@ loop_invariant Perm(a[0], write);
   for (int j = 0; j < 4; j++) {}
+}
+"""
+
+  vercors should fail withCode "ptrNull" using silicon in "Extracted frame whose precondition is not well-formed" c
+"""
+//@ context a != NULL ** Perm(a[0], write);
+void f(int* a) {
+  /*@ extract frame
+    requires Perm(a[0], write);
+    ensures a != NULL ** Perm(a[0], write);
+  { @*/
+    a[0] = a[0] + 1;
+  /*@ } @*/
 }
 """
 

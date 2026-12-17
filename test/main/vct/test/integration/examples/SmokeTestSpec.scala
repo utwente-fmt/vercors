@@ -93,6 +93,15 @@ class SmokeTestSpec extends VercorsSpec {
   // Known limitation: \forall postcondition is unsatisfiable, but checkPostSat
   // can't catch it without a trigger — only the normal postFailed check fires.
   vercors should fail withCode "postFailed:false" using silicon example "concepts/smoke-test-tests/cat2-7-postcondition/TC-PST-33-ensures-forall-unsat.pvl"
+  // A precondition that is not well-formed (a may be null) stops the check of
+  // the postcondition before its assert; that must not count as an
+  // unsatisfiable postcondition.
+  vercors should fail withCode "ptrNull" using silicon in "Postcondition check with a precondition that is not well-formed" c
+"""
+//@ requires Perm(a[0], write);
+//@ ensures a != NULL ** Perm(a[0], write);
+void g(int* a) {}
+"""
 
   // Loop invariant + post-loop dead code (DetectDeadCode)
   vercors should fail withCode "deadBranch" using silicon example "concepts/smoke-test-tests/cat2-4-loop-invariant/TC-LI-1-post-loop-dead.pvl"

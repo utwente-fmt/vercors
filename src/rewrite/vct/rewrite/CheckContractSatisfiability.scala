@@ -174,14 +174,26 @@ case class CheckContractSatisfiability[Pre <: Generation](
               contractBlame = UnsafeDontCare.Satisfiability(
                 "the precondition of a check-post-sat method is only there to check it."
               ),
-              requires = UnitAccountedPredicate(dispatch(precond)),
+              // Like checkSatisfiability: if the precondition is not
+              // well-formed, the procedure stops before the assert. That must
+              // not count as "assert passed", so it trips the expected error.
+              requires = UnitAccountedPredicate(
+                wellFormednessBlame.having(NotWellFormedIgnoreCheckSat(err)) {
+                  dispatch(precond)
+                }
+              ),
               typeArgs = variables.dispatch(ts.keys),
               args = variables
                 .dispatch(in.keys ++ inForOut.keys.map(_._1).toSeq),
               body = Some(Scope[Post](
                 Nil,
                 Block(Seq(
-                  Exhale(dispatch(precond))(PanicBlame(
+                  Exhale(
+                    wellFormednessBlame
+                      .having(NotWellFormedIgnoreCheckSat(err)) {
+                        dispatch(precond)
+                      }
+                  )(PanicBlame(
                     "Exhaling just inhaled precondition should not fail"
                   )),
                   Inhale(
