@@ -71,6 +71,28 @@ case object LangCPPToCol {
       )
   }
 
+  case class CudaDeviceMemoryOnHost(e: Expr[_]) extends UserError {
+    override def code: String = "deviceMemoryOnHost"
+    override def text: String =
+      e.o.messageInContext(
+        "Host code may not access device memory. (This pointer points to device memory: it was allocated with cudaMalloc, or declared `/*@ device @*/`.)"
+      )
+  }
+
+  case class CudaHostMemoryToKernel(e: Expr[_]) extends UserError {
+    override def code: String = "hostMemoryToKernel"
+    override def text: String =
+      e.o.messageInContext(
+        "A kernel can only access device memory, but this points to host memory. (Device memory is allocated with cudaMalloc; a pointer to device memory that is passed around can be declared `/*@ device @*/`.)"
+      )
+  }
+
+  case class CudaWrongMemoryKind(e: Expr[_], message: String)
+      extends UserError {
+    override def code: String = "wrongMemoryKind"
+    override def text: String = e.o.messageInContext(message)
+  }
+
   case class CudaExtractBodyOnNonKernel(e: CPPGpuExtractBody[_])
       extends UserError {
     override def code: String = "extractBodyOnNonKernel"
@@ -1114,6 +1136,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         func.specs.collectFirst { case e: CPPGpuExtractBody[Pre] =>
           throw CudaExtractBodyOnNonKernel(e)
         }
+        if (!func.specs.exists(_.isInstanceOf[CPPCudaDeviceFunction[Pre]]))
+          checkHostMemory(func)
     }
     func.drop()
     val info = CPP.getDeclaratorInfo(func.declarator)
@@ -1331,7 +1355,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     decl.decl.specs.foreach {
       case _: CPPSpecificationType[Pre] =>
       // Qualifiers that do not change the type
-      case _: CPPConst[Pre] =>
+      case _: CPPConst[Pre] | _: CPPDevice[Pre] =>
       case _ => throw WrongCPPType(decl)
     }
 
@@ -3513,6 +3537,181 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         )
       },
     )
+
+  /** Host code may not access device memory, nor give host memory to a kernel.
+    * A pointer points to device memory when it is declared `/*@ device @*/`, or
+    * when it is a local that cudaMalloc allocates. Other pointers point to host
+    * memory. Only executable code is checked: specifications may talk about
+    * device memory.
+    */
+  private def checkHostMemory(func: CPPFunctionDefinition[Pre]): Unit = {
+    val allocated = mutable.Set[CPPNameTarget[Pre]]()
+    func.body.foreach {
+      case CPPInvocation(CPPLocal("cudaMalloc", _), Seq(p, _), _, _) =>
+        stripCasts(p) match {
+          case AddrOf(l: CPPLocal[Pre]) => l.ref.foreach(allocated += _)
+          case _ =>
+        }
+      case _ =>
+    }
+    def declaredDevice(ref: CPPNameTarget[Pre]): Boolean =
+      ref match {
+        case RefCPPParam(p) =>
+          p.specifiers.exists(_.isInstanceOf[CPPDevice[Pre]])
+        case RefCPPLocalDeclaration(decls, _) =>
+          decls.decl.specs.exists(_.isInstanceOf[CPPDevice[Pre]])
+        case _ => false
+      }
+    def isPointer(e: Expr[Pre]): Boolean =
+      CPP.unwrappedType(e.t).asPointer.isDefined
+    // Whether e certainly points to device memory, or to host memory
+    def device(e: Expr[Pre]): Boolean =
+      stripCasts(e) match {
+        case l: CPPLocal[Pre] =>
+          l.ref.exists(r => allocated.contains(r) || declaredDevice(r))
+        case AmbiguousPlus(a, b) => device(a) || device(b)
+        case AmbiguousMinus(a, _) => device(a)
+        case AddrOf(AmbiguousSubscript(base, _)) => device(base)
+        case _ => false
+      }
+    // A local that gets a pointer to device memory points to device memory
+    val assignments: Seq[(CPPNameTarget[Pre], Expr[Pre])] =
+      func.body.collect {
+        case decls: CPPLocalDeclaration[Pre] =>
+          decls.decl.inits.zipWithIndex
+            .collect { case (CPPInit(_, Some(init)), idx) =>
+              (RefCPPLocalDeclaration(decls, idx): CPPNameTarget[Pre], init)
+            }
+        case PreAssignExpression(l: CPPLocal[Pre], value) =>
+          l.ref.toSeq.map(r => (r, value))
+      }.flatten
+    var changed = true
+    while (changed) {
+      changed = false
+      assignments.foreach { case (target, value) =>
+        if (!allocated.contains(target) && device(value)) {
+          allocated += target
+          changed = true
+        }
+      }
+    }
+    def host(e: Expr[Pre]): Boolean =
+      stripCasts(e) match {
+        case l: CPPLocal[Pre] => isPointer(l) && !device(l)
+        case AddrOf(AmbiguousSubscript(base, _)) => host(base)
+        case AddrOf(_) => true
+        case AmbiguousPlus(a, b) =>
+          (isPointer(a) && host(a)) || (isPointer(b) && host(b))
+        case AmbiguousMinus(a, _) => host(a)
+        case _ => false
+      }
+    def kindName(kind: BigInt): String =
+      kind.toInt match {
+        case 0 => "cudaMemcpyHostToHost"
+        case 1 => "cudaMemcpyHostToDevice"
+        case 2 => "cudaMemcpyDeviceToHost"
+        case 3 => "cudaMemcpyDeviceToDevice"
+        case _ => "cudaMemcpyDefault"
+      }
+    def checkSide(e: Expr[Pre], wantDevice: Boolean, kind: BigInt): Unit = {
+      val wrong =
+        if (wantDevice)
+          host(e)
+        else
+          device(e)
+      if (wrong)
+        throw CudaWrongMemoryKind(
+          e,
+          s"With ${kindName(kind)}, this should point to ${if (wantDevice)
+              "device"
+            else
+              "host"} memory, but it points to ${if (wantDevice)
+              "host"
+            else
+              "device"} memory.",
+        )
+    }
+    def walk(n: Node[Pre]): Unit =
+      n match {
+        case _: Assert[Pre] | _: Assume[Pre] | _: Inhale[Pre] | _: Exhale[Pre] |
+            _: Refute[Pre] | _: Fold[Pre] | _: Unfold[Pre] |
+            _: LoopContract[Pre] =>
+        // Taking the address of an element does not access it
+        case AddrOf(AmbiguousSubscript(base, idx)) =>
+          walk(base)
+          walk(idx)
+        case AmbiguousSubscript(base, _) if device(base) =>
+          throw CudaDeviceMemoryOnHost(n.asInstanceOf[Expr[Pre]])
+        case DerefPointer(p) if device(p) =>
+          throw CudaDeviceMemoryOnHost(n.asInstanceOf[Expr[Pre]])
+        case launch: CPPCudaKernelLaunch[Pre] =>
+          launch.args.foreach { a =>
+            if (isPointer(a) && host(a))
+              throw CudaHostMemoryToKernel(a)
+            walk(a)
+          }
+        case CPPInvocation(
+              CPPLocal("cudaMemcpy", _),
+              Seq(dst, src, bytes, kind),
+              _,
+              _,
+            ) =>
+          kind match {
+            case CIntegerValue(k, _) if 0 <= k && k <= 3 =>
+              checkSide(dst, k == 1 || k == 3, k)
+              checkSide(src, k == 2 || k == 3, k)
+            case _ =>
+          }
+          Seq(dst, src, bytes, kind).foreach(walk)
+        // A call of a function defined in this program: a pointer to device
+        // memory may only go to a parameter declared `/*@ device @*/`, and the
+        // other way around. (The CUDA runtime functions only have a
+        // declaration; they are checked above.)
+        case inv @ CPPInvocation(_, args, _, _)
+            if inv.ref.exists(_.isInstanceOf[RefCPPFunctionDefinition[Pre]]) =>
+          val definition =
+            inv.ref.get.asInstanceOf[RefCPPFunctionDefinition[Pre]].decl
+          if (
+            !definition.specs.exists(_.isInstanceOf[CPPCudaDeviceFunction[Pre]])
+          )
+            CPP.paramsFromDeclarator(definition.declarator).zip(args).foreach {
+              case (param, arg) if isPointer(arg) =>
+                val paramDevice = param.specifiers
+                  .exists(_.isInstanceOf[CPPDevice[Pre]])
+                if (paramDevice && host(arg))
+                  throw CudaWrongMemoryKind(
+                    arg,
+                    "This parameter is declared `/*@ device @*/`, but this points to host memory.",
+                  )
+                if (!paramDevice && device(arg))
+                  throw CudaWrongMemoryKind(
+                    arg,
+                    "This points to device memory, but the parameter is not declared `/*@ device @*/`.",
+                  )
+              case _ =>
+            }
+          inv.subnodes.foreach(walk)
+        case CPPInvocation(CPPLocal("cudaMemset", _), Seq(p, _, _), _, _)
+            if host(p) =>
+          throw CudaWrongMemoryKind(
+            p,
+            "cudaMemset sets device memory, but this points to host memory.",
+          )
+        case CPPInvocation(CPPLocal("cudaFree", _), Seq(p), _, _) if host(p) =>
+          throw CudaWrongMemoryKind(
+            p,
+            "cudaFree frees device memory, but this points to host memory.",
+          )
+        case CPPInvocation(CPPLocal("__vercors_free", _), Seq(p), _, _)
+            if device(p) =>
+          throw CudaWrongMemoryKind(
+            p,
+            "free frees host memory, but this points to device memory; use cudaFree.",
+          )
+        case other => other.subnodes.foreach(walk)
+      }
+    walk(func.body)
+  }
 
   /** The type without `unique<i>`, which does not change its size. */
   private def withoutUnique(t: Type[Pre]): Type[Pre] =

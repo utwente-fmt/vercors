@@ -60,6 +60,7 @@ VAL_THREAD_LOCAL: 'thread_local';
 VAL_BIP_ANNOTATION: 'bip_annotation';
 VAL_OPAQUE:  'opaque';
 VAL_UNIQUE: 'unique';
+VAL_DEVICE: 'device';
 VAL_UNIQUE_POINTER_FIELD: 'unique_pointer_field';
 
 VAL_WITH: 'with';

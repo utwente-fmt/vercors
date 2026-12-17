@@ -1272,6 +1272,7 @@ case class CToCol[G](
   def convert(implicit mod: ValTypeQualifierContext): CTypeQualifier[G] =
     mod match {
       case ValUnique(_, _, uniqueId, _) => CUnique[G](convert(uniqueId))
+      case ValDevice(_) => ??(mod)
       case ValUniquePointerField(_, _, name, _, uniqueId, _) =>
         CUniquePointerField[G](convert(name), convert(uniqueId))
     }

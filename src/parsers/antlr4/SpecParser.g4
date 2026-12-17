@@ -436,6 +436,7 @@ valModifier
 valTypeQualifier
   : 'unique' '<' langConstInt '>' # valUnique
   | 'unique_pointer_field' '<' langId ',' langConstInt '>' # valUniquePointerField
+  | 'device' # valDevice
   ;
 
 valArgList

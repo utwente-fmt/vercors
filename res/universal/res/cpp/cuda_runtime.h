@@ -12,10 +12,10 @@
 // Kernel syntax
 #define __global__ __cuda_kernel__
 #define __shared__ __vercors_local_memory__
-// Host and device share one heap in VerCors, so functions for the device or
-// the host are ordinary functions.
-#define __device__
-#define __host__
+// Functions for the device or the host. Host and device share one heap in
+// VerCors; host code may not access device memory, see `device`.
+#define __device__ __vercors_device_function__
+#define __host__ __vercors_host_function__
 #define __forceinline__
 #define __noinline__
 #define __restrict__
