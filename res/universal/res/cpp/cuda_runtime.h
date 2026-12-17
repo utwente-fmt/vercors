@@ -22,8 +22,21 @@
 
 #define __syncthreads() __vercors_barrier__(__vercors_local_mem_fence__ | __vercors_global_mem_fence__)
 
-#define atomicMin(tgt, val) __vercors_atomic__ { (tgt)[0] = (tgt)[0] < (val) ? (tgt)[0] : (val); }
-#define atomicAdd(tgt, val) __vercors_atomic__ { (tgt)[0] += (val); }
+// Atomic operations: atomically update tgt[0] and return its old value. They
+// can only be used in a kernel, and the memory they update must be in the
+// kernel invariant. In the second argument of __vercors_atomic_update__,
+// (tgt)[0] is the old value. Ghost code in a `then` on val runs inside the
+// atomic; for atomicMin, atomicMax and atomicCAS, val (or cmp) may be
+// evaluated twice.
+#define atomicAdd(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] + (val))
+#define atomicSub(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] - (val))
+#define atomicExch(tgt, val) __vercors_atomic_update__((tgt)[0], (val))
+#define atomicMin(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] < (val) ? (tgt)[0] : (val))
+#define atomicMax(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] > (val) ? (tgt)[0] : (val))
+#define atomicCAS(tgt, cmp, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] == (cmp) ? (val) : (tgt)[0])
+#define atomicAnd(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] & (val))
+#define atomicOr(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] | (val))
+#define atomicXor(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] ^ (val))
 
 #define cudaError_t int
 #define cudaSuccess 0

@@ -359,7 +359,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       rw.dispatch(atomic.impl),
       rw.dispatch(atomic.before),
       rw.dispatch(atomic.after),
-    )
+    )(atomic.blame)
   }
 
   private def isRatFloatOrInt(t: Type[Pre]): Boolean =

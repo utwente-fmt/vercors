@@ -4555,6 +4555,19 @@ abstract class CoercingRewriter[Pre <: Generation]()
     e match { case Wand(left, right) => Wand(res(left), res(right)) }
   }
 
+  override def coerceGpgpuAtomicUpdate(e: GpgpuAtomicUpdate[Pre]): Expr[Pre] = {
+    implicit val o: Origin = e.o
+    e match {
+      case u @ GpgpuAtomicUpdate(location, value, before, after) =>
+        GpgpuAtomicUpdate(
+          location,
+          coerce(value, location.t, canCDemote = true),
+          before,
+          after,
+        )(u.blame)
+    }
+  }
+
   override def coerceWith(e: With[Pre]): Expr[Pre] = {
     implicit val o: Origin = e.o
     e match { case With(pre, value) => With(pre, value) }
@@ -5120,7 +5133,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case proof @ FramedProof(pre, body, post) =>
         FramedProof(res(pre), body, res(post))(proof.blame)
       case Goto(lbl) => Goto(lbl)
-      case GpgpuAtomic(impl, before, after) => GpgpuAtomic(impl, before, after)
+      case a @ GpgpuAtomic(impl, before, after) =>
+        GpgpuAtomic(impl, before, after)(a.blame)
       case b @ GpgpuBarrier(requires, ensures, specifier) =>
         GpgpuBarrier(res(requires), res(ensures), specifier)(b.blame)
       case Havoc(loc) => Havoc(loc)

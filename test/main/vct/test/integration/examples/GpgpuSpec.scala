@@ -357,9 +357,9 @@ int main() {
 }
 """
 
-  // vercors-only (both): nvcc does not know which memory a parameter is for
   vercors should error withCode "wrongMemoryKind" in "Device pointer passed to a parameter that is not device" cuda
 """
+// vercors-only: nvcc does not know which memory a parameter is for
 #include <cuda_runtime.h>
 
 //@ context p != NULL ** \pointer_length(p) == 4 ** Perm(p[0], write);
@@ -378,6 +378,7 @@ int main() {
 
   vercors should error withCode "wrongMemoryKind" in "Host pointer passed to a device parameter" cuda
 """
+// vercors-only: nvcc does not know which memory a parameter is for
 #include <cuda_runtime.h>
 #include <stdlib.h>
 
@@ -966,6 +967,70 @@ void host() {
   // https://github.com/utwente-fmt/vercors/issues/852
   // vercors should verify using silicon example "concepts/gpgpu/GPGPU-Example-updates.cu"
   // https://github.com/utwente-fmt/vercors/issues/856
+  // Atomics return the old value; the memory they update is in the kernel
+  // invariant
+  vercors should verify using silicon in "Atomic add that uses the old value" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere count != NULL && \pointer_length(count) == 1;
+  kernel_invariant Perm(count[0], write) ** count[0] >= 0;
+@*/
+__global__ void ticket(int* count) {
+  int old = atomicAdd(count, 1);
+  //@ assert old >= 0;
+}
+"""
+
+  vercors should verify using silicon in "atomicMax, atomicMin, atomicExch and atomicCAS" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere m != NULL && \pointer_length(m) == 4;
+  kernel_invariant (\forall* int i; 0 <= i && i < 4; Perm(m[i], write));
+  kernel_invariant (\forall int i; 0 <= i && i < 4; m[i] >= 0);
+@*/
+__global__ void k(int* m) {
+  int a = atomicMax(&m[0], (int) threadIdx.x);
+  int b = atomicMin(&m[1], (int) threadIdx.x);
+  int c = atomicExch(&m[2], 7);
+  int d = atomicCAS(&m[3], 0, 1);
+  //@ assert a >= 0 && b >= 0 && c >= 0 && d >= 0;
+}
+"""
+
+  vercors should fail withCode "notMaintained:false" using silicon in "atomicSub that breaks the kernel invariant" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere count != NULL && \pointer_length(count) == 1;
+  kernel_invariant Perm(count[0], write) ** count[0] >= 0;
+@*/
+__global__ void k(int* count) {
+  atomicSub(count, 1);
+}
+"""
+
+  vercors should error withCode "gpuAtomicOutsideKernel" in "Atomic outside a kernel" cuda
+"""
+// vercors-only: nvcc accepts an atomic in a device function
+#include <cuda_runtime.h>
+
+//@ context p != NULL ** Perm(p[0], write);
+__device__ void inc(int* p) {
+  atomicAdd(p, 1);
+}
+"""
+
   // vercors should verify using silicon example "concepts/gpgpu/GPGPU-Example.cu"
   // vercors should verify using silicon example "concepts/gpgpu/opencl.c"
   // vercors should verify using silicon example "concepts/gpgpu/opencl_incr.c"

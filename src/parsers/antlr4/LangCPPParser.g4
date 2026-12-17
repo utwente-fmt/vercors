@@ -38,7 +38,9 @@ primaryExpression:
 	| This
 	| LeftParen oneOrMoreExpressions RightParen
 	| idExpression
-	| lambdaExpression;
+	| lambdaExpression
+	// Atomic update of location (first) to value (second), returns the old value
+	| GPGPU_ATOMIC_UPDATE LeftParen expression Comma expression RightParen;
 
 annotatedPrimaryExpression: valEmbedWith? primaryExpression valEmbedThen?;
 

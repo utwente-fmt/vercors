@@ -85,6 +85,14 @@ case object EncodeGpuKernels extends RewriterBuilder {
       )
   }
 
+  case class GpuAtomicOutsideKernel(n: Node[_]) extends UserError {
+    override def code: String = "gpuAtomicOutsideKernel"
+    override def text: String =
+      n.o.messageInContext(
+        "An atomic operation can only be used in the body of a GPU kernel, where the kernel invariant gives access to the memory it updates."
+      )
+  }
+
   case class KernelLaunchSharedMemoryUnsupported(e: Expr[_]) extends UserError {
     override def code: String = "kernelLaunchSharedMemory"
     override def text: String =
@@ -824,6 +832,8 @@ case class EncodeGpuKernels[Pre <: Generation]()
         )(KernelBarrierFailure(barrier))
       case atomic: GpgpuAtomic[Pre] =>
         implicit val o: Origin = atomic.o
+        if (currentInvariant.isEmpty)
+          throw GpuAtomicOutsideKernel(atomic)
         // The ghost code in the with and then blocks is executed atomically,
         // together with the atomic itself.
         ParAtomic[Post](
@@ -833,13 +843,35 @@ case class EncodeGpuKernels[Pre <: Generation]()
             dispatch(atomic.impl),
             dispatch(atomic.after),
           )),
-        )(o)
+        )(atomic.blame)
       case other => other.rewriteDefault()
     }
 
   override def dispatch(e: Expr[Pre]): Expr[Post] = {
     implicit val o: Origin = e.o
     e match {
+      // old = location; location = value, atomically, with value the old
+      // value. The location is evaluated twice, which is the same within the
+      // atomic.
+      case update @ GpgpuAtomicUpdate(location, value, before, after) =>
+        if (currentInvariant.isEmpty)
+          throw GpuAtomicOutsideKernel(update)
+        val old = new Variable[Post](dispatch(update.t))(o.where(name = "old"))
+        With(
+          Block(Seq(
+            LocalDecl(old),
+            ParAtomic[Post](
+              Seq(currentInvariant.top.ref),
+              Block(Seq(
+                dispatch(before),
+                assignLocal(old.get, dispatch(location)),
+                Assign(dispatch(location), dispatch(value))(update.blame),
+                dispatch(after),
+              )),
+            )(update.blame),
+          )),
+          old.get,
+        )
       case GpuThreadIdx(d, _) => inKernel(e); threadIdx(d)
       case GpuBlockIdx(d, _) => inKernel(e); blockIdx(d)
       case GpuBlockDim(d, _) => inKernel(e); blockDim(d)

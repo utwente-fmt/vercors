@@ -3192,10 +3192,24 @@ final case class GpgpuAtomic[G](
     impl: Statement[G],
     before: Statement[G],
     after: Statement[G],
-)(implicit val o: Origin)
+)(val blame: Blame[ParInvariantNotMaintained])(implicit val o: Origin)
     extends CompositeStatement[G]
     with ControlContainerStatement[G]
     with GpgpuAtomicImpl[G]
+
+/** An atomic update in an expression, as CUDA's `atomicAdd` and friends:
+  * atomically replaces the value at `location` by `value`, and returns the old
+  * value. In `value`, `location` refers to the old value. The ghost code in
+  * `before` and `after` (a `with` and `then` on the atomic) runs inside the
+  * atomic.
+  */
+final case class GpgpuAtomicUpdate[G](
+    location: Expr[G],
+    value: Expr[G],
+    before: Statement[G],
+    after: Statement[G],
+)(val blame: Blame[GpgpuAtomicUpdateFailure])(implicit val o: Origin)
+    extends Expr[G] with GpgpuAtomicUpdateImpl[G]
 
 // ---------------------------------------------------------------------------
 // Language-neutral GPU kernels. Frontends (C for CUDA/OpenCL, C++ later) lower

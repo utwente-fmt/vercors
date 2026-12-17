@@ -161,7 +161,12 @@ case class ExpectedErrorNotTripped(err: ExpectedError)
     s"The expected error with code `${err.errorCode}` was not encountered."
 }
 
-sealed trait AssignFailed extends NodeVerificationFailure
+/** A failure of an atomic update in an expression (`atomicAdd` in CUDA): the
+  * assignment, or maintaining the kernel invariant.
+  */
+sealed trait GpgpuAtomicUpdateFailure extends VerificationFailure
+sealed trait AssignFailed
+    extends NodeVerificationFailure with GpgpuAtomicUpdateFailure
 
 case class AssignFieldFailed(node: SilverFieldAssign[_])
     extends AssignFailed with NodeVerificationFailure {
@@ -1038,7 +1043,7 @@ case class ParInvariantUnsatisfiable(node: ParInvariant[_])
 case class ParInvariantNotMaintained(
     failure: ContractFailure,
     node: ParAtomic[_],
-) extends WithContractFailure {
+) extends WithContractFailure with GpgpuAtomicUpdateFailure {
   override def baseCode: String = "notMaintained"
   override def descInContext: String =
     "The parallel invariant may not be maintained, since"

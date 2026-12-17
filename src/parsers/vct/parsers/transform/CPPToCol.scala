@@ -246,7 +246,7 @@ case class CPPToCol[G](
           convert(impl),
           whiff.map(convert(_)).getOrElse(Block(Nil)),
           den.map(convert(_)).getOrElse(Block(Nil)),
-        )
+        )(blame(stmnt))
     }
 
   def convert(implicit spec: GpgpuMemFenceListContext): Seq[GpuMemoryFence[G]] =
@@ -811,7 +811,18 @@ case class CPPToCol[G](
   def convert(implicit expr: AnnotatedPrimaryExpressionContext): Expr[G] =
     expr match {
       case AnnotatedPrimaryExpression0(pre, inner, post) =>
-        convertEmbedWith(pre, convertEmbedThen(post, convert(inner)))
+        convert(inner) match {
+          // A with or then on an atomic update runs inside the atomic, as for
+          // a __vercors_atomic__ block
+          case u: GpgpuAtomicUpdate[G] =>
+            GpgpuAtomicUpdate(
+              u.location,
+              u.value,
+              pre.map(convert(_)).getOrElse(Block(Nil)),
+              post.map(convert(_)).getOrElse(Block(Nil)),
+            )(u.blame)(u.o)
+          case e => convertEmbedWith(pre, convertEmbedThen(post, e))
+        }
     }
 
   // Do not support more than 1 literal or expression
@@ -834,6 +845,13 @@ case class CPPToCol[G](
           case _ => ??(expr)
         }
       case PrimaryExpression5(lambda) => convert(lambda)
+      case PrimaryExpression6(_, _, location, _, value, _) =>
+        GpgpuAtomicUpdate(
+          convert(location),
+          convert(value),
+          Block(Nil),
+          Block(Nil),
+        )(blame(expr))
     }
 
   // Do not support extended chars and strings and user-defined literals
