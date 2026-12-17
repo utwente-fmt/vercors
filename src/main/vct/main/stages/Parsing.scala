@@ -32,8 +32,9 @@ case object Parsing {
   case object Language {
     def fromFilename(filename: String): Option[Language] =
       filename.split('.').last match {
-        case "cl" | "c" | "cu" => Some(C)
-        case "cpp" => Some(CPP)
+        case "cl" | "c" => Some(C)
+        // CUDA is a C++ dialect
+        case "cpp" | "cu" => Some(CPP)
         case "i" => Some(InterpretedC)
         case "ipp" => Some(InterpretedCPP)
         case "java" => Some(Java)

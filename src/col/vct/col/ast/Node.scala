@@ -3382,6 +3382,26 @@ final case class CPPUnsigned[G]()(implicit val o: Origin)
     extends CPPTypeSpecifier[G] with CPPUnsignedImpl[G]
 final case class CPPBool[G]()(implicit val o: Origin)
     extends CPPTypeSpecifier[G] with CPPBoolImpl[G]
+
+/** `__global__`: the function is a CUDA kernel. */
+final case class CPPCudaKernel[G]()(val blame: Blame[KernelFailure])(
+    implicit val o: Origin
+) extends CPPDeclarationSpecifier[G] with CPPCudaKernelImpl[G]
+
+/** `__shared__`: the declared variable is in GPU shared memory. */
+final case class CPPGpuShared[G]()(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPGpuSharedImpl[G]
+
+/** The `kernel_dim d` clause of a GPU kernel. */
+final case class CPPGpuKernelDim[G](dim: BigInt)(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPGpuKernelDimImpl[G]
+
+/** `extract_body` in the contract of a GPU kernel: its body is verified
+  * separately, for one thread, from its contract.
+  */
+final case class CPPGpuExtractBody[G]()(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPGpuExtractBodyImpl[G]
+
 final case class CPPExtern[G]()(implicit val o: Origin)
     extends CPPDeclarationSpecifier[G] with CPPExternImpl[G]
 
@@ -3561,6 +3581,19 @@ final case class CPPInvocation[G](
 final case class CPPCast[G](expr: Expr[G], castType: Type[G])(
     implicit val o: Origin
 ) extends CPPExpr[G] with CPPCastImpl[G]
+
+/** A CUDA kernel launch `kernel<<<blocks, threads[, sharedMemBytes]>>>(args)`.
+  */
+final case class CPPCudaKernelLaunch[G](
+    kernel: Expr[G],
+    blocks: Expr[G],
+    threads: Expr[G],
+    sharedMemBytes: Option[Expr[G]],
+    args: Seq[Expr[G]],
+    givenArgs: Seq[(Ref[G, Variable[G]], Expr[G])],
+    yields: Seq[(Expr[G], Ref[G, Variable[G]])],
+)(val blame: Blame[FrontendInvocationError])(implicit val o: Origin)
+    extends CPPExpr[G] with CPPCudaKernelLaunchImpl[G]
 
 final case class CPPLambdaRef[G]()(implicit val o: Origin)
     extends CPPExpr[G] with CPPLambdaRefImpl[G]

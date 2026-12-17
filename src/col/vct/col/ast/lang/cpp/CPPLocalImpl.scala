@@ -1,6 +1,13 @@
 package vct.col.ast.lang.cpp
 
-import vct.col.ast.{CPPLocal, CPPPrimitiveType, SYCLTAccessMode, TEnum, Type}
+import vct.col.ast.{
+  CPPLocal,
+  CPPPrimitiveType,
+  CTCudaVec,
+  SYCLTAccessMode,
+  TEnum,
+  Type,
+}
 import vct.col.print.{Ctx, Doc, Group, Text, Empty}
 import vct.col.resolve.ctx._
 import vct.col.resolve.lang.CPP
@@ -46,6 +53,7 @@ trait CPPLocalImpl[G] extends CPPLocalOps[G] {
       case cls: RefClass[G] => Types.notAValue(cls)
       case enum: RefEnum[G] => Types.notAValue(enum)
       case RefEnumConstant(enum, _) => TEnum(enum.get.ref)
+      case _: RefCudaVec[G] => CTCudaVec()
       case RefCPPClassField(field) =>
         CPP.typeOrReturnTypeFromDeclarator(field.specs, field.declarator)
       case ref: RefCPPClass[G] => Types.notAValue(ref)

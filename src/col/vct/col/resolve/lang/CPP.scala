@@ -317,6 +317,11 @@ case object CPP {
         Seq(RefSYCLConstructorDefinition(SYCLTAccessor()))
       case "sycl::local_accessor" =>
         Seq(RefSYCLConstructorDefinition(SYCLTLocalAccessor()))
+      // CUDA built-in variables
+      case "threadIdx" => Seq(RefCudaThreadIdx())
+      case "blockDim" => Seq(RefCudaBlockDim())
+      case "blockIdx" => Seq(RefCudaBlockIdx())
+      case "gridDim" => Seq(RefCudaGridDim())
       case _ => Seq()
     }
   }
@@ -338,6 +343,15 @@ case object CPP {
         }
       case CPPTClass(Ref(decl)) =>
         findClassField(decl, name).toSeq ++ findClassMethods(decl, name, ctx)
+      case CTCudaVec() =>
+        val ref = obj.asInstanceOf[CPPLocal[G]].ref.get
+          .asInstanceOf[RefCudaVec[G]]
+        name match {
+          case "x" => Seq(RefCudaVecX(ref))
+          case "y" => Seq(RefCudaVecY(ref))
+          case "z" => Seq(RefCudaVecZ(ref))
+          case _ => Nil
+        }
       case t: SYCLTClass[G] =>
         findCPPName(t.namespacePath + "::" + name, ctx).collect({
           case decl: CPPDerefTarget[G]

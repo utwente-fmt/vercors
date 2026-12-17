@@ -22,18 +22,16 @@ __global__ void example(int in[], int len, int* out) {
     atomicAdd(out, tmp);
 }
 
-/*@ ensures \pointer(\result, N, write);
-    ensures \pointer_length(\result) == N; @*/
-int *vercorsCudaMallocInt(int N);
-void vercorsCudaFreeInt(int *addr);
-
 int main() {
   int size = 100;
-  int* d_a = vercorsCudaMallocInt(size);
+  int* d_a;
+  cudaMalloc(&d_a, size * sizeof(int));
   int* out = &d_a[0];
-  //kernel_invariant not established  
+  // The kernel invariant is not established: out is part of in, which the
+  // threads also read
   example<<<1,size>>>(d_a, size, out);
+  cudaDeviceSynchronize();
 
-  vercorsCudaFreeInt(d_a);
-  vercorsCudaFreeInt(out);  
+  cudaFree(d_a);
+  return 0;
 }

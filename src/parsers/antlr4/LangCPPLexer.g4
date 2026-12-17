@@ -1,5 +1,5 @@
 lexer grammar LangCPPLexer;
-import SpecLexer;
+import SpecLexer, LangGPGPULexer;
 
 @lexer::members {
     private static boolean inBlockSpec = false;

@@ -11,6 +11,9 @@ void check(bool b);
 
 void f(int* p) {
   check(p != nullptr);
+}
+"""
+
   // int was taken to be unsigned, and negating it looped forever
   vercors should verify using silicon in "Negation of an int" cpp
 """

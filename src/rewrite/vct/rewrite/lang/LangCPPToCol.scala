@@ -29,10 +29,134 @@ import vct.rewrite.lang.LangSpecificToCol.NotAValue
 import scala.collection.mutable
 
 case object LangCPPToCol {
+  private case class CudaKernelBlame(
+      kernel: CPPCudaKernel[_],
+      callable: Blame[CallableFailure],
+  ) extends Blame[KernelFailure] {
+    override def blame(error: KernelFailure): Unit =
+      error match {
+        case KernelCallableFailure(failure) => callable.blame(failure)
+        case other => kernel.blame.blame(other)
+      }
+  }
+
+  private case class CudaSharedMemSizeBlame(
+      launch: CPPCudaKernelLaunch[_],
+      elementType: Type[_],
+  ) extends Blame[DivByZero] {
+    override def blame(error: DivByZero): Unit =
+      launch.blame.blame(SharedMemTypeSizeMayBeZero(launch, elementType))
+  }
+
+  case class CudaMissingKernelDim(kernel: CPPCudaKernel[_]) extends UserError {
+    override def code: String = "missingKernelDim"
+    override def text: String =
+      kernel.o.messageInContext(
+        "This kernel has no `kernel_dim` clause. Add e.g. `kernel_dim 1;` to its contract to state how many dimensions (1, 2 or 3) of the grid and blocks it uses."
+      )
+  }
+
+  case class CudaWrongKernelDim(dim: CPPGpuKernelDim[_]) extends UserError {
+    override def code: String = "wrongKernelDim"
+    override def text: String =
+      dim.o.messageInContext("The kernel dimension must be 1, 2 or 3.")
+  }
+
+  case class CudaKernelDimOnNonKernel(dim: CPPGpuKernelDim[_])
+      extends UserError {
+    override def code: String = "kernelDimOnNonKernel"
+    override def text: String =
+      dim.o.messageInContext(
+        "`kernel_dim` can only be used in the contract of a GPU kernel."
+      )
+  }
+
+  case class CudaExtractBodyOnNonKernel(e: CPPGpuExtractBody[_])
+      extends UserError {
+    override def code: String = "extractBodyOnNonKernel"
+    override def text: String =
+      e.o.messageInContext(
+        "`extract_body` can only be used in the contract of a GPU kernel."
+      )
+  }
+
+  case class CudaKernelNotVoid(func: CPPFunctionDefinition[_])
+      extends UserError {
+    override def code: String = "kernelNotVoid"
+    override def text: String =
+      func.o.messageInContext("A CUDA kernel must return `void`.")
+  }
+
+  case class CudaWrongSharedMemory(decl: CPPLocalDeclaration[_])
+      extends UserError {
+    override def code: String = "wrongGPULocalType"
+    override def text: String =
+      decl.o.messageInContext(
+        "Shared memory must be an array with a constant size (`__shared__ int s[32];`) or an array without size declared `extern` (`extern __shared__ int s[];`), without an initializer."
+      )
+  }
+
+  case class CudaIndexOutsideKernel(o: Origin) extends UserError {
+    override def code: String = "gpuIndexOutsideKernel"
+    override def text: String =
+      o.messageInContext(
+        "threadIdx, blockIdx, blockDim and gridDim can only be used inside a CUDA kernel."
+      )
+  }
+
+  case class CudaNotDynamicSharedMem(e: Expr[_]) extends UserError {
+    override def code: String = "notDynamicSharedMem"
+    override def text: String =
+      e.o.messageInContext(
+        "`\\shared_mem_size` should reference a dynamic shared memory location."
+      )
+  }
+
+  case class CudaUnsupportedBarrierPermission(e: Node[_]) extends UserError {
+    override def code: String = "unsupportedBarrierPermission"
+    override def text: String =
+      e.o.messageInContext("This is unsupported for barrier for now.")
+  }
+
+  case class CudaRedistributingBarrier(
+      v: CPPNameTarget[_],
+      barrier: GpgpuBarrier[_],
+      global: Boolean,
+  ) extends UserError {
+    override def code: String = "redistributingBarrier"
+    override def text: String = {
+      val fence =
+        if (global)
+          "global"
+        else
+          "local"
+      barrier.o.messageInContext(
+        s"Trying to redistribute `${v.name}` in a GPU barrier, but this needs the $fence memory fence."
+      )
+    }
+  }
+
+  case class CudaWrongLaunchDimension(e: Expr[_]) extends UserError {
+    override def code: String = "wrongLaunchDimension"
+    override def text: String =
+      e.o.messageInContext(
+        "A launch dimension must be an integer or a dim3 with fields x, y and z."
+      )
+  }
+
   private case class CPPMallocFailed(inv: CPPInvocation[_])
       extends Blame[ArraySizeError] {
     override def blame(error: ArraySizeError): Unit =
       inv.blame.blame(MallocSize(inv))
+  }
+
+  case class CudaUnsupportedRuntimeCall(inv: CPPInvocation[_])
+      extends UserError {
+    override def code: String = "unsupportedCudaRuntimeCall"
+    override def text: String =
+      inv.o.messageInContext(
+        "Only cudaMalloc(&p, n * sizeof(T)) and cudaMemcpy(dst, src, n * sizeof(T), kind) are supported, for element types for which cuda_runtime.h has a helper."
+      )
   }
 
   case class CPPUnsupportedMalloc(c: Expr[_]) extends UserError {
@@ -65,6 +189,22 @@ case object LangCPPToCol {
           blame.blame(PreconditionFailed(path, failure, n))
         case other => blame.blame(other)
       }
+  }
+
+  case class CudaLaunchNotAKernel(launch: CPPCudaKernelLaunch[_])
+      extends UserError {
+    override def code: String = "launchNotAKernel"
+    override def text: String =
+      launch.o.messageInContext("Only a `__global__` function can be launched.")
+  }
+
+  case class CudaMultipleDynamicSharedMemory(launch: CPPCudaKernelLaunch[_])
+      extends UserError {
+    override def code: String = "multipleDynamicSharedMemory"
+    override def text: String =
+      launch.o.messageInContext(
+        "This kernel declares more than one `extern __shared__` array, which is not supported."
+      )
   }
 
   private case class WrongCPPType(decl: CPPLocalDeclaration[_])
@@ -734,6 +874,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       : SuccessionMap[CPPNameTarget[Pre], LocalHeapVariable[Post]] =
     SuccessionMap()
 
+  // Element-wise cudaMemcpy helpers from cuda_runtime.h, by element type
+  private val cudaMemcpyHelpers
+      : mutable.Map[Type[Pre], (CPPGlobalDeclaration[Pre], Int)] = mutable.Map()
+
+  // CUDA kernels
+  val cppKernelSuccessor
+      : SuccessionMap[CPPFunctionDefinition[Pre], GpuKernel[Post]] =
+    SuccessionMap()
+  private val currentCudaKernel: ScopedStack[CPPCudaKernel[Pre]] = ScopedStack()
+  private val cudaDynamicSharedMem: mutable.Set[CPPNameTarget[Pre]] = mutable
+    .Set()
+  private val cudaSharedMem: mutable.Set[CPPNameTarget[Pre]] = mutable.Set()
+  private val cudaGlobalMem: mutable.Set[CPPNameTarget[Pre]] = mutable.Set()
+  def inCudaKernel: Boolean = currentCudaKernel.nonEmpty
+
   val cppFunctionSuccessor
       : SuccessionMap[CPPFunctionDefinition[Pre], Procedure[Post]] =
     SuccessionMap()
@@ -950,6 +1105,16 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   }
 
   def rewriteFunctionDef(func: CPPFunctionDefinition[Pre]): Unit = {
+    func.specs.collectFirst { case k: CPPCudaKernel[Pre] => k } match {
+      case Some(kernel) => return rewriteCudaKernel(func, kernel)
+      case None =>
+        func.specs.collectFirst { case d: CPPGpuKernelDim[Pre] =>
+          throw CudaKernelDimOnNonKernel(d)
+        }
+        func.specs.collectFirst { case e: CPPGpuExtractBody[Pre] =>
+          throw CudaExtractBodyOnNonKernel(e)
+        }
+    }
     func.drop()
     val info = CPP.getDeclaratorInfo(func.declarator)
     val params = info.params.get
@@ -1100,6 +1265,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         val namedO = init.o.where(name = info.name)
         info.params match {
           case Some(params) =>
+            if (info.name == "__vercors_cuda_memcpy")
+              params.headOption.map(p =>
+                CPP.unwrappedType(
+                  CPP.typeOrReturnTypeFromDeclarator(p.specifiers, p.declarator)
+                )
+              ).collect { case TPointer(elem, _) => elem }.foreach { elem =>
+                cudaMemcpyHelpers(CPP.unwrappedType(elem)) = (decl, idx)
+              }
             cppFunctionDeclSuccessor((decl, idx)) = rw.globalDeclarations
               .declare(
                 new Procedure[Post](
@@ -1373,6 +1546,17 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case (CPPLocal("__vercors_free", Seq()), Seq(ptr))
           if CPP.unwrappedType(ptr.t).asPointer.isDefined =>
         return FreePointer[Post](rw.dispatch(ptr))(inv.blame)
+      case (CPPLocal("cudaMalloc", Seq()), Seq(ptr, bytes)) =>
+        return cudaMalloc(inv, ptr, bytes)
+      case (CPPLocal("cudaMemset", Seq()), Seq(ptr, value, bytes)) =>
+        return cudaMemset(inv, ptr, value, bytes)
+      case (CPPLocal("cudaFree", Seq()), Seq(ptr)) =>
+        return With(
+          Eval(FreePointer[Post](rw.dispatch(stripCasts(ptr)))(inv.blame)),
+          cudaStatus(),
+        )
+      case (CPPLocal("cudaMemcpy", Seq()), Seq(dst, src, bytes, kind)) =>
+        return cudaMemcpy(inv, dst, src, bytes, kind)
       case _ =>
     }
     inv.ref.get match {
@@ -2834,6 +3018,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   def deref(deref: CPPClassMethodOrFieldAccess[Pre]): Expr[Post] = {
     deref.ref.get match {
+      case dim: RefCudaVecDim[Pre] => cudaDeref(dim)(deref.o)
       case RefCPPClassField(field) =>
         Deref[Post](
           rw.dispatch(deref.classInstance),
@@ -3063,6 +3248,272 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case _ => orElse
     }
 
+  /** `cudaMalloc(&p, n * sizeof(T))` allocates n elements of T in p. Decision:
+    * cudaMalloc does not fail, and host and device memory are one heap.
+    */
+  private def cudaMalloc(
+      inv: CPPInvocation[Pre],
+      ptr: Expr[Pre],
+      bytes: Expr[Pre],
+  ): Expr[Post] = {
+    implicit val o: Origin = inv.o
+    val target =
+      stripCasts(ptr) match {
+        case AddrOf(target) => target
+        case _ => throw CudaUnsupportedRuntimeCall(inv)
+      }
+    val element = pointerElement(target, throw CudaUnsupportedRuntimeCall(inv))
+    val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
+    With(
+      Assign(
+        rw.dispatch(target),
+        NewNonNullPointer[Post](rw.dispatch(element), n, None)(CPPMallocFailed(
+          inv
+        )),
+      )(AssignLocalOk),
+      cudaStatus(),
+    )
+  }
+
+  /** `cudaMemcpy(dst, src, n * sizeof(T), kind)` copies n elements of T,
+    * through the helper `__vercors_cuda_memcpy` for T from cuda_runtime.h.
+    */
+  private def cudaMemcpy(
+      inv: CPPInvocation[Pre],
+      dst: Expr[Pre],
+      src: Expr[Pre],
+      bytes: Expr[Pre],
+      kind: Expr[Pre],
+  ): Expr[Post] = {
+    implicit val o: Origin = inv.o
+    val dstP = stripCasts(dst)
+    val srcP = stripCasts(src)
+    val element = pointerElement(dstP, throw CudaUnsupportedRuntimeCall(inv))
+    val srcElement = pointerElement(srcP, throw CudaUnsupportedRuntimeCall(inv))
+    val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
+    if (!sameType(element, srcElement))
+      throw CudaUnsupportedRuntimeCall(inv)
+    if (
+      element != withoutUnique(element) ||
+      srcElement != withoutUnique(srcElement)
+    )
+      return With(
+        Eval(
+          ProcedureInvocation[Post](
+            uniqueMemcpy(
+              rw.dispatch(CPP.unwrappedType(dstP.t)),
+              rw.dispatch(CPP.unwrappedType(srcP.t)),
+            ).ref,
+            Seq(rw.dispatch(dstP), rw.dispatch(srcP), n),
+            Nil,
+            Nil,
+            Nil,
+            Nil,
+          )(inv.blame)
+        ),
+        cudaStatus(),
+      )
+    val helper = cudaMemcpyHelpers
+      .getOrElse(withoutUnique(element), throw CudaUnsupportedRuntimeCall(inv))
+    With(
+      Eval(
+        ProcedureInvocation[Post](
+          cppFunctionDeclSuccessor.ref(helper),
+          Seq(rw.dispatch(dstP), rw.dispatch(srcP), n, rw.dispatch(kind)),
+          Nil,
+          Nil,
+          Nil,
+          Nil,
+        )(inv.blame)
+      ),
+      cudaStatus(),
+    )
+  }
+
+  private var cudaStatusProc: Option[Procedure[Post]] = None
+
+  /** The status that a call of the CUDA runtime returns. Decision: it is
+    * unknown, as VerCors does not model errors of the device, so that the usual
+    * checks of errors are reachable (and verified). Allocations and copies
+    * themselves do succeed.
+    */
+  private def cudaStatus()(implicit o: Origin): Expr[Post] = {
+    val proc = cudaStatusProc.getOrElse {
+      val p = rw.globalDeclarations.declare(
+        procedure[Post](
+          blame = PanicBlame("The status has no body."),
+          contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
+          returnType = TCInt(),
+        )(o.where(name = "__vercors_cuda_status"))
+      )
+      cudaStatusProc = Some(p)
+      p
+    }
+    ProcedureInvocation[Post](proc.ref, Nil, Nil, Nil, Nil, Nil)(PanicBlame(
+      "The status has no precondition."
+    ))
+  }
+
+  private val memsets: mutable.Map[(Type[Post], Boolean), Procedure[Post]] =
+    mutable.Map()
+
+  /** `cudaMemset(p, value, n * sizeof(T))`. Decision: only setting to 0 says
+    * something about the values (every element is 0); other values set bytes,
+    * which VerCors does not model, so they only need the permissions.
+    */
+  private def cudaMemset(
+      inv: CPPInvocation[Pre],
+      ptr: Expr[Pre],
+      value: Expr[Pre],
+      bytes: Expr[Pre],
+  ): Expr[Post] = {
+    implicit val o: Origin = inv.o
+    val p = stripCasts(ptr)
+    val element = pointerElement(p, throw CudaUnsupportedRuntimeCall(inv))
+    val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
+    val zero =
+      value match {
+        case CIntegerValue(v, _) => v == 0
+        case _ => false
+      }
+    val ptrT = rw.dispatch(CPP.unwrappedType(p.t))
+    val proc = memsets.getOrElseUpdate(
+      (ptrT, zero), {
+        val dst = new Variable[Post](ptrT)(o.where(name = "p"))
+        val count = new Variable[Post](TCInt())(o.where(name = "n"))
+        val panic = PanicBlame("The contract of the memset is framed.")
+        def at(i: Variable[Post]): Expr[Post] =
+          PointerSubscript[Post](dst.get, i.get)(panic)
+        def range(i: Variable[Post]): Expr[Post] =
+          const[Post](0) <= i.get && i.get < count.get
+        val i1 = new Variable[Post](TCInt())(o.where(name = "i"))
+        val context = foldStar[Post](Seq(
+          (const[Post](0) < count.get) ==>
+            ((dst.get !== Null[Post]()) &&
+              (PointerLength[Post](dst.get)(panic) >= count.get)),
+          Starall[Post](
+            Seq(i1),
+            Seq(Seq(at(i1))),
+            range(i1) ==> Perm[Post](AmbiguousLocation(at(i1)), WritePerm()),
+          )(panic),
+        ))
+        val i2 = new Variable[Post](TCInt())(o.where(name = "i"))
+        val values =
+          if (zero)
+            Forall[Post](
+              Seq(i2),
+              Seq(Seq(at(i2))),
+              range(i2) ==> (at(i2) === const[Post](0)),
+            )
+          else
+            tt[Post]
+        rw.globalDeclarations.declare(
+          procedure[Post](
+            blame = PanicBlame("The memset has no body."),
+            contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
+            args = Seq(dst, count),
+            requires = UnitAccountedPredicate(
+              (const[Post](0) <= count.get) &* context
+            ),
+            ensures = UnitAccountedPredicate(context &* values),
+          )(o.where(name = "__vercors_cuda_memset"))
+        )
+      },
+    )
+    With(
+      Eval(
+        ProcedureInvocation[Post](
+          proc.ref,
+          Seq(rw.dispatch(p), n),
+          Nil,
+          Nil,
+          Nil,
+          Nil,
+        )(inv.blame)
+      ),
+      cudaStatus(),
+    )
+  }
+
+  private val uniqueMemcpys
+      : mutable.Map[(Type[Post], Type[Post]), Procedure[Post]] = mutable.Map()
+
+  /** A copy between pointers of which one has a `unique<i>` element type. The
+    * helpers in cuda_runtime.h cannot be used for those: their two pointer
+    * parameters have the same type, while here they differ in their unique. So
+    * a procedure with the same contract is made for each pair of types.
+    */
+  private def uniqueMemcpy(dstT: Type[Post], srcT: Type[Post])(
+      implicit o: Origin
+  ): Procedure[Post] =
+    uniqueMemcpys.getOrElseUpdate(
+      (dstT, srcT), {
+        val po = o.where(name = "__vercors_cuda_memcpy_unique")
+        val dst = new Variable[Post](dstT)(o.where(name = "dst"))
+        val src = new Variable[Post](srcT)(o.where(name = "src"))
+        val n = new Variable[Post](TCInt())(o.where(name = "n"))
+        val panic = PanicBlame("The contract of the copy is framed.")
+        def at(p: Variable[Post], i: Variable[Post]): Expr[Post] =
+          PointerSubscript[Post](p.get, i.get)(panic)
+        def all(
+            body: Variable[Post] => Expr[Post],
+            trigger: Variable[Post] => Expr[Post],
+        ): Expr[Post] = {
+          val i = new Variable[Post](TCInt())(o.where(name = "i"))
+          Starall[Post](
+            Seq(i),
+            Seq(Seq(trigger(i))),
+            (const[Post](0) <= i.get && i.get < n.get) ==> body(i),
+          )(panic)
+        }
+        def allPure(
+            body: Variable[Post] => Expr[Post],
+            trigger: Variable[Post] => Expr[Post],
+        ): Expr[Post] = {
+          val i = new Variable[Post](TCInt())(o.where(name = "i"))
+          Forall[Post](
+            Seq(i),
+            Seq(Seq(trigger(i))),
+            (const[Post](0) <= i.get && i.get < n.get) ==> body(i),
+          )
+        }
+        val positive = const[Post](0) < n.get
+        val context = foldStar[Post](Seq(
+          positive ==>
+            ((dst.get !== Null[Post]()) && (src.get !== Null[Post]())),
+          positive ==>
+            (PointerLength[Post](dst.get)(panic) >= n.get &&
+              PointerLength[Post](src.get)(panic) >= n.get),
+          all(
+            i => Perm[Post](AmbiguousLocation(at(dst, i)), WritePerm()),
+            i => at(dst, i),
+          ),
+          all(
+            i =>
+              Perm[Post](
+                AmbiguousLocation(at(src, i)),
+                RatDiv[Post](const(1), const(2))(panic),
+              ),
+            i => at(src, i),
+          ),
+        ))
+        rw.globalDeclarations.declare(
+          procedure[Post](
+            blame = PanicBlame("The copy has no body."),
+            contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
+            args = Seq(dst, src, n),
+            requires = UnitAccountedPredicate(
+              (const[Post](0) <= n.get) &* context
+            ),
+            ensures = UnitAccountedPredicate(
+              context &*
+                allPure(i => at(dst, i) === at(src, i), i => at(dst, i))
+            ),
+          )(po)
+        )
+      },
+    )
+
   /** The type without `unique<i>`, which does not change its size. */
   private def withoutUnique(t: Type[Pre]): Type[Pre] =
     CPP.unwrappedType(t) match {
@@ -3243,6 +3694,343 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           )(AssignLocalOk),
         ))
     }
+  }
+
+  /** Translates a CUDA kernel into a language-neutral [[GpuKernel]], which is
+    * encoded by [[vct.rewrite.EncodeGpuKernels]].
+    */
+  private def rewriteCudaKernel(
+      func: CPPFunctionDefinition[Pre],
+      kernel: CPPCudaKernel[Pre],
+  ): Unit = {
+    func.drop()
+    val info = CPP.getDeclaratorInfo(func.declarator)
+    val namedO = func.o.where(name = info.name)
+    val kernelDim =
+      func.specs.collectFirst { case d: CPPGpuKernelDim[Pre] => d } match {
+        case None => throw CudaMissingKernelDim(kernel)
+        case Some(d) if d.dim < 1 || d.dim > 3 => throw CudaWrongKernelDim(d)
+        case Some(d) => d.dim.toInt
+      }
+    func.specs.foreach {
+      case CPPSpecificationType(TVoid() | CPPPrimitiveType(Seq(CPPVoid()))) =>
+      case _: CPPSpecificationType[Pre] => throw CudaKernelNotVoid(func)
+      case _ =>
+    }
+
+    cudaDynamicSharedMem.clear()
+    cudaSharedMem.clear()
+    cudaGlobalMem.clear()
+    // Pointer and array parameters point to global memory
+    info.params.get.foreach { p =>
+      CPP.unwrappedType(
+        CPP.typeOrReturnTypeFromDeclarator(p.specifiers, p.declarator)
+      ) match {
+        case _: TPointer[Pre] | _: CPPTArray[Pre] =>
+          cudaGlobalMem += RefCPPParam(p)
+        case _ =>
+      }
+    }
+    val kernelSucc =
+      currentCudaKernel.having(kernel) {
+        val params =
+          rw.variables.collect { info.params.get.foreach(rw.dispatch) }._1
+        val (sharedMemory, body) = collectSharedMemory(func.body)
+        val contract = func.contract.rewrite(requires = {
+          // \old in the precondition of a kernel refers to the state at
+          // kernel launch, which is the current state.
+          rw.c.inRequiresOfKernel = true
+          try { rw.dispatch(func.contract.requires) }
+          finally { rw.c.inRequiresOfKernel = false }
+        })
+        rw.labelDecls.scope {
+          new GpuKernel[Post](
+            params = params,
+            sharedMemory = sharedMemory,
+            body = Some(rw.dispatch(body)),
+            contract = contract,
+            extractBody = func.specs
+              .exists(_.isInstanceOf[CPPGpuExtractBody[Pre]]),
+            kernelDim = kernelDim,
+          )(CudaKernelBlame(kernel, func.blame))(namedO)
+        }
+      }
+    cppKernelSuccessor(func) = rw.globalDeclarations.declare(kernelSucc)
+  }
+
+  /** The statements at the top level of a function body. */
+  private def topLevelStatements(body: Statement[Pre]): Seq[Statement[Pre]] =
+    body match {
+      case Scope(_, inner) => topLevelStatements(inner)
+      case CPPLifetimeScope(inner) => topLevelStatements(inner)
+      case Block(stats) => stats
+      case _ => Nil
+    }
+
+  /** Removes the `__shared__` declarations at the top level of a kernel body,
+    * and returns them as shared memory of the kernel.
+    */
+  private def collectSharedMemory(
+      body: Statement[Pre]
+  ): (Seq[GpuSharedMemory[Post]], Statement[Pre]) = {
+    def sharedDecl(s: Statement[Pre]): Option[CPPLocalDeclaration[Pre]] =
+      s match {
+        case CPPDeclarationStatement(decl)
+            if decl.decl.specs.exists(_.isInstanceOf[CPPGpuShared[Pre]]) =>
+          Some(decl)
+        case Block(Seq(inner)) => sharedDecl(inner)
+        case _ => None
+      }
+
+    val stats = topLevelStatements(body)
+    val shared = stats.flatMap(sharedDecl).map(sharedMemory)
+    def filter(s: Statement[Pre]): Statement[Pre] =
+      s match {
+        case scope @ Scope(locals, inner) =>
+          Scope(locals, filter(inner))(scope.o)
+        case scope @ CPPLifetimeScope(inner) =>
+          CPPLifetimeScope(filter(inner))(scope.o)
+        case b @ Block(stats) => Block(stats.filter(sharedDecl(_).isEmpty))(b.o)
+        case other => other
+      }
+    val filtered = filter(body)
+    (shared, filtered)
+  }
+
+  private def sharedMemory(
+      decl: CPPLocalDeclaration[Pre]
+  ): GpuSharedMemory[Post] = {
+    decl.drop()
+    val init = decl.decl.inits.head
+    if (init.init.isDefined)
+      throw CudaWrongSharedMemory(decl)
+    val name = CPP.getDeclaratorInfo(init.decl).name
+    val extern = decl.decl.specs.exists(_.isInstanceOf[CPPExtern[Pre]])
+    val ref = RefCPPLocalDeclaration(decl, 0)
+    cudaSharedMem += ref
+    implicit val o: Origin = init.o.where(name = name)
+    // T s[n][m]: a multi-dimensional array, as in the C frontend
+    def dims(t: Type[Pre]): (Type[Pre], Seq[Option[Expr[Pre]]]) =
+      t match {
+        case CPPTArray(size, inner) =>
+          val (element, rest) = dims(inner)
+          (element, size +: rest)
+        case other => (other, Nil)
+      }
+    decl.decl.specs.collectFirst { case CPPSpecificationType(t) => t } match {
+      case Some(cta @ CPPTArray(_, _))
+          if dims(cta)._2.size > 1 && !extern &&
+            dims(cta)._2.forall(_.isDefined) =>
+        val (element, sizes) = dims(cta)
+        val elementType = rw.dispatch(element)
+        val v =
+          new Variable[Post](TNonNullPointerArray(
+            elementType,
+            sizes.map(s => Some(rw.dispatch(s.get))),
+            None,
+          ))
+        cppNameSuccessor(ref) = v
+        GpuStaticSharedMemory(
+          v,
+          NewPointerArray[Post](
+            elementType,
+            sizes.map(s => rw.dispatch(s.get)),
+            None,
+          )(cta.blame),
+        )
+      case Some(cta @ CPPTArray(size, inner)) =>
+        val elementType = rw.dispatch(inner)
+        val v = new Variable[Post](TNonNullPointer(elementType, None))
+        cppNameSuccessor(ref) = v
+        (extern, size) match {
+          case (true, None) =>
+            cudaDynamicSharedMem += ref
+            GpuDynamicSharedMemory(v)
+          case (false, Some(size)) =>
+            GpuStaticSharedMemory(
+              v,
+              NewNonNullPointer[Post](elementType, rw.dispatch(size), None)(
+                cta.blame
+              ),
+            )
+          case _ => throw CudaWrongSharedMemory(decl)
+        }
+      case _ => throw CudaWrongSharedMemory(decl)
+    }
+  }
+
+  def cudaDeref(dim: RefCudaVecDim[Pre])(implicit o: Origin): Expr[Post] = {
+    if (!inCudaKernel)
+      throw CudaIndexOutsideKernel(o)
+    val d =
+      dim match {
+        case RefCudaVecX(_) => 0
+        case RefCudaVecY(_) => 1
+        case RefCudaVecZ(_) => 2
+      }
+    dim.vec match {
+      case RefCudaThreadIdx() => GpuThreadIdx[Post](d, TCInt())
+      case RefCudaBlockIdx() => GpuBlockIdx[Post](d, TCInt())
+      case RefCudaBlockDim() => GpuBlockDim[Post](d, TCInt())
+      case RefCudaGridDim() => GpuGridDim[Post](d, TCInt())
+    }
+  }
+
+  def sharedSize(shared: SharedMemSize[Pre]): Expr[Post] =
+    shared.pointer match {
+      case local: CPPLocal[Pre]
+          if local.ref.exists(cudaDynamicSharedMem.contains) =>
+        GpuSharedMemSize[Post](cppNameSuccessor.ref(local.ref.get), TCInt())(
+          shared.o
+        )
+      case _ => throw CudaNotDynamicSharedMem(shared)
+    }
+
+  /** The variables whose permissions are redistributed by `barrier`: those in
+    * its contract that are not both required and ensured.
+    */
+  private def redistributedNames(
+      barrier: GpgpuBarrier[Pre]
+  ): Set[CPPNameTarget[Pre]] = {
+    def names(e: Expr[Pre]): Seq[CPPNameTarget[Pre]] =
+      e match {
+        case l: CPPLocal[Pre] => l.ref.toSeq
+        case PointerAdd(l, _) => names(l)
+        case AmbiguousSubscript(inner, _) => names(inner)
+        case AmbiguousPlus(l, _) => names(l)
+        case AddrOf(inner) => names(inner)
+        case InlinePattern(inner, _, _) => names(inner)
+        case _ => throw CudaUnsupportedBarrierPermission(e)
+      }
+    def locNames(loc: Location[Pre]): Seq[CPPNameTarget[Pre]] =
+      loc match {
+        case ArrayLocation(arr, _) => names(arr)
+        case PointerLocation(p) => names(p)
+        case AmbiguousLocation(e) => names(e)
+        case _ => throw CudaUnsupportedBarrierPermission(loc)
+      }
+    def scan(n: Node[Pre]): Seq[CPPNameTarget[Pre]] =
+      n match {
+        case e: Expr[Pre] if e.t != TResource[Pre]() => Nil
+        case Perm(loc, _) => locNames(loc)
+        case PointsTo(loc, _, _) => locNames(loc)
+        case CurPerm(loc) => locNames(loc)
+        case PermPointer(p, _, _) => names(p)
+        case PermPointerIndex(p, _, _) => names(p)
+        case other => other.subnodes.flatMap(scan)
+      }
+    rw.c
+      .getNonContext(unfoldStar(barrier.requires), unfoldStar(barrier.ensures))
+      .flatMap(scan).toSet
+  }
+
+  def gpuBarrier(barrier: GpgpuBarrier[Pre]): Statement[Post] = {
+    var globalFence = false
+    var localFence = false
+    barrier.specifiers.foreach {
+      case GpuLocalMemoryFence() => localFence = true
+      case GpuGlobalMemoryFence() => globalFence = true
+      case GpuZeroMemoryFence(_) =>
+    }
+    if (!globalFence || !localFence) {
+      val redist = redistributedNames(barrier)
+      if (!globalFence)
+        redist.intersect(cudaGlobalMem.toSet).foreach(v =>
+          throw CudaRedistributingBarrier(v, barrier, global = true)
+        )
+      if (!localFence)
+        redist.intersect(cudaSharedMem.toSet).foreach(v =>
+          throw CudaRedistributingBarrier(v, barrier, global = false)
+        )
+    }
+    GpgpuBarrier[Post](
+      rw.dispatch(barrier.requires),
+      rw.dispatch(barrier.ensures),
+      barrier.specifiers.map(rw.dispatch),
+    )(barrier.blame)(barrier.o)
+  }
+
+  def cudaKernelLaunch(launch: CPPCudaKernelLaunch[Pre]): Expr[Post] = {
+    implicit val o: Origin = launch.o
+    val one = c_const[Post](1)
+    val func =
+      launch.kernel match {
+        case local: CPPLocal[Pre] =>
+          local.ref match {
+            case Some(RefCPPFunctionDefinition(func))
+                if func.specs.exists(_.isInstanceOf[CPPCudaKernel[Pre]]) =>
+              func
+            case _ => throw CudaLaunchNotAKernel(launch)
+          }
+        case _ => throw CudaLaunchNotAKernel(launch)
+      }
+    val (shared, _) = collectSharedMemoryTypes(func.body)
+    val sharedSizes =
+      shared match {
+        case Nil => Nil
+        case Seq(elementType) =>
+          launch.sharedMemBytes match {
+            case None => Seq(c_const[Post](0))
+            case Some(bytes) =>
+              // `n * sizeof(T)` is n elements; otherwise divide by the size
+              Seq(elementCountOpt(bytes, elementType).getOrElse(
+                TruncDiv[Post](
+                  rw.dispatch(bytes),
+                  rw.c.sizeOf(elementType, launch.o),
+                )(CudaSharedMemSizeBlame(launch, elementType))
+              ))
+          }
+        case _ => throw CudaMultipleDynamicSharedMemory(launch)
+      }
+    // A dimension is either an integer (the x dimension) or a dim3
+    def dims(e: Expr[Pre]): Seq[Expr[Post]] =
+      CPP.unwrappedType(e.t) match {
+        case CPPTClass(Ref(decl)) =>
+          val value = rw.dispatch(e)
+          Seq("x", "y", "z").map { name =>
+            val field = CPP.findClassField(decl, name)
+              .getOrElse(throw CudaWrongLaunchDimension(e))
+            Deref[Post](value, cppClassFieldSuccessor.ref(field.decl))(
+              PanicBlame("TODO: blame for reading a dim3 at a kernel launch")
+            )
+          }
+        case _ => Seq(rw.dispatch(e), one, one)
+      }
+    GpuKernelLaunch[Post](
+      cppKernelSuccessor.ref(func),
+      gridDims = dims(launch.blocks),
+      blockDims = dims(launch.threads),
+      args = launch.args.map(rw.dispatch),
+      sharedSizes = sharedSizes,
+      givenArgs = launch.givenArgs.map { case (Ref(v), e) =>
+        (rw.succ(v), rw.dispatch(e))
+      },
+      yields = launch.yields.map { case (e, Ref(v)) =>
+        (rw.dispatch(e), rw.succ(v))
+      },
+    )(launch.blame)
+  }
+
+  /** The element types of the `extern __shared__` arrays of a kernel body. */
+  private def collectSharedMemoryTypes(
+      body: Statement[Pre]
+  ): (Seq[Type[Pre]], Unit) = {
+    val stats = topLevelStatements(body)
+    def unwrap(s: Statement[Pre]): Option[CPPLocalDeclaration[Pre]] =
+      s match {
+        case CPPDeclarationStatement(decl) => Some(decl)
+        case Block(Seq(inner)) => unwrap(inner)
+        case _ => None
+      }
+    (
+      stats.flatMap(unwrap).filter(d =>
+        d.decl.specs.exists(_.isInstanceOf[CPPGpuShared[Pre]]) &&
+          d.decl.specs.exists(_.isInstanceOf[CPPExtern[Pre]])
+      ).flatMap(_.decl.specs.collectFirst {
+        case CPPSpecificationType(CPPTArray(None, inner)) => inner
+      }),
+      (),
+    )
   }
 
   def arrayType(t: CPPTArray[Pre]): Type[Post] = {

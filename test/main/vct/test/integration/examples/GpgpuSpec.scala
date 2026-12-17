@@ -11,6 +11,14 @@ class GpgpuSpec extends VercorsSpec {
   vercors should verify using silicon flag ("--no-smoke-checks") example "concepts/gpgpu/opencl_vector_add.cl"
   vercors should verify using silicon example "concepts/gpgpu/opencl_add.cl"
   vercors should verify using silicon example "concepts/gpgpu/cuda_blur.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_vector_add_sample.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_matmul.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_matmul_tiled.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_reduce.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_jacobi.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_transpose.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_histogram.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_grid_stride.cu"
 
   vercors should verify using silicon example "concepts/gpgpu/dynamic_shared_cuda.cu"
   vercors should verify using silicon example "concepts/gpgpu/dynamic_shared_opencl.cl"
@@ -100,6 +108,85 @@ __global__ void count(int* out) {
 }
 """
 
+  vercors should verify using silicon in "Kernel and device function with C linkage" cuda
+"""
+#include <cuda.h>
+
+extern "C" {
+
+//@ ensures \result == x * 2;
+__device__ int twice(int x) {
+  return x + x;
+}
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == \old(a[threadIdx.x]) * 2;
+@*/
+__global__ void double_all(int* a) {
+  a[threadIdx.x] = twice(a[threadIdx.x]);
+}
+
+}
+
+extern "C" /*@ kernel_dim 1; @*/ __global__ void nothing() {}
+"""
+
+  vercors should verify using silicon in "Printing from a kernel and the host" cuda
+"""
+#include <cuda.h>
+#include <stdio.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 4 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 4;
+  context Perm({:a[threadIdx.x]:}, 1\2);
+@*/
+__global__ void show(int* a) {
+  printf("Thread %d has %d\n", threadIdx.x, a[threadIdx.x]);
+}
+
+int main() {
+  int* a;
+  cudaMalloc(&a, 4 * sizeof(int));
+  show<<<1, 4>>>(a);
+  cudaDeviceSynchronize();
+  cudaFree(a);
+  printf("done\n");
+  return 0;
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "Printing memory without permission" cuda
+"""
+#include <cuda.h>
+#include <stdio.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 4 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 4;
+  context Perm({:a[threadIdx.x]:}, 1\2);
+@*/
+__global__ void show(int* a) {
+  printf("Thread %d has %d\n", threadIdx.x, a[(threadIdx.x + 1) % 4]);
+}
+
+int main() {
+  int* a;
+  cudaMalloc(&a, 4 * sizeof(int));
+  show<<<1, 4>>>(a);
+  cudaDeviceSynchronize();
+  cudaFree(a);
+  printf("done\n");
+  return 0;
+}
+"""
+
   // A barrier in a 2D kernel that hands out more permission than the threads of
   // the block have: TILE threads each get 1\8 of a column element of Bs
   vercors should fail withCode "inconsistent:perm" using silicon in "Barrier that hands out too much permission in 2D" cuda
@@ -142,11 +229,88 @@ __global__ void k(int* a) {
 }
 """
 
+  vercors should verify using silicon in "Kernel with unique pointer parameters" cuda
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 16 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 16;
+  context_everywhere b != NULL && \pointer_length(b) == 16;
+  context Perm({:a[threadIdx.x]:}, 1\2);
+  context Perm({:b[threadIdx.x]:}, write);
+  ensures {:b[threadIdx.x]:} == a[threadIdx.x];
+@*/
+__global__ void copy(/*@ unique<1> @*/ const int* a, /*@ unique<2> @*/ int* b) {
+  b[threadIdx.x] = a[threadIdx.x];
+}
+"""
+
+  // The status of the runtime is unknown, so the check of the error is reachable
+  vercors should verify using silicon in "cudaMemset to zero and checking for errors" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <assert.h>
+int main() {
+  int* d;
+  int* h = (int*) malloc(16 * sizeof(int));
+  if (h == NULL) return 1;
+  cudaMalloc((void**)&d, 16 * sizeof(int));
+  cudaMemset(d, 0, 16 * sizeof(int));
+  cudaError_t err = cudaGetLastError();
+  if (err != cudaSuccess) {
+    printf("error: %s\n", cudaGetErrorString(err));
+  }
+  cudaMemcpy(h, d, 16 * sizeof(int), cudaMemcpyDeviceToHost);
+  assert(h[3] == 0);
+  cudaFree(d);
+  free(h);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "min and max in a kernel" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures 0 <= {:a[threadIdx.x]:} && a[threadIdx.x] <= 10;
+@*/
+__global__ void clamp(int* a) {
+  unsigned int i = threadIdx.x;
+  a[i] = min(a[i], 10);
+  a[i] = max(a[i], 0);
+}
+"""
+
+  // A global constant is its value, and needs no permission
+  vercors should verify using silicon in "Global constant used in a kernel" cuda
+"""
+#include <cuda_runtime.h>
+const int N = 64;
+/*@
+  kernel_dim 1;
+  context blockDim.x == 64 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 64;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == N;
+@*/
+__global__ void k(int* a) {
+  if (threadIdx.x < N) a[threadIdx.x] = N;
+}
+"""
+
   // Ownership by a condition on the thread cannot be triggered; this used to
   // crash in Viper
   vercors should error withCode "triggerMissesThread" in "Kernel quantifier whose trigger misses the thread" cuda
 """
-#include <cuda.h>
+#include <cuda_runtime.h>
 // vercors-only: valid CUDA; the specification cannot be triggered
 /*@
   kernel_dim 1;
@@ -200,6 +364,29 @@ __global__ void k() {
     ensures Perm(s[0], 1\2);
   @*/
   __syncthreads();
+}
+"""
+
+  // Other preprocessor directives used to be taken for line markers
+  vercors should verify using silicon in "Loop with pragma unroll" cuda
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == 4;
+@*/
+__global__ void fill(int* a) {
+  int s = 0;
+  //@ loop_invariant 0 <= i && i <= 4 && s == i;
+  #pragma unroll
+  for (int i = 0; i < 4; i++) {
+    s = s + 1;
+  }
+  a[threadIdx.x] = s;
 }
 """
 
@@ -452,6 +639,145 @@ __global__ void k(int* a) {
 @*/
 __global__ void k() {
   int x = threadIdx.x;
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "Launching a kernel_dim 1 kernel with a two-dimensional block fails" cuda
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+}
+
+void host() {
+  dim3 block;
+  block.x = 32;
+  block.y = 2;
+  block.z = 1;
+  k<<<1, block>>>();
+}
+"""
+
+  vercors should verify using silicon in "Kernel launch with a dim3 block" cuda
+"""
+#include <cuda.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+}
+
+void host() {
+  dim3 block;
+  block.x = 32;
+  block.y = 1;
+  block.z = 1;
+  k<<<1, block>>>();
+}
+"""
+
+  // Host side: cudaMalloc, cudaMemcpy, cudaFree
+  vercors should verify using silicon example "concepts/gpgpu/vector_add_host.cu"
+
+  vercors should fail withCode "assertFailed:false" using silicon in "Wrong assertion about the result copied back from the device" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 4;
+  context a != NULL && b != NULL && c != NULL;
+  context \pointer_length(a) == n && \pointer_length(b) == n && \pointer_length(c) == n;
+  context \gtid < n ==> Perm({:a[\gtid]:}, 1\2) ** Perm({:2:b[\gtid]:}, 1\2) ** Perm({:3:c[\gtid]:}, write);
+  ensures \gtid < n ==> {:c[\gtid]:} == a[\gtid] + b[\gtid];
+@*/
+__global__ void vecAdd(float* a, float* b, float* c, int n) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i < n) {
+    c[i] = a[i] + b[i];
+  }
+}
+
+void host() {
+  int n = 128;
+  float* h_a = (float*) malloc(n * sizeof(float));
+  float* h_b = (float*) malloc(n * sizeof(float));
+  float* h_c = (float*) malloc(n * sizeof(float));
+  //@ assume h_a != NULL && h_b != NULL && h_c != NULL;
+  float* d_a;
+  float* d_b;
+  float* d_c;
+  cudaMalloc((void**)&d_a, n * sizeof(float));
+  cudaMalloc((void**)&d_b, n * sizeof(float));
+  cudaMalloc(&d_c, n * sizeof(float));
+  cudaMemcpy(d_a, h_a, n * sizeof(float), cudaMemcpyHostToDevice);
+  cudaMemcpy(d_b, h_b, n * sizeof(float), cudaMemcpyHostToDevice);
+  vecAdd<<<4, 32>>>(d_a, d_b, d_c, n);
+  cudaDeviceSynchronize();
+  cudaMemcpy(h_c, d_c, n * sizeof(float), cudaMemcpyDeviceToHost);
+  //@ assert h_c[5] == h_a[5] + h_b[6];
+  cudaFree(d_a);
+  cudaFree(d_b);
+  cudaFree(d_c);
+  free(h_a);
+  free(h_b);
+  free(h_c);
+}
+"""
+
+  vercors should error withCode "unsupportedCudaRuntimeCall" in "cudaMalloc size must be a multiple of the element size" cuda
+"""
+// vercors-only: valid CUDA; VerCors only supports whole elements
+#include <cuda_runtime.h>
+
+void host(int n) {
+  float* d;
+  cudaMalloc(&d, n);
+}
+"""
+
+  vercors should verify using silicon in "Two-dimensional launch with dim3 constructors" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 2;
+  context blockDim.x == 16 && blockDim.y == 16 && gridDim.x == 2 && gridDim.y == 2;
+@*/
+__global__ void k() {
+  int i = threadIdx.x + threadIdx.y;
+}
+
+void host() {
+  dim3 grid(2, 2);
+  dim3 block(16, 16);
+  k<<<grid, block>>>();
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "Launch with a grid that does not match the kernel contract" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 2;
+  context blockDim.x == 16 && blockDim.y == 16 && gridDim.x == 2 && gridDim.y == 2;
+@*/
+__global__ void k() {
+  int i = threadIdx.x + threadIdx.y;
+}
+
+void host() {
+  dim3 grid(2, 3);
+  dim3 block(16, 16);
+  k<<<grid, block>>>();
 }
 """
 

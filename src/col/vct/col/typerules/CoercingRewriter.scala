@@ -1698,8 +1698,6 @@ abstract class CoercingRewriter[Pre <: Generation]()
     }
   }
 
-  override def coerceCPPCast(e: CPPCast[Pre]): Expr[Pre] = e
-
   override def coerceCPPLambdaRef(e: CPPLambdaRef[Pre]): Expr[Pre] = {
     implicit val o: Origin = e.o
     e match { case CPPLambdaRef() => e }
@@ -2305,6 +2303,39 @@ abstract class CoercingRewriter[Pre <: Generation]()
   override def coerceGpuBlockDim(e: GpuBlockDim[Pre]): Expr[Pre] = e
   override def coerceGpuGridDim(e: GpuGridDim[Pre]): Expr[Pre] = e
   override def coerceGpuWorkDim(e: GpuWorkDim[Pre]): Expr[Pre] = e
+  override def coerceCPPCast(e: CPPCast[Pre]): Expr[Pre] = e
+
+  override def coerceCPPCudaKernelLaunch(
+      e: CPPCudaKernelLaunch[Pre]
+  ): Expr[Pre] = {
+    implicit val o: Origin = e.o
+    e match {
+      case launch @ CPPCudaKernelLaunch(
+            kernel,
+            blocks,
+            threads,
+            sharedMemBytes,
+            args,
+            givenArgs,
+            yields,
+          ) =>
+        // A launch dimension is an integer or a dim3
+        def dim(e: Expr[Pre]): Expr[Pre] =
+          vct.col.resolve.lang.CPP.unwrappedType(e.t) match {
+            case _: CPPTClass[Pre] => e
+            case _ => int(e)
+          }
+        CPPCudaKernelLaunch(
+          kernel,
+          dim(blocks),
+          dim(threads),
+          sharedMemBytes.map(int),
+          args,
+          givenArgs,
+          yields,
+        )(launch.blame)
+    }
+  }
   override def coerceGpuLinearId(e: GpuLinearId[Pre]): Expr[Pre] = e
   override def coerceGpuSharedMemSize(e: GpuSharedMemSize[Pre]): Expr[Pre] = e
 
