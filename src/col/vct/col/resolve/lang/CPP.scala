@@ -171,7 +171,9 @@ case object CPP {
         )(u.o)
       case None =>
         getUnqualifiedTypeFromSpecs(
-          specs.filterNot(_.isInstanceOf[CPPDevice[G]]),
+          specs.filterNot(s =>
+            s.isInstanceOf[CPPDevice[G]] || s.isInstanceOf[CPPConst[G]]
+          ),
           context,
         )
     }

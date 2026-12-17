@@ -358,6 +358,7 @@ case class LangTypesToCol[Pre <: Generation](platformContext: PlatformContext)
     // `device` does not change the type, but is kept for LangCPPToCol
     val otherSpecifiers = specifiers.filter {
       case _: CPPDevice[Pre] => true
+      case _: CPPConst[Pre] => true
       case _: CPPTypeSpecifier[Pre] => false
       case _ => true
     }.map(dispatch)

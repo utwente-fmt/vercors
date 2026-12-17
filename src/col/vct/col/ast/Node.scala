@@ -3456,6 +3456,12 @@ final case class CPPUnique[G](i: BigInt)(implicit val o: Origin)
 final case class CPPDevice[G]()(implicit val o: Origin)
     extends CPPTypeSpecifier[G] with CPPDeviceImpl[G]
 
+/** `const`: it does not change the type, as writes are checked through
+  * permissions, but a global constant with a literal value is that value.
+  */
+final case class CPPConst[G]()(implicit val o: Origin)
+    extends CPPTypeSpecifier[G] with CPPConstImpl[G]
+
 final case class CPPTypedefName[G](
     var nestedName: String,
     genericArgs: Seq[CPPExprOrTypeSpecifier[G]],

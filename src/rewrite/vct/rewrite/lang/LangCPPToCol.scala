@@ -1260,6 +1260,18 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  private val cppGlobalConstants
+      : mutable.Map[RefCPPGlobalDeclaration[Pre], Expr[Pre]] = mutable.Map()
+
+  private def isLiteral(e: Expr[Pre]): Boolean =
+    e match {
+      case _: CIntegerValue[Pre] | _: IntegerValue[Pre] | _: BooleanValue[Pre] |
+          _: FloatValue[Pre] | _: CPPCast[Pre] =>
+        e.collectFirst { case _: CPPLocal[Pre] => () }.isEmpty
+      case UMinus(inner) => isLiteral(inner)
+      case _ => false
+    }
+
   def rewriteGlobalDecl(decl: CPPGlobalDeclaration[Pre]): Unit = {
     if (CPP.classDefinition(decl).isDefined)
       return rewriteClass(decl)
@@ -1304,6 +1316,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 )(AbstractApplicable)(namedO)
               )
             declared = true
+          // A global constant with a literal value, such as
+          // `const int N = 64;`, is that value: then it needs no permission.
+          case None
+              if decl.decl.specs.exists(_.isInstanceOf[CPPConst[Pre]]) &&
+                init.init.exists(isLiteral) =>
+            cppGlobalConstants(RefCPPGlobalDeclaration(decl, idx)) =
+              init.init.get
           case None =>
             cppGlobalNameSuccessor(RefCPPGlobalDeclaration(decl, idx)) = rw
               .globalDeclarations
@@ -1335,6 +1354,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }.get
     decl.decl.specs.foreach {
       case _: CPPSpecificationType[Pre] =>
+      // Qualifiers that do not change the type
+      case _: CPPConst[Pre] | _: CPPDevice[Pre] =>
       case _ => throw WrongCPPType(decl)
     }
 
@@ -1419,6 +1440,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         else
           Local(cppNameSuccessor.ref(ref))
       case RefCPPFunctionDefinition(_) => throw NotAValue(local)
+      case ref: RefCPPGlobalDeclaration[Pre]
+          if cppGlobalConstants.contains(ref) =>
+        rw.dispatch(cppGlobalConstants(ref))
       case ref @ RefCPPGlobalDeclaration(decl, initIdx) =>
         CPP.getDeclaratorInfo(decl.decl.inits(initIdx).decl).params match {
           case None =>

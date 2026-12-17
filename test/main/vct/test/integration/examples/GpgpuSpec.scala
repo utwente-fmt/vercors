@@ -436,6 +436,23 @@ __global__ void clamp(int* a) {
 }
 """
 
+  // A global constant is its value, and needs no permission
+  vercors should verify using silicon in "Global constant used in a kernel" cuda
+"""
+#include <cuda_runtime.h>
+const int N = 64;
+/*@
+  kernel_dim 1;
+  context blockDim.x == 64 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 64;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == N;
+@*/
+__global__ void k(int* a) {
+  if (threadIdx.x < N) a[threadIdx.x] = N;
+}
+"""
+
   // Other preprocessor directives used to be taken for line markers
   vercors should verify using silicon in "Loop with pragma unroll" cuda
 """

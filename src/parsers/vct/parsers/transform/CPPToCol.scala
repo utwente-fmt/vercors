@@ -1006,7 +1006,7 @@ case class CPPToCol[G](
       case TrailingTypeSpecifier2(_) => ??(typeSpec)
       // const only restricts what the program may write, which the compiler
       // checks; for verification it can be ignored
-      case TrailingTypeSpecifier3(CvQualifier0(_)) => Seq()
+      case TrailingTypeSpecifier3(CvQualifier0(_)) => Seq(CPPConst[G]())
       case TrailingTypeSpecifier3(CvQualifier2(qual)) => Seq(convert(qual))
       case TrailingTypeSpecifier3(_) => ??(typeSpec)
     }
