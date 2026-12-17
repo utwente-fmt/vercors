@@ -7,7 +7,7 @@ import vct.col.origin.{
   ContractedFailure,
   DeadBranch,
   DecreaseTerminationMeasureFailedDueToWhile,
-  ExtractTerminationMeasureFailed,
+  ExtractFailure,
   LoopInvariantFailure,
   LoopInvariantNotEstablished,
   LoopInvariantNotMaintained,
@@ -259,7 +259,7 @@ case class DetectDeadCode[Pre <: Generation](doCheck: Boolean = true)
         extracted.get.rewrite(
           contractedStatement = instrumentedLoop,
           blame =
-            (error: ExtractTerminationMeasureFailed) => {
+            (error: ExtractFailure) => {
               extractContractFired = true
               extracted.get.blame.blame(error)
             },

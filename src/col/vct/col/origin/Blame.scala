@@ -448,7 +448,23 @@ case class CallTerminationMeasureFailed(
     )
 }
 
-sealed trait ExtractTerminationMeasureFailed extends TerminationMeasureFailed
+/** A failure of an extracted part, that is reported on the extract itself. */
+sealed trait ExtractFailure extends VerificationFailure
+sealed trait ExtractTerminationMeasureFailed
+    extends TerminationMeasureFailed with ExtractFailure
+
+/** The postcondition of an extracted part (for a loop: its invariant and the
+  * negation of its condition) may be unsatisfiable. An extracted part only
+  * knows its own contract, so this usually means that a fact is missing.
+  */
+case class ExtractPostconditionUnsatisfiable(node: Extract[_])
+    extends ExtractFailure with NodeVerificationFailure {
+  override def code: String = "extractPostUnsatisfiable"
+  override def descInContext: String =
+    "The postcondition of this extracted part may be unsatisfiable. An extracted part only knows its own contract (e.g. its loop invariant), which may be missing facts such as `p != NULL` or `\\pointer_length(p) == n`."
+  override def inlineDescWithSource(source: String): String =
+    s"The postcondition of the extracted part `$source` may be unsatisfiable: it only knows its own contract, which may be missing facts."
+}
 
 case class ExtractTerminationMeasureFailedNoClause(node: Extract[_])
     extends ExtractTerminationMeasureFailed with NodeVerificationFailure {
