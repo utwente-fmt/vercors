@@ -453,6 +453,29 @@ __global__ void k(int* a) {
 }
 """
 
+  // Ownership by a condition on the thread cannot be triggered; this used to
+  // crash in Viper
+  vercors should error withCode "triggerMissesThread" in "Kernel quantifier whose trigger misses the thread" cuda
+"""
+#include <cuda_runtime.h>
+// vercors-only: valid CUDA; the specification cannot be triggered
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere a != NULL && \pointer_length(a) == 256;
+  context (\forall* int i; 0 <= i && i < 256 && i % 64 == \gtid; Perm({:a[i]:}, write));
+@*/
+__global__ void scale(float* a) {
+  /*@
+    loop_invariant \gtid <= i && i % 64 == \gtid;
+    loop_invariant (\forall* int j; 0 <= j && j < 256 && j % 64 == \gtid; Perm({:a[j]:}, write));
+  @*/
+  for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < 256; i += blockDim.x * gridDim.x) {
+    a[i] = 2 * a[i];
+  }
+}
+"""
+
   // Other preprocessor directives used to be taken for line markers
   vercors should verify using silicon in "Loop with pragma unroll" cuda
 """

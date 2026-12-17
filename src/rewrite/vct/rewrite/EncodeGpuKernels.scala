@@ -61,6 +61,14 @@ case object EncodeGpuKernels extends RewriterBuilder {
       )
   }
 
+  case class TriggerMissesThread(pattern: Expr[_]) extends UserError {
+    override def code: String = "triggerMissesThread"
+    override def text: String =
+      pattern.o.messageInContext(
+        "This quantifier is also quantified over the threads, so its trigger should depend on the thread. Express the location in terms of the thread, e.g. `a[\\gtid + 64 * k]` instead of `a[i]` with `i % 64 == \\gtid`."
+      )
+  }
+
   case class NotDynamicSharedMem(e: Expr[_]) extends UserError {
     override def code: String = "notDynamicSharedMem"
     override def text: String =
@@ -420,6 +428,17 @@ case class EncodeGpuKernels[Pre <: Generation]()
         }
       }
     } else {
+      // The explicit triggers of the quantifier must also mention the thread
+      // variables, or Viper rejects the program
+      if (prevBindings.nonEmpty) {
+        val threadVars = filteredIdx.map(_._1).toSet
+        body.collect { case p: InlinePattern[Post] if p.parent == 0 => p }
+          .foreach { p =>
+            val mentioned = p.inner.collect { case Local(Ref(v)) => v }.toSet
+            if (!threadVars.subsetOf(mentioned))
+              throw TriggerMissesThread(p)
+          }
+      }
       Starall(
         filteredIdx.map { case (v, _) => v } ++ prevBindings,
         Nil,
