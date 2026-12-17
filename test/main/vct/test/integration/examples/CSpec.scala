@@ -115,6 +115,18 @@ void f(int* a) {
 }
 """
 
+  vercors should error withCode "parseError" in "Contract clauses after extract before a block that contains a loop" c
+"""
+void f() {
+  int x;
+  /*@ extract loop_invariant true; @*/
+  {
+    x = 1;
+    while (x < 4) { x = x + 1; }
+  }
+}
+"""
+
   // An extracted loop only knows its loop invariant. The smoke check used to
   // crash on its (then unsatisfiable) postcondition.
   vercors should fail withCode "ptrNull,extractPostUnsatisfiable" using silicon in "Extracted loop without the facts it needs" c

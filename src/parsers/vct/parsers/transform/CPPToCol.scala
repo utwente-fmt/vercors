@@ -1360,8 +1360,6 @@ case class CPPToCol[G](
   ): Unit =
     contract match {
       case ValEmbedContract0(blocks) => blocks.foreach(convert(_, collector))
-      // Only GPU kernels can use extract_body; elsewhere it is reported as
-      // an unused clause
       case ValEmbedContract1(_, _, clauses, _, blocks) =>
         clauses.foreach(convert(_, collector))
         blocks.foreach(convert(_, collector))

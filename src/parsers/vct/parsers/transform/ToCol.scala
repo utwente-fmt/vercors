@@ -265,12 +265,9 @@ abstract class ToCol[G](
     def attach(s: Statement[G1]): Option[Statement[G1]] =
       s match {
         case l: Loop[G1] => Some(l.copy(contract = merge(l.contract))(l.o))
+        // A loop is converted to a Scope with the Loop in it
         case sc @ Scope(locals, body) =>
           attach(body).map(Scope(locals, _)(sc.o))
-        case b @ Block(stats) if stats.nonEmpty =>
-          attach(stats.last).map(last => Block(stats.init :+ last)(b.o))
-        case c @ CPPLifetimeScope(body) =>
-          attach(body).map(CPPLifetimeScope(_)(c.o))
         case _ => None
       }
     attach(stat).getOrElse(fail(

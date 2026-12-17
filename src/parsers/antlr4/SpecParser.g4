@@ -459,9 +459,7 @@ valEmbedContractBlock
 valEmbedStatementBlock
  : startSpec valStatement* endSpec
  | {specLevel>0}? valStatement+
- // /*@ extract [decreases ..;] [loop contract] @*/ statement
  | startSpec valExtractPrefix valContractClause* endSpec langStatement
- // /*@ [extract [decreases ..;]] frame [contract] { @*/ statements /*@ } @*/
  | startSpec valExtractPrefix? 'frame' valContractClause* valFrameStart langStatement* startSpec '}' endSpec
  ;
 
