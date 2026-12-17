@@ -14,6 +14,7 @@ class GpgpuSpec extends VercorsSpec {
   vercors should verify using silicon example "concepts/gpgpu/cuda_vector_add_sample.cu"
   vercors should verify using silicon example "concepts/gpgpu/cuda_matmul.cu"
   vercors should verify using silicon example "concepts/gpgpu/cuda_matmul_tiled.cu"
+  vercors should verify using silicon example "concepts/gpgpu/cuda_reduce.cu"
 
   vercors should verify using silicon example "concepts/gpgpu/dynamic_shared_cuda.cu"
   vercors should verify using silicon example "concepts/gpgpu/dynamic_shared_opencl.cl"
@@ -240,6 +241,152 @@ __global__ void k(int* a) {
 @*/
 __global__ void copy(/*@ unique<1> @*/ const int* a, /*@ unique<2> @*/ int* b) {
   b[threadIdx.x] = a[threadIdx.x];
+}
+"""
+
+  // Host and device memory: host code may not access device memory, nor give
+  // host memory to a kernel
+  vercors should error withCode "deviceMemoryOnHost" in "Host code reads device memory" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 4 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 4;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == 1;
+@*/
+__global__ void one(int* a) {
+  a[threadIdx.x] = 1;
+}
+
+// vercors-only: nvcc cannot know that this reads device memory
+int main() {
+  int* d_a;
+  cudaMalloc((void**)&d_a, 4 * sizeof(int));
+  one<<<1, 4>>>(d_a);
+  int x = d_a[0];
+  cudaFree(d_a);
+  return 0;
+}
+"""
+
+  vercors should error withCode "hostMemoryToKernel" in "Kernel launched with host memory" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 4 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 4;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == 1;
+@*/
+__global__ void one(int* a) {
+  a[threadIdx.x] = 1;
+}
+
+// vercors-only: nvcc cannot know that this is host memory
+int main() {
+  int* h_a = (int*) malloc(4 * sizeof(int));
+  if (h_a == NULL) return 1;
+  one<<<1, 4>>>(h_a);
+  free(h_a);
+  return 0;
+}
+"""
+
+  vercors should error withCode "wrongMemoryKind" in "cudaMemcpy with the wrong kind" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 4 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 4;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == 1;
+@*/
+__global__ void one(int* a) {
+  a[threadIdx.x] = 1;
+}
+
+// vercors-only: nvcc does not check the kind of a copy
+int main() {
+  int* d_a;
+  int* h_a = (int*) malloc(4 * sizeof(int));
+  if (h_a == NULL) return 1;
+  cudaMalloc((void**)&d_a, 4 * sizeof(int));
+  one<<<1, 4>>>(d_a);
+  cudaMemcpy(d_a, h_a, 4 * sizeof(int), cudaMemcpyDeviceToHost);
+  cudaFree(d_a);
+  free(h_a);
+  return 0;
+}
+"""
+
+  vercors should error withCode "wrongMemoryKind" in "free of device memory" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 4 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 4;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == 1;
+@*/
+__global__ void one(int* a) {
+  a[threadIdx.x] = 1;
+}
+
+// vercors-only: nvcc cannot know that this is device memory
+int main() {
+  int* d_a;
+  cudaMalloc((void**)&d_a, 4 * sizeof(int));
+  free(d_a);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "Device pointer passed to a host function" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 4 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 4;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == 1;
+@*/
+__global__ void one(int* a) {
+  a[threadIdx.x] = 1;
+}
+
+//@ context a != NULL ** \pointer_length(a) == 4 ** (\forall* int i; 0 <= i && i < 4; Perm(a[i], write));
+//@ ensures (\forall int i; 0 <= i && i < 4; {:a[i]:} == 1);
+void launch(/*@ device @*/ int* a) {
+  one<<<1, 4>>>(a);
+}
+
+int main() {
+  int* d_a;
+  int* h_a = (int*) malloc(4 * sizeof(int));
+  if (h_a == NULL) return 1;
+  cudaMalloc((void**)&d_a, 4 * sizeof(int));
+  launch(d_a);
+  cudaMemcpy(h_a, d_a, 4 * sizeof(int), cudaMemcpyDeviceToHost);
+  //@ assert h_a[2] == 1;
+  cudaFree(d_a);
+  free(h_a);
+  return 0;
 }
 """
 

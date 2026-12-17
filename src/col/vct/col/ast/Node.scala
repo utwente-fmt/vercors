@@ -3368,6 +3368,14 @@ final case class CPPGpuShared[G]()(implicit val o: Origin)
 final case class CPPExtern[G]()(implicit val o: Origin)
     extends CPPDeclarationSpecifier[G] with CPPExternImpl[G]
 
+/** `__device__`: a function that runs on the GPU. */
+final case class CPPCudaDeviceFunction[G]()(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPCudaDeviceFunctionImpl[G]
+
+/** `__host__`: a function that runs on the CPU (the default). */
+final case class CPPCudaHostFunction[G]()(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPCudaHostFunctionImpl[G]
+
 /** Marks a function definition as a member function of the struct or class
   * `className`. Member functions defined inside a class are moved out of it by
   * the parser.
@@ -3441,6 +3449,12 @@ final class CPPClassField[G](
   */
 final case class CPPUnique[G](i: BigInt)(implicit val o: Origin)
     extends CPPTypeSpecifier[G] with CPPUniqueImpl[G]
+
+/** `device` on a type: a pointer to it points to device memory, which host code
+  * may not access. It does not change the type.
+  */
+final case class CPPDevice[G]()(implicit val o: Origin)
+    extends CPPTypeSpecifier[G] with CPPDeviceImpl[G]
 
 final case class CPPTypedefName[G](
     var nestedName: String,

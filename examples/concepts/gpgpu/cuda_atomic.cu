@@ -136,31 +136,24 @@ __global__ void sum_kernel(int* in, int len, int* out) {
     ensures \pointer_length(\result) == N; @*/
 int *vercorsCudaMallocInt(int N);
 
-/*@ requires addr != NULL && \pointer_block_offset(addr) == 0;
-    requires \pointer(addr, \pointer_length(addr), write); 
-    ensures addr != NULL; @*/
-void vercorsCudaFreeInt(int *addr);
 
 /*@ context \pointer(xs, size, write);
     ensures (\forall int i; 0 <= i && i < size; {:xs[i]:} == value); @*/
 void setArray(int* xs, int size, int value);
 
-/*@ requires 0 <= kind && kind <= 4;
-    context \pointer(dst, count, write);
-    context \pointer(src, count, 1\2);
-    ensures (\forall int i; 0<=i && i<count; {:dst[i]:} == {:2:src[i]:});@*/
-void vercorsCudaMemcpy(int* dst, int* src, int count, int kind);
 
   /*@ requires size >= 0;
       context \pointer(in, size, 1\2);
       ensures \result == sum(toSeq(in, size)); @*/
 int sum(int *in, int size) {
-  int* d_in = vercorsCudaMallocInt(size);
-  int* d_out = vercorsCudaMallocInt(1);
-  
+  int* d_in;
+  int* d_out;
+  cudaMalloc((void**)&d_in, size * sizeof(int));
+  cudaMalloc((void**)&d_out, sizeof(int));
+
   int result[] = {0};
-  vercorsCudaMemcpy(d_in, in, size, cudaMemcpyHostToDevice);
-  vercorsCudaMemcpy(d_out, result, 1, cudaMemcpyHostToDevice);
+  cudaMemcpy(d_in, in, size * sizeof(int), cudaMemcpyHostToDevice);
+  cudaMemcpy(d_out, result, sizeof(int), cudaMemcpyHostToDevice);
   /*@ 
   ghost int* contrib = vercorsCudaMallocInt(size);
   ghost seq<int> in_seq = toSeq(in, size);
@@ -170,8 +163,8 @@ int sum(int *in, int size) {
   sum_kernel<<<(size+32-1)/32,32>>>(d_in, size, d_out) /*@ given {contrib=contrib, in_seq = in_seq}*/;
   //@ ghost sumEqual(in_seq, toSeq(contrib, size), size, size);
 
-  vercorsCudaMemcpy(result, d_out, 1, cudaMemcpyDeviceToHost);
-  vercorsCudaFreeInt(d_in);
-  vercorsCudaFreeInt(d_out);  
+  cudaMemcpy(result, d_out, sizeof(int), cudaMemcpyDeviceToHost);
+  cudaFree(d_in);
+  cudaFree(d_out);
   return result[0];
 }

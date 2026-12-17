@@ -5,6 +5,8 @@ GPGPU_LOCAL_MEMORY_FENCE: '__vercors_local_mem_fence__';
 GPGPU_GLOBAL_MEMORY_FENCE: '__vercors_global_mem_fence__';
 OPENCL_KERNEL: '__opencl_kernel__';
 CUDA_KERNEL: '__cuda_kernel__';
+CUDA_DEVICE_FUNCTION: '__vercors_device_function__';
+CUDA_HOST_FUNCTION: '__vercors_host_function__';
 GPGPU_ATOMIC: '__vercors_atomic__';
 GPGPU_GLOBAL_MEMORY: '__vercors_global_memory__';
 GPGPU_LOCAL_MEMORY: '__vercors_local_memory__';

@@ -127,7 +127,18 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
   def quantify(block: ParBlock[Pre], expr: Expr[Pre], nonEmpty: Boolean)(
       implicit o: Origin
   ): Expr[Post] = {
-    val exprs = AstBuildHelpers.unfoldStar(expr)
+    // c ==> (P ** Q) is quantified as (c ==> P) ** (c ==> Q), so that each
+    // part can be injective on its own. Only when c binds no variables, as it
+    // is rewritten once for each part.
+    def splitImplies(e: Expr[Pre]): Seq[Expr[Pre]] =
+      e match {
+        case i @ Implies(c, body)
+            if AstBuildHelpers.unfoldStar(body).size > 1 &&
+              !c.exists { case _: Binder[Pre] => true } =>
+          AstBuildHelpers.unfoldStar(body).map(part => Implies(c, part)(i.o))
+        case other => Seq(other)
+      }
+    val exprs = AstBuildHelpers.unfoldStar(expr).flatMap(splitImplies)
     val vars = block.iters.map(_.variable).toSet
 
     val rewrittenExpr = exprs.map(e => {

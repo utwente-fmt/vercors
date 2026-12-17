@@ -950,6 +950,8 @@ case class CPPToCol[G](
       case DeclSpecifier0(StorageClassSpecifier5(_)) => Seq(CPPGpuShared[G]())
       case DeclSpecifier0(_) => ??(declSpec)
       case DeclSpecifier7(_) => Seq(CPPCudaKernel[G]()(blame(declSpec)))
+      case DeclSpecifier8(_) => Seq(CPPCudaDeviceFunction[G]())
+      case DeclSpecifier9(_) => Seq(CPPCudaHostFunction[G]())
       case DeclSpecifier1(typeSpec) => convert(typeSpec)
       case DeclSpecifier2(_) => ??(declSpec)
       case DeclSpecifier3(_) => ??(declSpec)
@@ -1508,6 +1510,7 @@ case class CPPToCol[G](
     qual match {
       case ValUnique(_, _, uniqueId, _) => CPPUnique[G](convert(uniqueId))
       case ValUniquePointerField(_, _, _, _, _, _) => ??(qual)
+      case ValDevice(_) => CPPDevice[G]()
     }
 
   private def isConstOnly(quals: CvqualifierseqContext): Boolean =

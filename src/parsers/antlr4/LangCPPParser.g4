@@ -418,7 +418,9 @@ declSpecifier:
 	| Typedef
 	| Constexpr
 	| valEmbedModifier
-	| CUDA_KERNEL;
+	| CUDA_KERNEL
+	| CUDA_DEVICE_FUNCTION
+	| CUDA_HOST_FUNCTION;
 
 declSpecifierSeq: declSpecifier+? attributeSpecifierSeq?;
 

@@ -355,8 +355,12 @@ case class LangTypesToCol[Pre <: Generation](platformContext: PlatformContext)
       // Only accept reference parameters for type sycl::handler, as we only need & support for a lambda method with that parameter
       throw CPP.CPPTypeNotSupported(Some(declarator))
     }
-    val otherSpecifiers = specifiers
-      .filter(!_.isInstanceOf[CPPTypeSpecifier[Pre]]).map(dispatch)
+    // `device` does not change the type, but is kept for LangCPPToCol
+    val otherSpecifiers = specifiers.filter {
+      case _: CPPDevice[Pre] => true
+      case _: CPPTypeSpecifier[Pre] => false
+      case _ => true
+    }.map(dispatch)
     val newSpecifiers =
       CPPSpecificationType[Post](dispatch(info.typeOrReturnType(baseType))) +:
         otherSpecifiers
