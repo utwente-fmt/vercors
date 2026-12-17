@@ -14,7 +14,6 @@ import vct.col.rewrite.EncodeExtract.{
   WrongExtractNode,
 }
 import vct.col.util.AstBuildHelpers.{ExprBuildHelpers, contract}
-import vct.col.util.Substitute
 import vct.result.Message
 import vct.result.VerificationError.UserError
 
@@ -161,9 +160,10 @@ case class EncodeExtract[Pre <: Generation]() extends Rewriter[Pre] {
       .Data(typeMap, inMap, inForOutMap, outMap, outHeap, inForOutAssign) =
       extract.finish()
 
-    val fixMap = Substitute[Pre](inForOutMap.keys.map { case (in, out) =>
-      Local[Pre](out.ref) -> Local[Pre](in.ref)
-    }.toMap)
+    val fixMap = vct.col.rewrite.util.Extract
+      .substituteLocals[Pre](inForOutMap.keys.map { case (in, out) =>
+        Local[Pre](out.ref) -> Local[Pre](in.ref)
+      }.toMap)
     val fixedRequires = fixMap.dispatch(newRequires)
     val fixedDecreases = newDecreases.map(fixMap.dispatch)
 

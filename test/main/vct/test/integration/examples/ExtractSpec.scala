@@ -1,8 +1,51 @@
 package vct.test.integration.examples
 
+import hre.io.LiteralReadable
+import vct.main.modes.Verify
+import vct.options.Options
 import vct.test.integration.helper.VercorsSpec
 
 class ExtractSpec extends VercorsSpec {
+  it should "report the failing pointer occurrence in an extracted invariant" in {
+    val input = LiteralReadable("test.c", """void f(int* a) {
+  //@ extract
+  /*@ loop_invariant a != NULL ||
+                     a[0] == 1; @*/
+  for (int j = 0; j < 1; j++) {}
+}
+""")
+    val options = Options.parse(Array("--backend", "silicon", "--no-smoke-checks", "--debug-mode")).get
+    Verify.verifyWithOptions(options, Seq(input)) match {
+      case Right((failures, _)) =>
+        assert(failures.nonEmpty)
+        assert(failures.forall(_.code == "ptrNull"))
+        assert(failures.forall(_.position.contains("test.c:4")), failures.map(_.position))
+      case Left(error) => assert(false, s"Verification failed unexpectedly: $error")
+    }
+  }
+
+  it should "report the failing pointer occurrence for a written extracted local" in {
+    val input = LiteralReadable("test.c", """void f(int* a) {
+  int *p = a;
+  /*@ extract frame
+    requires p != NULL ||
+             p[0] == 1;
+    ensures true;
+  { @*/
+    p = NULL;
+  /*@ } @*/
+}
+""")
+    val options = Options.parse(Array("--backend", "silicon", "--no-smoke-checks", "--debug-mode")).get
+    Verify.verifyWithOptions(options, Seq(input)) match {
+      case Right((failures, _)) =>
+        assert(failures.nonEmpty)
+        assert(failures.forall(_.code == "ptrNull"))
+        assert(failures.forall(_.position.contains("test.c:5")), failures.map(_.position))
+      case Left(error) => assert(false, s"Verification failed unexpectedly: $error")
+    }
+  }
+
   // An example of extract and frame in each language
   vercors should verify using anyBackend example "concepts/extract/knowledge-framing.pvl"
   vercors should verify using silicon example "concepts/extract/knowledge-framing.c"
