@@ -476,6 +476,44 @@ __global__ void scale(float* a) {
 }
 """
 
+  // A barrier contract that does not use the thread variables is scaled over
+  // all threads: 256 threads may each get 1\256 of s[0], but not 1\2
+  vercors should verify using silicon in "Barrier permission scaled over all threads in 2D" cuda
+"""
+#include <cuda.h>
+/*@
+  kernel_dim 2;
+  context blockDim.x == 16 && blockDim.y == 16 && gridDim.x == 1 && gridDim.y == 1;
+  requires threadIdx.x == 0 && threadIdx.y == 0 ==> Perm(s[0], write);
+@*/
+__global__ void k() {
+  __shared__ int s[1];
+  /*@
+    requires threadIdx.x == 0 && threadIdx.y == 0 ==> Perm(s[0], write);
+    ensures Perm(s[0], 1\256);
+  @*/
+  __syncthreads();
+}
+"""
+
+  vercors should fail withCode "inconsistent:perm" using silicon in "Barrier permission too large once scaled over all threads in 2D" cuda
+"""
+#include <cuda.h>
+/*@
+  kernel_dim 2;
+  context blockDim.x == 16 && blockDim.y == 16 && gridDim.x == 1 && gridDim.y == 1;
+  requires threadIdx.x == 0 && threadIdx.y == 0 ==> Perm(s[0], write);
+@*/
+__global__ void k() {
+  __shared__ int s[1];
+  /*@
+    requires threadIdx.x == 0 && threadIdx.y == 0 ==> Perm(s[0], write);
+    ensures Perm(s[0], 1\2);
+  @*/
+  __syncthreads();
+}
+"""
+
   // Other preprocessor directives used to be taken for line markers
   vercors should verify using silicon in "Loop with pragma unroll" cuda
 """
