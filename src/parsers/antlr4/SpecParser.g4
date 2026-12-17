@@ -459,11 +459,18 @@ valEmbedContractBlock
 valEmbedStatementBlock
  : startSpec valStatement* endSpec
  | {specLevel>0}? valStatement+
- | startSpec 'extract' valDecreases? endSpec langStatement
- | startSpec 'frame' valContractClause* '{' endSpec langStatement* startSpec '}' endSpec
- | startSpec 'extract' valDecreases? 'frame' valContractClause* '{' endSpec langStatement* startSpec '}' endSpec
- | startSpec 'extract' valDecreases? 'frame' endSpec valEmbedContract? startSpec '{' endSpec langStatement* startSpec '}' endSpec
- | startSpec 'extract' valDecreases? valContractClause+ endSpec langStatement
+ // /*@ extract [decreases ..;] [loop contract] @*/ statement
+ | startSpec valExtractPrefix valContractClause* endSpec langStatement
+ // /*@ [extract [decreases ..;]] frame [contract] { @*/ statements /*@ } @*/
+ | startSpec valExtractPrefix? 'frame' valContractClause* valFrameStart langStatement* startSpec '}' endSpec
+ ;
+
+valExtractPrefix: 'extract' valDecreases?;
+
+// The contract of a frame can also be in separate comments before its `{`
+valFrameStart
+ : '{' endSpec
+ | endSpec valEmbedContract? startSpec '{' endSpec
  ;
 
 valEmbedWith: startSpec valWith? endSpec | {specLevel>0}? valWith;

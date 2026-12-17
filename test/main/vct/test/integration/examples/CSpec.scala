@@ -3,6 +3,45 @@ package vct.test.integration.examples
 import vct.test.integration.helper.VercorsSpec
 
 class CSpec extends VercorsSpec {
+  // The forms of frame: contract in the same comment as the opening brace, or
+  // in separate comments before it; with or without extract
+  vercors should verify using silicon in "Frame with its contract in the same comment" c
+"""
+//@ context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+void f(int* a) {
+  /*@ frame context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+      ensures a[0] == \old(a[0]) + 1; { @*/
+  a[0] = a[0] + 1;
+  /*@ } @*/
+}
+"""
+
+  vercors should verify using silicon in "Extract frame with its contract in the same comment" c
+"""
+//@ context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+void f(int* a) {
+  int x = 1;
+  /*@ extract frame
+    context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+    ensures a[0] == \old(a[0]) + 1; { @*/
+  a[0] = a[0] + 1;
+  /*@ } @*/
+}
+"""
+
+  vercors should verify using silicon in "Extract frame with its contract in a separate comment" c
+"""
+//@ context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+void f(int* a) {
+  /*@ extract frame @*/
+  /*@ context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+      ensures a[0] == \old(a[0]) + 1; @*/
+  /*@ { @*/
+  a[0] = a[0] + 1;
+  /*@ } @*/
+}
+"""
+
   // extract_body is only for GPU kernels; before a loop it used to be ignored
   vercors should error withCode "parseError" in "extract_body before a loop" c
 """

@@ -1887,86 +1887,60 @@ case class JavaToCol[G](
     block match {
       case ValEmbedStatementBlock0(_, stats, _) => Block(stats.map(convert(_)))
       case ValEmbedStatementBlock1(stats) => Block(stats.map(convert(_)))
-      case ValEmbedStatementBlock2(_, extract, decreases, _, stat) =>
-        Extract(convert(stat), decreases.map(convert(_)))(blame(block))
-      case ValEmbedStatementBlock3(_, _, clauses, _, _, body, _, _, _) =>
-        withContract(
-          clauses,
-          contract => {
+      // Contract clauses after extract belong to the loop that follows
+      case ValEmbedStatementBlock2(
+            _,
+            ValExtractPrefix0(_, decreases),
+            clauses,
+            _,
+            stat,
+          ) =>
+        val extracted =
+          if (clauses.isEmpty)
+            convert(stat)
+          else
+            withContract(
+              clauses,
+              contract =>
+                addLoopContract(
+                  block,
+                  convert(stat),
+                  contract.consumeLoopContract(block),
+                ),
+            )
+        Extract(extracted, decreases.map(convert(_)))(blame(block))
+      case ValEmbedStatementBlock3(
+            _,
+            extract,
+            _,
+            clauses,
+            start,
+            body,
+            _,
+            _,
+            _,
+          ) =>
+        val collector = new ContractCollector[G]()
+        clauses.foreach(convert(_, collector))
+        start match {
+          case ValFrameStart0(_, _) =>
+          case ValFrameStart1(_, contract, _, _, _) =>
+            contract.foreach(convert(_, collector))
+        }
+        val framed = withCollector(
+          collector,
+          (contract: ContractCollector[G]) =>
             FramedProof(
               AstBuildHelpers.foldStar(contract.consume(contract.requires)),
               Block(body.map(convert(_))),
               AstBuildHelpers.foldStar(contract.consume(contract.ensures)),
-            )(blame(block))
-          },
+            )(blame(block)),
         )
-      case ValEmbedStatementBlock4(
-            _,
-            _,
-            decreases,
-            _,
-            clauses,
-            _,
-            _,
-            body,
-            _,
-            _,
-            _,
-          ) =>
-        Extract(
-          withContract(
-            clauses,
-            contract => {
-              FramedProof(
-                AstBuildHelpers.foldStar(contract.consume(contract.requires)),
-                Block(body.map(convert(_))),
-                AstBuildHelpers.foldStar(contract.consume(contract.ensures)),
-              )(blame(block))
-            },
-          ),
-          decreases.map(convert(_)),
-        )(blame(block))
-      case ValEmbedStatementBlock5(
-            _,
-            _,
-            decreases,
-            _,
-            _,
-            clauses,
-            _,
-            _,
-            _,
-            body,
-            _,
-            _,
-            _,
-          ) =>
-        Extract(
-          withContract(
-            clauses,
-            contract => {
-              FramedProof(
-                AstBuildHelpers.foldStar(contract.consume(contract.requires)),
-                Block(body.map(convert(_))),
-                AstBuildHelpers.foldStar(contract.consume(contract.ensures)),
-              )(blame(block))
-            },
-          ),
-          decreases.map(convert(_)),
-        )(blame(block))
-      case ValEmbedStatementBlock6(_, _, decreases, clauses, _, stat) =>
-        Extract(
-          withContract(
-            clauses,
-            contract =>
-              addLoopContract(
-                block,
-                convert(stat),
-                contract.consumeLoopContract(block),
-              ),
-          ),
-          decreases.map(convert(_)),
-        )(blame(block))
+        extract match {
+          case None => framed
+          case Some(ValExtractPrefix0(_, decreases)) =>
+            Extract(framed, decreases.map(convert(_)))(blame(block))
+        }
     }
 
   def convert(implicit stat: ValStatementContext): Statement[G] =
