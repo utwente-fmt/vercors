@@ -500,12 +500,23 @@ case class CToCol[G](
       case LabeledStatement0(contract, label, _, inner) =>
         withContract(
           contract,
-          c =>
+          c => {
+            val body = convert(inner)
+            val labelContract = c.consumeLoopContract(stat)
+            val loopBody =
+              if (contract.isDefined)
+                tryAddLoopContract(stat, body, labelContract)
+              else
+                None
             Label(
               new LabelDecl()(OriginProvider(stat).sourceName(convert(label))),
-              convert(inner),
-              c.consumeLoopContract(stat),
-            ),
+              loopBody.getOrElse(body),
+              if (loopBody.isDefined)
+                LoopInvariant[G](tt[G], None)(TrueSatisfiable)
+              else
+                labelContract,
+            )
+          },
         )
       case LabeledStatement1(_, _, _, _) => ??(stat)
       case LabeledStatement2(_, _, _) => ??(stat)

@@ -248,7 +248,17 @@ abstract class ToCol[G](
       tree: ParserRuleContext,
       stat: Statement[G1],
       extra: LoopContract[G1],
-  ): Statement[G1] = {
+  ): Statement[G1] =
+    tryAddLoopContract(tree, stat, extra).getOrElse(fail(
+      tree,
+      "Contract clauses after extract are only allowed before a loop.",
+    ))
+
+  def tryAddLoopContract[G1](
+      tree: ParserRuleContext,
+      stat: Statement[G1],
+      extra: LoopContract[G1],
+  ): Option[Statement[G1]] = {
     def merge(existing: LoopContract[G1]): LoopContract[G1] =
       (existing, extra) match {
         case (LoopInvariant(BooleanValue(true), None), _) => extra
@@ -256,11 +266,7 @@ abstract class ToCol[G](
           if (da.isDefined && db.isDefined)
             fail(tree, "This loop has two decreases clauses.")
           LoopInvariant(Star(b, a)(e.o), db.orElse(da))(e.blame)(e.o)
-        case _ =>
-          fail(
-            tree,
-            "The contract after extract cannot be combined with the contract of this loop.",
-          )
+        case _ => fail(tree, "The contracts cannot be combined on this loop.")
       }
     def attach(s: Statement[G1]): Option[Statement[G1]] =
       s match {
@@ -268,12 +274,11 @@ abstract class ToCol[G](
         // A loop is converted to a Scope with the Loop in it
         case sc @ Scope(locals, body) =>
           attach(body).map(Scope(locals, _)(sc.o))
+        case l: Label[G1] =>
+          attach(l.stat).map(body => l.copy(stat = body)(l.o))
         case _ => None
       }
-    attach(stat).getOrElse(fail(
-      tree,
-      "Contract clauses after extract are only allowed before a loop.",
-    ))
+    attach(stat)
   }
 
   /** Print notice and exit, because a rule is unimplemented in the conversion

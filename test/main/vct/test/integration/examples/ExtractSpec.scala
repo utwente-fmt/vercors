@@ -98,6 +98,94 @@ void f(int* a) {
 }
 """
 
+  vercors should verify using silicon in "Labeled extracted while loop with an invariant" c
+"""
+//@ ensures \result == 4;
+int f() {
+  int x = 0;
+  /*@ extract loop_invariant 0 <= x && x <= 4; @*/
+  outer: while (x < 4) {
+    x = x + 1;
+  }
+  return x;
+}
+"""
+
+  vercors should verify using silicon in "Labeled while loop with an invariant after the label" c
+"""
+//@ ensures \result == 4;
+int f() {
+  int x = 0;
+  outer:
+  /*@ loop_invariant 0 <= x && x <= 4; @*/
+  while (x < 4) {
+    x = x + 1;
+  }
+  return x;
+}
+"""
+
+  vercors should verify using silicon in "Labeled while loop with an invariant before the label" c
+"""
+//@ ensures \result == 4;
+int f() {
+  int x = 0;
+  /*@ loop_invariant 0 <= x && x <= 4; @*/
+  outer: while (x < 4) {
+    x = x + 1;
+  }
+  return x;
+}
+"""
+
+  vercors should verify using silicon in "Labeled while loop with split invariants" c
+"""
+//@ ensures \result == 4;
+int f() {
+  int x = 0;
+  /*@ loop_invariant 0 <= x; @*/
+  outer:
+  /*@ loop_invariant x <= 4; @*/
+  inner: while (x < 4) {
+    x = x + 1;
+  }
+  return x;
+}
+"""
+
+  vercors should fail withCode "notMaintained:false" using silicon in "Labeled while loop with an invalid preceding invariant" c
+"""
+void f() {
+  int x = 0;
+  /*@ loop_invariant x == 0; @*/
+  outer: while (x < 4) {
+    x = x + 1;
+  }
+}
+"""
+
+  vercors should verify using silicon flag "--no-smoke-checks" in "Labeled extracted while loop without smoke checks" c
+"""
+//@ ensures \result == 4;
+int f() {
+  int x = 0;
+  /*@ extract loop_invariant 0 <= x && x <= 4; @*/
+  outer: while (x < 4) {
+    x = x + 1;
+  }
+  return x;
+}
+"""
+
+  vercors should error withCode "parseError" in "Labeled non-loop after extract with an invariant" c
+"""
+void f() {
+  int x;
+  /*@ extract loop_invariant true; @*/
+  outer: x = 1;
+}
+"""
+
   vercors should error withCode "parseError" in "Contract clauses after extract before something that is not a loop" c
 """
 void f(int* a) {
@@ -202,4 +290,5 @@ void f(int* a) {
   }
 }
 """
+
 }

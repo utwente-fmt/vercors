@@ -319,6 +319,14 @@ case class DetectDeadCode[Pre <: Generation](doCheck: Boolean = true)
           )))
 
         // Copied from EncodeExtract such that we can do the pattern match below too
+        case extract @ Extract(label: Label[Pre], _) =>
+          dispatch(
+            label.copy(stat =
+              extract.copy(contractedStatement = label.stat)(extract.blame)(
+                extract.o
+              )
+            )(label.o)
+          )
         case extract @ Extract(scope @ Scope(_, Block(Seq(body))), _) =>
           dispatch(
             scope.copy(body =
