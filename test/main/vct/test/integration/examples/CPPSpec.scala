@@ -11,6 +11,20 @@ void check(bool b);
 
 void f(int* p) {
   check(p != nullptr);
+  // int was taken to be unsigned, and negating it looped forever
+  vercors should verify using silicon in "Negation of an int" cpp
+"""
+//@ requires -100 < b && b < 100;
+//@ ensures \result == -b;
+int f(int b) {
+  return -b;
+}
+"""
+
+  vercors should verify using silicon in "Negation of an unsigned int" cpp
+"""
+unsigned int g(unsigned int b) {
+  return -b;
 }
 """
 
