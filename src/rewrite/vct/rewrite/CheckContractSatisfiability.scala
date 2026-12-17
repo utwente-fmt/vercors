@@ -167,45 +167,32 @@ case class CheckContractSatisfiability[Pre <: Generation](
         expectedErrors.top += err
         variables.scope {
           localHeapVariables.scope {
-            globalDeclarations.declare(procedure(
-              blame = PanicBlame(
-                "The postcondition of a method checking post-sat is empty"
-              ),
-              contractBlame = UnsafeDontCare.Satisfiability(
-                "the precondition of a check-post-sat method is only there to check it."
-              ),
-              // Like checkSatisfiability: if the precondition is not
-              // well-formed, the procedure stops before the assert. That must
-              // not count as "assert passed", so it trips the expected error.
-              requires = UnitAccountedPredicate(
-                wellFormednessBlame.having(NotWellFormedIgnoreCheckSat(err)) {
-                  dispatch(precond)
-                }
-              ),
-              typeArgs = variables.dispatch(ts.keys),
-              args = variables
-                .dispatch(in.keys ++ inForOut.keys.map(_._1).toSeq),
-              body = Some(Scope[Post](
-                Nil,
-                Block(Seq(
-                  Exhale(
-                    wellFormednessBlame
-                      .having(NotWellFormedIgnoreCheckSat(err)) {
-                        dispatch(precond)
-                      }
-                  )(PanicBlame(
-                    "Exhaling just inhaled precondition should not fail"
-                  )),
-                  Inhale(
-                    wellFormednessBlame
-                      .having(NotWellFormedIgnoreCheckSat(err)) {
-                        dispatch(extracted)
-                      }
+            globalDeclarations.declare(
+              wellFormednessBlame.having(NotWellFormedIgnoreCheckSat(err)) {
+                procedure(
+                  blame = PanicBlame(
+                    "The postcondition of a method checking post-sat is empty"
                   ),
-                  Assert(ff)(onlyAssertBlame),
-                )),
-              )),
-            ))
+                  contractBlame = UnsafeDontCare.Satisfiability(
+                    "the precondition of a check-post-sat method is only there to check it."
+                  ),
+                  requires = UnitAccountedPredicate(dispatch(precond)),
+                  typeArgs = variables.dispatch(ts.keys),
+                  args = variables
+                    .dispatch(in.keys ++ inForOut.keys.map(_._1).toSeq),
+                  body = Some(Scope[Post](
+                    Nil,
+                    Block(Seq(
+                      Exhale(dispatch(precond))(PanicBlame(
+                        "Exhaling just inhaled precondition should not fail"
+                      )),
+                      Inhale(dispatch(extracted)),
+                      Assert(ff)(onlyAssertBlame),
+                    )),
+                  )),
+                )
+              }
+            )
           }
         }
     }
