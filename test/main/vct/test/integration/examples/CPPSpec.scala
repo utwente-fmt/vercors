@@ -282,6 +282,23 @@ void f(/*@ unique<1> @*/ int* x, /*@ unique<2> @*/ int* y) {
 }
 """
 
+  // int was taken to be unsigned, and negation then looped forever
+  vercors should verify using silicon in "Negation of an int" cpp
+"""
+//@ requires -100 < b && b < 100;
+//@ ensures \result == -b;
+int f(int b) {
+  return -b;
+}
+"""
+
+  vercors should verify using silicon in "Negation of an unsigned int" cpp
+"""
+unsigned int g(unsigned int b) {
+  return -b;
+}
+"""
+
   vercors should fail withCode "memberFunctionOnNull" using silicon in "Calling a member function on a possibly null pointer" cpp
 """
 struct Counter {
