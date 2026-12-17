@@ -229,6 +229,45 @@ abstract class ToCol[G](
     throw ParseError(origin(tree), message)
   }
 
+  /** `/*@ extract [decreases ...;] loop_invariant ...; @*/ for (...)`: the
+    * contract clauses after extract belong to the loop that follows, together
+    * with a contract that the loop may have itself.
+    */
+  def addLoopContract[G1](
+      tree: ParserRuleContext,
+      stat: Statement[G1],
+      extra: LoopContract[G1],
+  ): Statement[G1] = {
+    def merge(existing: LoopContract[G1]): LoopContract[G1] =
+      (existing, extra) match {
+        case (LoopInvariant(BooleanValue(true), None), _) => extra
+        case (LoopInvariant(a, da), e @ LoopInvariant(b, db)) =>
+          if (da.isDefined && db.isDefined)
+            fail(tree, "This loop has two decreases clauses.")
+          LoopInvariant(Star(b, a)(e.o), db.orElse(da))(e.blame)(e.o)
+        case _ =>
+          fail(
+            tree,
+            "The contract after extract cannot be combined with the contract of this loop.",
+          )
+      }
+    def attach(s: Statement[G1]): Option[Statement[G1]] =
+      s match {
+        case l: Loop[G1] => Some(l.copy(contract = merge(l.contract))(l.o))
+        case sc @ Scope(locals, body) =>
+          attach(body).map(Scope(locals, _)(sc.o))
+        case b @ Block(stats) if stats.nonEmpty =>
+          attach(stats.last).map(last => Block(stats.init :+ last)(b.o))
+        case c @ CPPLifetimeScope(body) =>
+          attach(body).map(CPPLifetimeScope(_)(c.o))
+        case _ => None
+      }
+    attach(stat).getOrElse(fail(
+      tree,
+      "Contract clauses after extract are only allowed before a loop.",
+    ))
+  }
+
   /** Print notice and exit, because a rule is unimplemented in the conversion
     * to COL. Named after the scala "unimplemented" method, [[???]]
     */

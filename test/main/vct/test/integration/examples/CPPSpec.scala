@@ -3,6 +3,23 @@ package vct.test.integration.examples
 import vct.test.integration.helper.VercorsSpec
 
 class CPPSpec extends VercorsSpec {
+  // Contract clauses after extract belong to the loop that follows
+  vercors should verify using silicon in "Extract with the loop invariant in the same comment" cpp
+"""
+//@ context a != nullptr ** \pointer_length(a) == 1 ** Perm(a[0], write);
+//@ requires a[0] == 0;
+//@ ensures a[0] == 4;
+void f(int* a) {
+  /*@ extract
+    loop_invariant 0 <= j && j <= 4;
+    loop_invariant a != nullptr ** \pointer_length(a) == 1 ** Perm(a[0], write);
+    loop_invariant a[0] == j; @*/
+  for (int j = 0; j < 4; j++) {
+    a[0] = a[0] + 1;
+  }
+}
+"""
+
   vercors should verify using silicon example "concepts/cpp/Arrays.cpp"
   vercors should verify using silicon example "concepts/cpp/Conditionals.cpp"
   vercors should verify using silicon example "concepts/cpp/Loops.cpp"

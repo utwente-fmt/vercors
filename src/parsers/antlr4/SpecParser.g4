@@ -463,6 +463,7 @@ valEmbedStatementBlock
  | startSpec 'frame' valContractClause* '{' endSpec langStatement* startSpec '}' endSpec
  | startSpec 'extract' valDecreases? 'frame' valContractClause* '{' endSpec langStatement* startSpec '}' endSpec
  | startSpec 'extract' valDecreases? 'frame' endSpec valEmbedContract? startSpec '{' endSpec langStatement* startSpec '}' endSpec
+ | startSpec 'extract' valDecreases? valContractClause+ endSpec langStatement
  ;
 
 valEmbedWith: startSpec valWith? endSpec | {specLevel>0}? valWith;

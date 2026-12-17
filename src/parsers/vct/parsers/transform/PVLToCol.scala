@@ -1320,6 +1320,22 @@ case class PVLToCol[G](
           ),
           decreases.map(convert(_)),
         )(blame(block))
+      // An embedded contract after extract frame is not available in PVL
+      case ValEmbedStatementBlock5(_, _, _, _, _, _, _, _, _, _, _, _, _) =>
+        ??(block)
+      case ValEmbedStatementBlock6(_, _, decreases, clauses, _, stat) =>
+        Extract(
+          withContract(
+            clauses,
+            contract =>
+              addLoopContract(
+                block,
+                convert(stat),
+                contract.consumeLoopContract(block),
+              ),
+          ),
+          decreases.map(convert(_)),
+        )(blame(block))
     }
 
   def convert(implicit stat: ValStatementContext): Statement[G] =

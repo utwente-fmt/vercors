@@ -3,6 +3,63 @@ package vct.test.integration.examples
 import vct.test.integration.helper.VercorsSpec
 
 class CSpec extends VercorsSpec {
+  // Contract clauses after extract belong to the loop that follows
+  vercors should verify using silicon in "Extract with the loop invariant in the same comment" c
+"""
+//@ context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+//@ requires a[0] == 0;
+//@ ensures a[0] == 4;
+void f(int* a) {
+  /*@ extract
+    loop_invariant 0 <= j && j <= 4;
+    loop_invariant a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+    loop_invariant a[0] == j; @*/
+  for (int j = 0; j < 4; j++) {
+    a[0] = a[0] + 1;
+  }
+}
+"""
+
+  vercors should verify using silicon in "Extract with decreases, and the loop contract in a separate comment" c
+"""
+//@ context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+//@ requires a[0] == 0;
+//@ ensures a[0] == 4;
+void f(int* a) {
+  /*@ extract decreases 4 - j;
+    loop_invariant a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write); @*/
+  /*@ loop_invariant 0 <= j && j <= 4;
+      loop_invariant a[0] == j; @*/
+  for (int j = 0; j < 4; j++) {
+    a[0] = a[0] + 1;
+  }
+}
+"""
+
+  vercors should error withCode "parseError" in "Contract clauses after extract before something that is not a loop" c
+"""
+void f(int* a) {
+  /*@ extract loop_invariant true; @*/
+  int x = 1;
+}
+"""
+
+  // An extracted part only knows its own contract; \old used to crash
+  vercors should error withCode "extractUsesOld" in "Extracted loop invariant with old" c
+"""
+//@ context a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+//@ ensures a[0] == \old(a[0]) + 4;
+void f(int* a) {
+  /*@ extract
+    loop_invariant 0 <= j && j <= 4;
+    loop_invariant a != NULL ** \pointer_length(a) == 1 ** Perm(a[0], write);
+    loop_invariant a[0] == \old(a[0]) + j; @*/
+  for (int j = 0; j < 4; j++) {
+    a[0] = a[0] + 1;
+  }
+}
+"""
+
   // An extracted loop only knows its loop invariant. The smoke check used to
   // crash on its (then unsatisfiable) postcondition.
   vercors should fail withCode "ptrNull,extractPostUnsatisfiable" using silicon in "Extracted loop without the facts it needs" c
