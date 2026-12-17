@@ -1886,13 +1886,7 @@ case class JavaToCol[G](
       case ValEmbedStatementBlock0(_, stats, _) => Block(stats.map(convert(_)))
       case ValEmbedStatementBlock1(stats) => Block(stats.map(convert(_)))
       // Contract clauses after extract belong to the loop that follows
-      case ValEmbedStatementBlock2(
-            _,
-            ValExtractPrefix0(_, decreases),
-            clauses,
-            _,
-            stat,
-          ) =>
+      case ValEmbedStatementBlock2(_, extract, clauses, _, stat) =>
         val extracted =
           if (clauses.isEmpty)
             convert(stat)
@@ -1906,7 +1900,7 @@ case class JavaToCol[G](
                   contract.consumeLoopContract(block),
                 ),
             )
-        Extract(extracted, decreases.map(convert(_)))(blame(block))
+        convert(extract, extracted)
       case ValEmbedStatementBlock3(
             _,
             extract,
@@ -1936,8 +1930,7 @@ case class JavaToCol[G](
         )
         extract match {
           case None => framed
-          case Some(ValExtractPrefix0(_, decreases)) =>
-            Extract(framed, decreases.map(convert(_)))(blame(block))
+          case Some(prefix) => convert(prefix, framed)
         }
     }
 
@@ -2001,8 +1994,7 @@ case class JavaToCol[G](
           convert(body),
         )(blame(stat))
       case ValCommit(_, obj, _) => Commit(convert(obj))(blame(stat))
-      case ValExtract(extract, decreases, body) =>
-        Extract(convert(body), decreases.map(convert(_)))(blame(stat))
+      case ValExtract(extract, body) => convert(extract, convert(body))
       case ValFrame(_, clauses, body) =>
         withContract(
           clauses,
@@ -2014,6 +2006,17 @@ case class JavaToCol[G](
             )(blame(stat))
           },
         )
+    }
+
+  def convert(
+      implicit extract: ValExtractPrefixContext,
+      extractedStatement: Statement[G],
+  ): Extract[G] =
+    extract match {
+      case ValExtractPrefix0(_, _, decreases, _) =>
+        Extract(extractedStatement, Some(convert(decreases)))(blame(extract))
+      case ValExtractPrefix1(_) =>
+        Extract(extractedStatement, None)(blame(extract))
     }
 
   def convert(implicit block: ValBlockContext): Seq[Statement[G]] =

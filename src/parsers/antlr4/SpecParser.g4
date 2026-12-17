@@ -92,7 +92,7 @@ valStatement
  | 'action' '(' langExpr ',' langExpr ',' langExpr ',' langExpr ')' valActionImpl # valActionModel
  | 'atomic' '(' langId ')' langStatement # valAtomic
  | 'commit' langExpr ';' # valCommit
- | 'extract' valDecreases? langStatement # valExtract
+ | valExtractPrefix langStatement # valExtract
  | 'frame' valContractClause* langStatement # valFrame
  ;
 
@@ -463,7 +463,8 @@ valEmbedStatementBlock
  | startSpec valExtractPrefix? 'frame' valContractClause* valFrameStart langStatement* startSpec '}' endSpec
  ;
 
-valExtractPrefix: 'extract' valDecreases?;
+valExtractPrefix: 'extract' '<' valDecreases '>'
+                | 'extract';
 
 // The contract of a frame can also be in separate comments before its `{`
 valFrameStart

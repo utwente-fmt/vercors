@@ -20,7 +20,7 @@ class KnowledgeFraming {
   //@ ensures \result == 12;
   int terminating() {
     int x = 2;
-    /*@ extract decreases
+    /*@ extract<decreases>
       loop_invariant 0 <= i && i <= 10;
       loop_invariant x == 2 + i;
       decreases 10 - i; @*/
