@@ -3,6 +3,17 @@ package vct.test.integration.examples
 import vct.test.integration.helper.VercorsSpec
 
 class CPPSpec extends VercorsSpec {
+  // A failing precondition that is just a boolean parameter used to crash VerCors
+  vercors should fail withCode "preFailed:false" using silicon in "Failing precondition that is a boolean parameter" cpp
+"""
+//@ requires b;
+void check(bool b);
+
+void f(int* p) {
+  check(p != nullptr);
+}
+"""
+
   vercors should verify using silicon example "concepts/cpp/Arrays.cpp"
   vercors should verify using silicon example "concepts/cpp/Conditionals.cpp"
   vercors should verify using silicon example "concepts/cpp/Loops.cpp"
