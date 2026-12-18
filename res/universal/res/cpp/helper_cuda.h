@@ -15,4 +15,7 @@ void __vercors_check_cuda(int status);
 // device in VerCors.
 //@ ensures \result == 0;
 int findCudaDevice(int argc, const char **argv);
+
+// Whether the device has at least the given compute capability (unknown)
+bool checkCudaCapabilities(int major_version, int minor_version);
 #endif

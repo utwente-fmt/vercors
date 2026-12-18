@@ -41,6 +41,9 @@
 #define atomicOr(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] | (val))
 #define atomicXor(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] ^ (val))
 
+// The version of the CUDA runtime that VerCors models (12.4)
+#define CUDART_VERSION 12040
+
 #define cudaError_t int
 #define cudaSuccess 0
 // Some error codes, with their values in CUDA. VerCors does not model when
@@ -71,6 +74,14 @@ cudaError_t cudaFree(void* devPtr);
 cudaError_t cudaMallocHost(void** ptr, size_t size, unsigned int flags = 0);
 cudaError_t cudaHostAlloc(void** ptr, size_t size, unsigned int flags);
 cudaError_t cudaFreeHost(void* ptr);
+
+// Mapped (zero-copy) host memory: there is one heap in VerCors, so the device
+// pointer of host memory is the host pointer itself.
+#define cudaDeviceMapHost 8
+#define cudaHostRegisterDefault 0
+#define cudaHostRegisterMapped 2
+cudaError_t cudaSetDeviceFlags(unsigned int flags);
+cudaError_t cudaHostGetDevicePointer(void** pDevice, void* pHost, unsigned int flags);
 
 // cudaMemcpy(dst, src, n * sizeof(T), kind) copies n elements of T, see __vercors_cuda_memcpy.
 cudaError_t cudaMemcpy(void* dst, void* src, size_t count, int kind);

@@ -1594,6 +1594,23 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             Seq(ptr, bytes, _*),
           ) =>
         return cudaMalloc(inv, ptr, bytes)
+      // Mapped host memory: one heap, so the device pointer is the host
+      // pointer
+      case (
+            CPPLocal("cudaHostGetDevicePointer", Seq()),
+            Seq(pDevice, pHost, _),
+          ) =>
+        val target =
+          stripCasts(pDevice) match {
+            case AddrOf(target) => target
+            case _ => throw CudaUnsupportedRuntimeCall(inv)
+          }
+        return With(
+          Assign(rw.dispatch(target), rw.dispatch(stripCasts(pHost)))(
+            AssignLocalOk
+          ),
+          cudaStatus(),
+        )
       case (CPPLocal("cudaFreeHost", Seq()), Seq(ptr)) =>
         return With(
           Eval(FreePointer[Post](rw.dispatch(stripCasts(ptr)))(inv.blame)),
@@ -3627,6 +3644,17 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val allocated = mutable.Set[CPPNameTarget[Pre]]()
     func.body.foreach {
       case CPPInvocation(CPPLocal("cudaMalloc", _), Seq(p, _), _, _) =>
+        stripCasts(p) match {
+          case AddrOf(l: CPPLocal[Pre]) => l.ref.foreach(allocated += _)
+          case _ =>
+        }
+      // The device pointer of mapped host memory may be used by kernels
+      case CPPInvocation(
+            CPPLocal("cudaHostGetDevicePointer", _),
+            Seq(p, _, _),
+            _,
+            _,
+          ) =>
         stripCasts(p) match {
           case AddrOf(l: CPPLocal[Pre]) => l.ref.foreach(allocated += _)
           case _ =>

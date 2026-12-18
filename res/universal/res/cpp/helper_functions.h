@@ -13,6 +13,8 @@
 bool checkCmdLineFlag(const int argc, const char **argv, const char *string_ref);
 int getCmdLineArgumentInt(const int argc, const char **argv, const char *string_ref);
 float getCmdLineArgumentFloat(const int argc, const char **argv, const char *string_ref);
+//@ context string_retval != NULL ** \pointer_length(string_retval) >= 1 ** Perm(string_retval[0], write);
+bool getCmdLineArgumentString(const int argc, const char **argv, const char *string_ref, char **string_retval);
 
 // Timers (helper_timer.h) measure time, which is not modelled: the timer is
 // an opaque handle and its value is unknown.

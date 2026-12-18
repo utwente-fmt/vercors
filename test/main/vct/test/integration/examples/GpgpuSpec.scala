@@ -1052,6 +1052,37 @@ __device__ void inc(int* p) {
   // first, non-atomic read in cas_atomic)
   vercors should fail withCode "ptrPerm" using silicon example "concepts/cuda-samples/simpleAtomicIntrinsics.cu"
   vercors should verify using silicon example "concepts/cuda-samples/asyncAPI.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/simpleZeroCopy.cu"
+
+  // Mapped host memory: the device pointer is the host pointer (one heap),
+  // and a kernel may use it
+  vercors should verify using silicon in "Kernel on mapped host memory" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == 1;
+@*/
+__global__ void one(int *a) {
+  a[threadIdx.x] = 1;
+}
+
+int main() {
+  int *h;
+  int *d;
+  cudaHostAlloc((void **)&h, 32 * sizeof(int), cudaHostAllocMapped);
+  cudaHostGetDevicePointer((void **)&d, (void *)h, 0);
+  one<<<1, 32>>>(d);
+  cudaDeviceSynchronize();
+  //@ assert h[5] == 1;
+  cudaFreeHost(h);
+  return 0;
+}
+"""
   // The NULL check after checkCudaErrors(cudaMallocHost(...)) is dead
   vercors should verify using silicon flag "--no-dead-code-check" example "concepts/cuda-samples/matrixMul.cu"
 
