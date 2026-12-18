@@ -35,6 +35,8 @@ __global__ void vectorAdd(/*@unique<1>*/ const float *A, /*@unique<2>*/ const fl
   }
 }
 
+// The CUDA calls are not checked: main is verified assuming that they succeed
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
 int main() {
   float *h_A = (float *)malloc(N * sizeof(float));
   float *h_B = (float *)malloc(N * sizeof(float));

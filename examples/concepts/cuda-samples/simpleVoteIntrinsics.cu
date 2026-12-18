@@ -280,6 +280,8 @@ int checkResultsVoteAnyKernel3(bool *hinfo, int size)
     return error_count;
 }
 
+// The CUDA calls are not checked: main is verified assuming that they succeed
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
 // argv holds argc arguments
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));

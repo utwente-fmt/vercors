@@ -24,6 +24,8 @@ __global__ void vecAdd(/*@unique<1>*/ float* a, /*@unique<2>*/ float* b, /*@uniq
   }
 }
 
+// The CUDA calls are not checked: main is verified assuming that they succeed
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
 int main() {
   int n = 128;
   float* h_a = (float*) malloc(n * sizeof(float));

@@ -50,6 +50,8 @@ __global__ void jacobi(/*@unique<1>*/ const float *in, /*@unique<2>*/ float *out
   }
 }
 
+// The CUDA calls are not checked: main is verified assuming that they succeed
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
 int main() {
   float *h_in = (float *)malloc(N * N * sizeof(float));
   float *h_out = (float *)malloc(N * N * sizeof(float));

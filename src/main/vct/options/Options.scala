@@ -375,6 +375,18 @@ case object Options {
       ).text(
         "Replace bitwise operations (&, |, ^, <<, >>, ~) with opaque functions"
       ),
+      opt[String]("cuda-compute-capability").valueName("<major>.<minor>")
+        .action((cc, c) =>
+          c.copy(cudaComputeCapability = Some(cc.split('.') match {
+            case Array(major, minor) => (major.toInt, minor.toInt)
+            case _ =>
+              throw new IllegalArgumentException(
+                s"Expected a compute capability such as 8.6, but got $cc"
+              )
+          }))
+        ).text(
+          "The CUDA compute capability of the device (e.g. 8.6), for the limits of kernel launches (threads per block, grid size, shared memory). Without it, the limits that hold for every supported compute capability are used"
+        ),
       opt[Unit]("check-integer-bounds")
         .action((_, c) => c.copy(checkIntegerBounds = true)).text(
           "Check for integer bounds, currently only C is supported. Make sure to set the target so that sizes are known"
@@ -579,6 +591,7 @@ case class Options(
     targetString: Option[String] = None,
     opaqueBitwiseOperators: Boolean = false,
     checkIntegerBounds: Boolean = false,
+    cudaComputeCapability: Option[(Int, Int)] = None,
     smokeCheckContract: Boolean = true,
     detectDeadCode: Boolean = true,
     smokeCheckLoopInv: Boolean = true,

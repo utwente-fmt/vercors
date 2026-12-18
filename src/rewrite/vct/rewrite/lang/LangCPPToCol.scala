@@ -30,6 +30,10 @@ import vct.rewrite.lang.LangSpecificToCol.NotAValue
 import scala.collection.mutable
 
 case object LangCPPToCol {
+  // A branch of the model of the CUDA runtime (a call that may fail). It is
+  // not user code, so DetectDeadCode does not check it.
+  val CudaRuntimeLabel: LabelContext = LabelContext("cuda runtime")
+  def cudaRuntimeBranch(o: Origin): Origin = o.withContent(CudaRuntimeLabel)
   private case class CudaKernelBlame(
       kernel: CPPCudaKernel[_],
       callable: Blame[CallableFailure],
@@ -69,6 +73,17 @@ case object LangCPPToCol {
     override def text: String =
       dim.o.messageInContext(
         "`kernel_dim` can only be used in the contract of a GPU kernel."
+      )
+  }
+
+  case class CudaMappedMemoryBeforeSync(access: Node[_], launch: Node[_])
+      extends UserError {
+    override def code: String = "mappedMemoryBeforeSync"
+    override def text: String =
+      Message.messagesInContext(
+        access.o -> "The host accesses mapped memory here, ...",
+        launch.o ->
+          "... while this kernel may still run: a launch is asynchronous. Call cudaDeviceSynchronize (or another synchronising call, such as cudaMemcpy) in between.",
       )
   }
 
@@ -171,6 +186,15 @@ case object LangCPPToCol {
       extends Blame[ArraySizeError] {
     override def blame(error: ArraySizeError): Unit =
       inv.blame.blame(MallocSize(inv))
+  }
+
+  case class CudaRuntimeHelperMissing(n: Node[_], name: String)
+      extends UserError {
+    override def code: String = "cudaRuntimeHelperMissing"
+    override def text: String =
+      n.o.messageInContext(
+        s"This needs `$name` from cuda_runtime.h; include <cuda_runtime.h>."
+      )
   }
 
   case class CudaUnsupportedRuntimeCall(inv: CPPInvocation[_])
@@ -900,6 +924,37 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   // Element-wise cudaMemcpy helpers from cuda_runtime.h, by element type
   private val cudaMemcpyHelpers
       : mutable.Map[Type[Pre], (CPPGlobalDeclaration[Pre], Int)] = mutable.Map()
+  // The status of runtime calls that may fail (__vercors_cuda_alloc_status
+  // etc.) from cuda_runtime.h, by name
+  private val cudaStatusHelpers
+      : mutable.Map[String, (CPPGlobalDeclaration[Pre], Int)] = mutable.Map()
+  // The (sticky) error of the CUDA runtime, as a ghost local of the host
+  // function being rewritten: a failed kernel launch sets it, cudaGetLastError
+  // returns and resets it, cudaDeviceSynchronize, cudaPeekAtLastError and
+  // cudaMemcpy return it.
+  // A C int of the runtime model (32 bits, signed, as int on the targets of
+  // nvcc), so that --check-integer-bounds knows its size
+  private def cudaInt(): TCInt[Post] = {
+    val t = TCInt[Post]()
+    t.storedBits = TypeSize.Exact(32)
+    t.signed = true
+    t
+  }
+  private val cudaErrorVar: ScopedStack[Variable[Post]] = ScopedStack()
+  // The size in bytes of the allocations of cudaMalloc in the host function
+  // being rewritten, by the local that holds the pointer
+  private val cudaAllocatedBytes
+      : ScopedStack[Map[CPPNameTarget[Pre], Variable[Post]]] = ScopedStack()
+  private def allocatedBytes(p: Expr[Pre]): Option[Variable[Post]] =
+    cudaAllocatedBytes.topOption.flatMap { m =>
+      stripCasts(p) match {
+        case AddrOf(l: CPPLocal[Pre]) => l.ref.flatMap(m.get)
+        case l: CPPLocal[Pre] => l.ref.flatMap(m.get)
+        case _ => None
+      }
+    }
+  private val changesCudaErrorMemo
+      : mutable.Map[CPPFunctionDefinition[Pre], Boolean] = mutable.Map()
 
   // CUDA kernels
   val cppKernelSuccessor
@@ -1137,8 +1192,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         func.specs.collectFirst { case e: CPPGpuExtractBody[Pre] =>
           throw CudaExtractBodyOnNonKernel(e)
         }
-        if (!func.specs.exists(_.isInstanceOf[CPPCudaDeviceFunction[Pre]]))
+        if (!func.specs.exists(_.isInstanceOf[CPPCudaDeviceFunction[Pre]])) {
           checkHostMemory(func)
+          checkMappedMemorySync(func)
+        }
     }
     func.drop()
     val info = CPP.getDeclaratorInfo(func.declarator)
@@ -1242,7 +1299,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 args = rewrittenParams,
                 outArgs = Nil,
                 typeArgs = Nil,
-                body = Some(rw.dispatch(func.body)),
+                body = Some(withCudaError(func, info.name == "main") {
+                  rw.dispatch(func.body)
+                }),
                 contract = rewrittenContract,
                 inline = func.specs.exists(_.isInstanceOf[CPPInline[Pre]]),
                 pure = func.specs.exists(_.isInstanceOf[CPPPure[Pre]]),
@@ -1298,6 +1357,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               ).collect { case TPointer(elem, _) => elem }.foreach { elem =>
                 cudaMemcpyHelpers(CPP.unwrappedType(elem)) = (decl, idx)
               }
+            if (
+              info.name.startsWith("__vercors_cuda_") &&
+              (info.name.endsWith("_status") ||
+                info.name == "__vercors_cuda_reserve" ||
+                info.name == "__vercors_cuda_release")
+            )
+              cudaStatusHelpers(info.name) = (decl, idx)
             cppFunctionDeclSuccessor((decl, idx)) = rw.globalDeclarations
               .declare(
                 new Procedure[Post](
@@ -1605,11 +1671,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             case AddrOf(target) => target
             case _ => throw CudaUnsupportedRuntimeCall(inv)
           }
-        return With(
+        return cudaMayFail(
+          inv,
+          "__vercors_cuda_mapped_status",
           Assign(rw.dispatch(target), rw.dispatch(stripCasts(pHost)))(
             AssignLocalOk
           ),
-          cudaStatus(),
         )
       case (CPPLocal("cudaFreeHost", Seq()), Seq(ptr)) =>
         return With(
@@ -1619,16 +1686,55 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       // memset on the host is modelled as cudaMemset (one heap); its result
       // (the pointer) is not modelled, so it can only be used as a statement
       case (CPPLocal("memset", Seq()), Seq(ptr, value, bytes)) =>
-        return cudaMemset(inv, ptr, value, bytes)
+        return cudaMemset(inv, ptr, value, bytes, mayFail = false)
       case (CPPLocal("cudaMemset", Seq()), Seq(ptr, value, bytes)) =>
-        return cudaMemset(inv, ptr, value, bytes)
+        return cudaMemset(inv, ptr, value, bytes, mayFail = true)
       case (CPPLocal("cudaFree", Seq()), Seq(ptr)) =>
+        // The bytes of the freed block become cuda_device_memory again (when
+        // cudaMalloc allocated it in this function)
+        val p = stripCasts(ptr)
+        val release: (Seq[Statement[Post]], Seq[Statement[Post]]) =
+          allocatedBytes(p) match {
+            case Some(v) =>
+              (
+                Nil,
+                Seq(Eval(cudaGhostCall(
+                  inv,
+                  "__vercors_cuda_release",
+                  Seq(v.get),
+                  inv.blame,
+                ))),
+              )
+            case None => (Nil, Nil)
+          }
         return With(
-          Eval(FreePointer[Post](rw.dispatch(stripCasts(ptr)))(inv.blame)),
+          Block(
+            release._1 ++
+              Seq(Eval(FreePointer[Post](rw.dispatch(p))(inv.blame))) ++
+              release._2
+          ),
           cudaStatus(),
         )
       case (CPPLocal("cudaMemcpy", Seq()), Seq(dst, src, bytes, kind)) =>
         return cudaMemcpy(inv, dst, src, bytes, kind)
+      // The sticky error, see cudaErrorVar
+      case (CPPLocal("cudaGetLastError", Seq()), Seq())
+          if cudaErrorVar.nonEmpty =>
+        val err = cudaErrorVar.top
+        val r = new Variable[Post](cudaInt())(o.where(name = "error"))
+        return With(
+          Block(Seq(
+            LocalDecl(r),
+            assignLocal(r.get, err.get),
+            assignLocal(err.get, c_const[Post](0)),
+          )),
+          r.get,
+        )
+      case (
+            CPPLocal("cudaPeekAtLastError" | "cudaDeviceSynchronize", Seq()),
+            Seq(),
+          ) if cudaErrorVar.nonEmpty =>
+        return cudaErrorVar.top.get
       case _ =>
     }
     inv.ref.get match {
@@ -1661,21 +1767,34 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         // Parameters that the call leaves out get their default argument
         val params = CPP.paramsFromDeclarator(ref.decl.declarator)
         val allArgs = args ++ params.drop(args.size).flatMap(_.default)
-        withVarargs(ref, allArgs) { dispatchedArgs =>
-          ProcedureInvocation[Post](
-            cppFunctionSuccessor.ref(ref.decl),
-            thisArg ++ dispatchedArgs,
-            Nil,
-            Nil,
-            givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
-            yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
-          )(
-            if (thisArg.isEmpty)
-              inv.blame
-            else
-              MemberCallBlame(inv, inv.blame)
+        val call =
+          withVarargs(ref, allArgs) { dispatchedArgs =>
+            ProcedureInvocation[Post](
+              cppFunctionSuccessor.ref(ref.decl),
+              thisArg ++ dispatchedArgs,
+              Nil,
+              Nil,
+              givenMap.map { case (Ref(v), e) => (rw.succ(v), rw.dispatch(e)) },
+              yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
+            )(
+              if (thisArg.isEmpty)
+                inv.blame
+              else
+                MemberCallBlame(inv, inv.blame)
+            )
+          }
+        // A function that launches kernels (or reads the error) may leave
+        // another error behind
+        if (cudaErrorVar.nonEmpty && changesCudaError(ref.decl))
+          Then(
+            call,
+            assignLocal(
+              cudaErrorVar.top.get,
+              cudaHelperCall(inv, "__vercors_cuda_launch_status"),
+            ),
           )
-        }
+        else
+          call
       case RefCPPLambdaDefinition(_) => ???
       case e: RefCPPGlobalDeclaration[Pre] => globalInvocation(e, inv)
       case RefSYCLConstructorDefinition(typ) =>
@@ -3368,8 +3487,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case _ => orElse
     }
 
-  /** `cudaMalloc(&p, n * sizeof(T))` allocates n elements of T in p. Decision:
-    * cudaMalloc does not fail, and host and device memory are one heap.
+  /** `cudaMalloc(&p, n * sizeof(T))` allocates n elements of T in p, when it
+    * succeeds (see cudaMayFail). Decision: host and device memory are one heap.
     */
   private def cudaMalloc(
       inv: CPPInvocation[Pre],
@@ -3384,15 +3503,215 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
     val element = pointerElement(target, throw CudaUnsupportedRuntimeCall(inv))
     val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
-    With(
-      Assign(
-        rw.dispatch(target),
-        NewNonNullPointer[Post](rw.dispatch(element), n, None)(CPPMallocFailed(
-          inv
-        )),
-      )(AssignLocalOk),
-      cudaStatus(),
+    val allocate = Block[Post](
+      Seq(
+        Assign(
+          rw.dispatch(target),
+          NewNonNullPointer[Post](rw.dispatch(element), n, None)(
+            CPPMallocFailed(inv)
+          ),
+        )(AssignLocalOk)
+      ) ++ allocatedBytes(ptr).map(v => assignLocal(v.get, rw.dispatch(bytes)))
     )
+    // With `given {reserved = true}`, the allocation takes its bytes from
+    // cuda_device_memory and does not fail
+    if (inv.givenArgs.nonEmpty)
+      With(
+        Block(Seq(
+          Eval(cudaGhostCall(
+            inv,
+            "__vercors_cuda_reserve",
+            Seq(rw.dispatch(bytes)),
+            inv.blame,
+          )),
+          allocate,
+        )),
+        c_const[Post](0),
+      )
+    else
+      cudaMayFail(inv, "__vercors_cuda_alloc_status", allocate)
+  }
+
+  private def cudaGhostCall(
+      inv: Node[Pre],
+      helperName: String,
+      args: Seq[Expr[Post]],
+      blame: Blame[InvocationFailure],
+  )(implicit o: Origin): Expr[Post] = {
+    val helper = cudaStatusHelpers
+      .getOrElse(helperName, throw CudaRuntimeHelperMissing(inv, helperName))
+    ProcedureInvocation[Post](
+      cppFunctionDeclSuccessor.ref(helper),
+      args,
+      Nil,
+      Nil,
+      Nil,
+      Nil,
+    )(blame)
+  }
+
+  /** A call of the runtime that may fail. Decision: the status is unknown
+    * (`__vercors_cuda_<what>_status` from cuda_runtime.h, which is cudaSuccess
+    * under the matching `cuda_assume_...()`), and the effect only happens when
+    * the status is cudaSuccess. So a program must check the status before it
+    * relies on the effect, or state the assumption in its contract.
+    */
+  private def cudaMayFail(
+      inv: CPPInvocation[Pre],
+      helperName: String,
+      effect: Statement[Post],
+  )(implicit o: Origin): Expr[Post] = {
+    val helper = cudaStatusHelpers
+      .getOrElse(helperName, throw CudaUnsupportedRuntimeCall(inv))
+    val status = new Variable[Post](cudaInt())(o.where(name = "status"))
+    val call =
+      ProcedureInvocation[Post](
+        cppFunctionDeclSuccessor.ref(helper),
+        Nil,
+        Nil,
+        Nil,
+        Nil,
+        Nil,
+      )(PanicBlame("The status of a runtime call has no precondition."))
+    // A copy fails with the error of an earlier kernel launch
+    val value =
+      if (helperName == "__vercors_cuda_copy_status" && cudaErrorVar.nonEmpty) {
+        val err = cudaErrorVar.top.get
+        Select[Post](err !== const[Post](0), err, call)
+      } else
+        call
+    With(
+      Block(
+        Seq(
+          LocalDecl(status),
+          assignLocal(status.get, value),
+          Branch(Seq((status.get === const[Post](0), effect)))(
+            LangCPPToCol.cudaRuntimeBranch(o)
+          ),
+        ) ++ cudaErrorVar.topOption.toSeq.map { err =>
+          // A failed call is also the last error (for cudaGetLastError)
+          Branch[Post](Seq(
+            (status.get !== const[Post](0), assignLocal(err.get, status.get))
+          ))(LangCPPToCol.cudaRuntimeBranch(o))
+        }
+      ),
+      status.get,
+    )
+  }
+
+  private def cudaHelperCall(inv: Node[Pre], helperName: String)(
+      implicit o: Origin
+  ): Expr[Post] = {
+    val helper = cudaStatusHelpers
+      .getOrElse(helperName, throw CudaRuntimeHelperMissing(inv, helperName))
+    ProcedureInvocation[Post](
+      cppFunctionDeclSuccessor.ref(helper),
+      Nil,
+      Nil,
+      Nil,
+      Nil,
+      Nil,
+    )(PanicBlame("The status of a runtime call has no precondition."))
+  }
+
+  private val cudaErrorCalls = Set(
+    "cudaGetLastError",
+    "cudaPeekAtLastError",
+    "cudaDeviceSynchronize",
+    "cudaMemcpy",
+    "cudaMemset",
+  )
+
+  /** Whether a call of func may change the sticky error: it launches a kernel
+    * or resets the error, itself or through a function it calls.
+    */
+  private def changesCudaError(func: CPPFunctionDefinition[Pre]): Boolean =
+    changesCudaErrorMemo.get(func) match {
+      case Some(b) => b
+      case None =>
+        // Recursion: assume no change while it is computed
+        changesCudaErrorMemo(func) = false
+        val b = func.body.exists {
+          case _: CPPCudaKernelLaunch[Pre] => true
+          case CPPInvocation(CPPLocal("cudaGetLastError", _), _, _, _) => true
+          case inv: CPPInvocation[Pre] =>
+            inv.ref.exists {
+              case RefCPPFunctionDefinition(f) if f != func =>
+                changesCudaError(f)
+              case _ => false
+            }
+          case _ => false
+        }
+        changesCudaErrorMemo(func) = b
+        b
+    }
+
+  /** The body of a host function with the sticky error of the runtime (see
+    * cudaErrorVar), when it uses it. It is 0 at the start of main, and unknown
+    * at the start of other functions (an error of the caller).
+    */
+  private def withCudaError(func: CPPFunctionDefinition[Pre], isMain: Boolean)(
+      body: => Statement[Post]
+  ): Statement[Post] = {
+    val uses = func.body.exists {
+      case _: CPPCudaKernelLaunch[Pre] => true
+      case CPPInvocation(CPPLocal(name, _), _, _, _)
+          if cudaErrorCalls.contains(name) =>
+        true
+      case inv: CPPInvocation[Pre] =>
+        inv.ref.exists {
+          case RefCPPFunctionDefinition(f) => changesCudaError(f)
+          case _ => false
+        }
+      case _ => false
+    }
+    // The locals that cudaMalloc allocates in this function: their size in
+    // bytes is kept in a ghost local, so that cudaFree can give it back as
+    // cuda_device_memory
+    val allocated: Seq[CPPNameTarget[Pre]] =
+      func.body.collect {
+        case CPPInvocation(CPPLocal("cudaMalloc", _), Seq(p, _), _, _) =>
+          stripCasts(p) match {
+            case AddrOf(l: CPPLocal[Pre]) => l.ref.toSeq
+            case _ => Nil
+          }
+      }.flatten.distinct
+    implicit val o: Origin = func.o
+    val sizes: Map[CPPNameTarget[Pre], Variable[Post]] =
+      if (cudaStatusHelpers.contains("__vercors_cuda_release"))
+        allocated.map(t =>
+          t -> new Variable[Post](cudaInt())(o.where(name = "allocated_bytes"))
+        ).toMap
+      else
+        Map.empty
+    if (
+      (!uses ||
+        cudaStatusHelpers.get("__vercors_cuda_launch_status").isEmpty) &&
+      sizes.isEmpty
+    )
+      return body
+    val err =
+      if (uses && cudaStatusHelpers.contains("__vercors_cuda_launch_status"))
+        Some(new Variable[Post](cudaInt())(o.where(name = "cuda_error")))
+      else
+        None
+    val init = err.toSeq.map { e =>
+      assignLocal(
+        e.get,
+        if (isMain)
+          c_const[Post](0)
+        else
+          cudaHelperCall(func, "__vercors_cuda_launch_status"),
+      )
+    }
+    val rewritten =
+      cudaAllocatedBytes.having(sizes) {
+        err match {
+          case Some(e) => cudaErrorVar.having(e) { body }
+          case None => body
+        }
+      }
+    Scope(err.toSeq ++ sizes.values, Block(init :+ rewritten))
   }
 
   /** `cudaMemcpy(dst, src, n * sizeof(T), kind)` copies n elements of T,
@@ -3417,7 +3736,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       element != withoutUnique(element) ||
       srcElement != withoutUnique(srcElement)
     )
-      return With(
+      return cudaMayFail(
+        inv,
+        "__vercors_cuda_copy_status",
         Eval(
           ProcedureInvocation[Post](
             uniqueMemcpy(
@@ -3431,11 +3752,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             Nil,
           )(inv.blame)
         ),
-        cudaStatus(),
       )
     val helper = cudaMemcpyHelpers
       .getOrElse(withoutUnique(element), throw CudaUnsupportedRuntimeCall(inv))
-    With(
+    cudaMayFail(
+      inv,
+      "__vercors_cuda_copy_status",
       Eval(
         ProcedureInvocation[Post](
           cppFunctionDeclSuccessor.ref(helper),
@@ -3446,16 +3768,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           Nil,
         )(inv.blame)
       ),
-      cudaStatus(),
     )
   }
 
   private var cudaStatusProc: Option[Procedure[Post]] = None
 
-  /** The status that a call of the CUDA runtime returns. Decision: it is
-    * unknown, as VerCors does not model errors of the device, so that the usual
-    * checks of errors are reachable (and verified). Allocations and copies
-    * themselves do succeed.
+  /** The status of a call of the CUDA runtime whose effect does not depend on
+    * it (cudaFree, cudaFreeHost, memset). Decision: it is unknown, so that the
+    * usual checks of errors are reachable (and verified). Calls that may fail
+    * use cudaMayFail instead.
     */
   private def cudaStatus()(implicit o: Origin): Expr[Post] = {
     val proc = cudaStatusProc.getOrElse {
@@ -3463,7 +3784,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         procedure[Post](
           blame = PanicBlame("The status has no body."),
           contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
-          returnType = TCInt(),
+          returnType = cudaInt(),
         )(o.where(name = "__vercors_cuda_status"))
       )
       cudaStatusProc = Some(p)
@@ -3486,6 +3807,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       ptr: Expr[Pre],
       value: Expr[Pre],
       bytes: Expr[Pre],
+      mayFail: Boolean,
   ): Expr[Post] = {
     implicit val o: Origin = inv.o
     val p = stripCasts(ptr)
@@ -3500,13 +3822,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val proc = memsets.getOrElseUpdate(
       (ptrT, zero), {
         val dst = new Variable[Post](ptrT)(o.where(name = "p"))
-        val count = new Variable[Post](TCInt())(o.where(name = "n"))
+        val count = new Variable[Post](cudaInt())(o.where(name = "n"))
         val panic = PanicBlame("The contract of the memset is framed.")
         def at(i: Variable[Post]): Expr[Post] =
           PointerSubscript[Post](dst.get, i.get)(panic)
         def range(i: Variable[Post]): Expr[Post] =
           const[Post](0) <= i.get && i.get < count.get
-        val i1 = new Variable[Post](TCInt())(o.where(name = "i"))
+        val i1 = new Variable[Post](cudaInt())(o.where(name = "i"))
         val context = foldStar[Post](Seq(
           (const[Post](0) < count.get) ==>
             ((dst.get !== Null[Post]()) &&
@@ -3517,7 +3839,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             range(i1) ==> Perm[Post](AmbiguousLocation(at(i1)), WritePerm()),
           )(panic),
         ))
-        val i2 = new Variable[Post](TCInt())(o.where(name = "i"))
+        val i2 = new Variable[Post](cudaInt())(o.where(name = "i"))
         val values =
           if (zero)
             Forall[Post](
@@ -3540,19 +3862,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         )
       },
     )
-    With(
-      Eval(
-        ProcedureInvocation[Post](
-          proc.ref,
-          Seq(rw.dispatch(p), n),
-          Nil,
-          Nil,
-          Nil,
-          Nil,
-        )(inv.blame)
-      ),
-      cudaStatus(),
+    val set = Eval(
+      ProcedureInvocation[Post](
+        proc.ref,
+        Seq(rw.dispatch(p), n),
+        Nil,
+        Nil,
+        Nil,
+        Nil,
+      )(inv.blame)
     )
+    // memset on the host does not fail
+    if (mayFail)
+      cudaMayFail(inv, "__vercors_cuda_copy_status", set)
+    else
+      With(set, cudaStatus())
   }
 
   private val uniqueMemcpys
@@ -3571,7 +3895,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         val po = o.where(name = "__vercors_cuda_memcpy_unique")
         val dst = new Variable[Post](dstT)(o.where(name = "dst"))
         val src = new Variable[Post](srcT)(o.where(name = "src"))
-        val n = new Variable[Post](TCInt())(o.where(name = "n"))
+        val n = new Variable[Post](cudaInt())(o.where(name = "n"))
         val panic = PanicBlame("The contract of the copy is framed.")
         def at(p: Variable[Post], i: Variable[Post]): Expr[Post] =
           PointerSubscript[Post](p.get, i.get)(panic)
@@ -3579,7 +3903,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             body: Variable[Post] => Expr[Post],
             trigger: Variable[Post] => Expr[Post],
         ): Expr[Post] = {
-          val i = new Variable[Post](TCInt())(o.where(name = "i"))
+          val i = new Variable[Post](cudaInt())(o.where(name = "i"))
           Starall[Post](
             Seq(i),
             Seq(Seq(trigger(i))),
@@ -3590,7 +3914,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             body: Variable[Post] => Expr[Post],
             trigger: Variable[Post] => Expr[Post],
         ): Expr[Post] = {
-          val i = new Variable[Post](TCInt())(o.where(name = "i"))
+          val i = new Variable[Post](cudaInt())(o.where(name = "i"))
           Forall[Post](
             Seq(i),
             Seq(Seq(trigger(i))),
@@ -3640,7 +3964,36 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     * memory. Only executable code is checked: specifications may talk about
     * device memory.
     */
-  private def checkHostMemory(func: CPPFunctionDefinition[Pre]): Unit = {
+  private val returnsDeviceMemoryMemo
+      : mutable.Map[CPPFunctionDefinition[Pre], Boolean] = mutable.Map()
+
+  /** Whether a function of this program returns device memory (a local of it
+    * that points to device memory, see checkHostMemory).
+    */
+  private def returnsDeviceMemory(func: CPPFunctionDefinition[Pre]): Boolean =
+    returnsDeviceMemoryMemo.get(func) match {
+      case Some(b) => b
+      case None =>
+        // Recursion: assume not while it is computed
+        returnsDeviceMemoryMemo(func) = false
+        val b =
+          deviceLocals(func) match {
+            case device =>
+              func.body.exists {
+                case Return(e) => device(e)
+                case _ => false
+              }
+          }
+        returnsDeviceMemoryMemo(func) = b
+        b
+    }
+
+  /** The device-memory analysis of checkHostMemory: whether an expression of
+    * func certainly points to device memory, and the assignments to locals.
+    */
+  private def deviceAnalysis(
+      func: CPPFunctionDefinition[Pre]
+  ): (Expr[Pre] => Boolean, Seq[(CPPNameTarget[Pre], Expr[Pre])]) = {
     val allocated = mutable.Set[CPPNameTarget[Pre]]()
     func.body.foreach {
       case CPPInvocation(CPPLocal("cudaMalloc", _), Seq(p, _), _, _) =>
@@ -3679,6 +4032,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case AmbiguousPlus(a, b) => device(a) || device(b)
         case AmbiguousMinus(a, _) => device(a)
         case AddrOf(AmbiguousSubscript(base, _)) => device(base)
+        // A function of this program that returns device memory
+        case inv: CPPInvocation[Pre] =>
+          inv.ref.exists {
+            case RefCPPFunctionDefinition(f) if f != func =>
+              returnsDeviceMemory(f)
+            case _ => false
+          }
         case _ => false
       }
     // A local that gets a pointer to device memory points to device memory
@@ -3702,6 +4062,78 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         }
       }
     }
+    (device, assignments)
+  }
+
+  private def deviceLocals(
+      func: CPPFunctionDefinition[Pre]
+  ): Expr[Pre] => Boolean = deviceAnalysis(func)._1
+
+  /** A kernel launch is asynchronous: the host may only access mapped host
+    * memory (cudaHostAlloc and cudaHostGetDevicePointer) again after a
+    * synchronising call. Decision: a static check along the code, in order:
+    * after a launch, an access to mapped memory before the next synchronising
+    * call (anywhere, also in a branch) is reported.
+    */
+  private def checkMappedMemorySync(func: CPPFunctionDefinition[Pre]): Unit = {
+    val mapped: Set[CPPNameTarget[Pre]] =
+      func.body.collect {
+        case CPPInvocation(
+              CPPLocal("cudaHostGetDevicePointer", _),
+              Seq(_, h, _),
+              _,
+              _,
+            ) =>
+          stripCasts(h) match {
+            case l: CPPLocal[Pre] => l.ref.toSeq
+            case _ => Nil
+          }
+      }.flatten.toSet
+    if (mapped.isEmpty)
+      return
+    val syncs = Set(
+      "cudaDeviceSynchronize",
+      "cudaMemcpy",
+      "cudaStreamSynchronize",
+      "cudaEventSynchronize",
+      "cudaFreeHost",
+      "cudaFree",
+    )
+    def isMapped(e: Expr[Pre]): Boolean =
+      stripCasts(e) match {
+        case l: CPPLocal[Pre] => l.ref.exists(mapped.contains)
+        case AmbiguousPlus(a, b) => isMapped(a) || isMapped(b)
+        case _ => false
+      }
+    // Also specifications (e.g. an assert about the result): before the
+    // synchronisation, they talk about memory that the kernel may still change
+    var pending: Option[Node[Pre]] = None
+    def walk(n: Node[Pre]): Unit =
+      n match {
+        case launch: CPPCudaKernelLaunch[Pre] =>
+          launch.subnodes.foreach(walk)
+          pending = Some(launch)
+        case inv @ CPPInvocation(CPPLocal(name, _), _, _, _)
+            if syncs.contains(name) =>
+          // The arguments are evaluated before the call synchronises
+          inv.subnodes.foreach(walk)
+          pending = None
+        case AddrOf(AmbiguousSubscript(base, idx)) => walk(base); walk(idx)
+        case access @ AmbiguousSubscript(base, _) if isMapped(base) =>
+          pending.foreach(l => throw CudaMappedMemoryBeforeSync(access, l))
+          access.subnodes.foreach(walk)
+        case access @ DerefPointer(p) if isMapped(p) =>
+          pending.foreach(l => throw CudaMappedMemoryBeforeSync(access, l))
+          access.subnodes.foreach(walk)
+        case other => other.subnodes.foreach(walk)
+      }
+    walk(func.body)
+  }
+
+  private def checkHostMemory(func: CPPFunctionDefinition[Pre]): Unit = {
+    val (device, assignments) = deviceAnalysis(func)
+    def isPointer(e: Expr[Pre]): Boolean =
+      CPP.unwrappedType(e.t).asPointer.isDefined
     def host(e: Expr[Pre]): Boolean =
       stripCasts(e) match {
         case l: CPPLocal[Pre] => isPointer(l) && !device(l)
@@ -3763,7 +4195,26 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               _,
               _,
             ) =>
-          kind match {
+          // The kind, also through a local that is only assigned one literal
+          val kindValue: Option[BigInt] =
+            stripCasts(kind) match {
+              case CIntegerValue(k, _) => Some(k)
+              case l: CPPLocal[Pre] =>
+                val values = l.ref.toSeq.flatMap(r =>
+                  assignments.collect { case (`r`, v) => stripCasts(v) }
+                )
+                values match {
+                  case vs if vs.nonEmpty && vs.forall {
+                        case CIntegerValue(_, _) => true
+                        case _ => false
+                      } && vs.map(_.asInstanceOf[CIntegerValue[Pre]].value).distinct.size == 1 =>
+                    Some(vs.head.asInstanceOf[CIntegerValue[Pre]].value)
+                  case _ => None
+                }
+              case _ => None
+            }
+          kindValue.map(CIntegerValue[Pre](_, kind.t)(kind.o))
+            .getOrElse(kind) match {
             case CIntegerValue(k, _) if 0 <= k && k <= 3 =>
               checkSide(dst, k == 1 || k == 3, k)
               checkSide(src, k == 2 || k == 3, k)
@@ -4312,19 +4763,42 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           }
         case _ => Seq(rw.dispatch(e), one, one)
       }
-    GpuKernelLaunch[Post](
-      cppKernelSuccessor.ref(func),
-      gridDims = dims(launch.blocks),
-      blockDims = dims(launch.threads),
-      args = launch.args.map(rw.dispatch),
-      sharedSizes = sharedSizes,
-      givenArgs = launch.givenArgs.map { case (Ref(v), e) =>
-        (rw.succ(v), rw.dispatch(e))
-      },
-      yields = launch.yields.map { case (e, Ref(v)) =>
-        (rw.dispatch(e), rw.succ(v))
-      },
-    )(launch.blame)
+    val run =
+      GpuKernelLaunch[Post](
+        cppKernelSuccessor.ref(func),
+        gridDims = dims(launch.blocks),
+        blockDims = dims(launch.threads),
+        args = launch.args.map(rw.dispatch),
+        sharedSizes = sharedSizes,
+        givenArgs = launch.givenArgs.map { case (Ref(v), e) =>
+          (rw.succ(v), rw.dispatch(e))
+        },
+        yields = launch.yields.map { case (e, Ref(v)) =>
+          (rw.dispatch(e), rw.succ(v))
+        },
+      )(launch.blame)
+    // Decision: a launch may fail (no device, too many resources, ...); then
+    // the kernel does not run, and the error is left behind for
+    // cudaGetLastError and friends (see cudaErrorVar). Under
+    // cuda_assume_launch_succeeds() it always runs.
+    if (cudaErrorVar.isEmpty)
+      return run
+    val err = cudaErrorVar.top
+    val status = new Variable[Post](cudaInt())(o.where(name = "launch_status"))
+    With(
+      Block(Seq(
+        LocalDecl(status),
+        assignLocal(
+          status.get,
+          cudaHelperCall(launch, "__vercors_cuda_launch_status"),
+        ),
+        Branch[Post](Seq[(Expr[Post], Statement[Post])](
+          (status.get === const[Post](0), Eval(run)),
+          (tt, assignLocal(err.get, status.get)),
+        ))(LangCPPToCol.cudaRuntimeBranch(o)),
+      )),
+      Void(),
+    )
   }
 
   /** The element types of the `extern __shared__` arrays of a kernel body. */

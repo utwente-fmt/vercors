@@ -282,6 +282,11 @@ case class DetectDeadCode[Pre <: Generation](doCheck: Boolean = true)
       stat.rewriteDefault()
     else
       stat match {
+        // A branch of the model of the CUDA runtime is not user code
+        case branch: Branch[Pre]
+            if branch.o.originContents
+              .contains(vct.rewrite.lang.LangCPPToCol.CudaRuntimeLabel) =>
+          branch.rewriteDefault()
         case branch @ Branch(
               Seq((cond, thenBody), (BooleanValue(true), elseBody))
             ) =>

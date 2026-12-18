@@ -146,8 +146,12 @@ void setArray(int* xs, int size, int value);
 
 
   /*@ requires size >= 0;
+      // size is an int, so the grid of the launch is not too large
+      requires size <= 2147483647;
       context \pointer(in, size, 1\2);
       ensures \result == sum(toSeq(in, size)); @*/
+// The CUDA calls are not checked: sum is verified assuming that they succeed
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
 int sum(int *in, int size) {
   int* d_in;
   /*@unique<1>*/ int* d_out;

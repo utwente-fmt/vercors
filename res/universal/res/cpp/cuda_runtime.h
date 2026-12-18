@@ -24,6 +24,10 @@
 #define __restrict__
 
 #define __syncthreads() __vercors_barrier__(__vercors_local_mem_fence__ | __vercors_global_mem_fence__)
+// A memory fence: the memory accesses of a thread before it are seen by
+// other threads before those after it. VerCors requires it around atomics
+// that hand other memory between threads (see the kernel_invariant).
+void __threadfence();
 
 // Atomic operations: atomically update tgt[0] and return its old value. They
 // can only be used in a kernel, and the memory they update must be in the
@@ -46,8 +50,8 @@
 
 #define cudaError_t int
 #define cudaSuccess 0
-// Some error codes, with their values in CUDA. VerCors does not model when
-// they occur: a status is an unknown value.
+// Some error codes, with their values in CUDA. VerCors does not model which
+// error occurs: a failing call returns an unknown non-zero status.
 #define cudaErrorInvalidValue 1
 #define cudaErrorMemoryAllocation 2
 #define cudaErrorNotReady 600
@@ -60,14 +64,74 @@
 #define cudaMemcpyDeviceToDevice 3
 #define cudaMemcpyDefault 4
 
-// cudaMalloc(&p, n * sizeof(T)) allocates n elements of T in p; it does not fail.
+// Calls of the runtime may fail, as on a real system: a call that fails
+// returns a non-zero status and has no effect, so a program must check the
+// status (e.g. with checkCudaErrors) before it relies on the effect. A program
+// can instead state, in the contract of main, the assumptions under which it
+// is verified:
+//   //@ requires cuda_assume_alloc_succeeds() && cuda_assume_gpu_present();
+//   int main(...)
+// Each of these is unknown unless a contract requires it.
+/*@
+  // Allocations succeed: cudaMalloc, cudaMallocHost, cudaHostAlloc
+  pure bool cuda_assume_alloc_succeeds();
+  // Copies and sets of memory succeed: cudaMemcpy, cudaMemset
+  pure bool cuda_assume_copies_succeed();
+  // There is a GPU: cudaGetDeviceCount succeeds with at least one device
+  pure bool cuda_assume_gpu_present();
+  // Mapped host memory works: cudaHostGetDevicePointer succeeds
+  pure bool cuda_assume_mapped_memory();
+  // Kernel launches succeed: the kernel always runs
+  pure bool cuda_assume_launch_succeeds();
+@*/
+
+// The status of a call of the runtime that may fail; under the assumption it
+// is cudaSuccess (0). (Macros are not expanded in specifications.)
+//@ ensures cuda_assume_alloc_succeeds() ==> \result == 0;
+cudaError_t __vercors_cuda_alloc_status();
+//@ ensures cuda_assume_copies_succeed() ==> \result == 0;
+cudaError_t __vercors_cuda_copy_status();
+//@ ensures cuda_assume_mapped_memory() ==> \result == 0;
+cudaError_t __vercors_cuda_mapped_status();
+//@ ensures cuda_assume_launch_succeeds() ==> \result == 0;
+cudaError_t __vercors_cuda_launch_status();
+
+// Device memory: cuda_device_memory(n) is the right to allocate n bytes of
+// device memory. A program that owns it (e.g. from the contract of main) can
+// allocate without failing: cudaMalloc(&p, bytes) /*@ given {reserved = true} @*/
+// takes cuda_device_memory(bytes) and always succeeds. cudaFree gives the
+// bytes of the freed block back (when the block was allocated by cudaMalloc
+// in the same function), so a contract can also say that all device memory is
+// freed again (e.g. `ensures cuda_device_memory(n)` on main).
+//@ resource cuda_device_memory(int n);
+
+// Lemmas, used as `//@ ghost cuda_device_memory_split(a, b);`
+//@ requires a >= 0 && b >= 0;
+//@ requires cuda_device_memory(a + b);
+//@ ensures cuda_device_memory(a) ** cuda_device_memory(b);
+void cuda_device_memory_split(int a, int b);
+
+//@ requires a >= 0 && b >= 0;
+//@ requires cuda_device_memory(a) ** cuda_device_memory(b);
+//@ ensures cuda_device_memory(a + b);
+void cuda_device_memory_merge(int a, int b);
+//@ requires bytes >= 0 ** cuda_device_memory(bytes);
+void __vercors_cuda_reserve(int bytes);
+//@ requires bytes >= 0;
+//@ ensures cuda_device_memory(bytes);
+void __vercors_cuda_release(int bytes);
+
+// cudaMalloc(&p, n * sizeof(T)) allocates n elements of T in p when it
+// returns cudaSuccess; otherwise p is unchanged.
+//@ given bool reserved;
 cudaError_t cudaMalloc(void** devPtr, size_t size);
 
 // cudaFree(p) frees p, like free.
 cudaError_t cudaFree(void* devPtr);
 
 // Pinned host memory: cudaMallocHost(&p, n * sizeof(T)) allocates n elements
-// of T in p, as cudaMalloc; the flags do not matter for verification.
+// of T in p, as cudaMalloc (it may fail in the same way); the flags do not
+// matter for verification.
 #define cudaHostAllocDefault 0
 #define cudaHostAllocPortable 1
 #define cudaHostAllocMapped 2
@@ -76,19 +140,25 @@ cudaError_t cudaHostAlloc(void** ptr, size_t size, unsigned int flags);
 cudaError_t cudaFreeHost(void* ptr);
 
 // Mapped (zero-copy) host memory: there is one heap in VerCors, so the device
-// pointer of host memory is the host pointer itself.
+// pointer of host memory is the host pointer itself. cudaHostGetDevicePointer
+// sets it only when it returns cudaSuccess.
 #define cudaDeviceMapHost 8
 #define cudaHostRegisterDefault 0
 #define cudaHostRegisterMapped 2
 cudaError_t cudaSetDeviceFlags(unsigned int flags);
 cudaError_t cudaHostGetDevicePointer(void** pDevice, void* pHost, unsigned int flags);
 
-// cudaMemcpy(dst, src, n * sizeof(T), kind) copies n elements of T, see __vercors_cuda_memcpy.
+// cudaMemcpy(dst, src, n * sizeof(T), kind) copies n elements of T (see
+// __vercors_cuda_memcpy) when it returns cudaSuccess; otherwise dst is
+// unchanged.
 cudaError_t cudaMemcpy(void* dst, void* src, size_t count, int kind);
 
-// Kernel launches are synchronous in VerCors, so this does nothing. The
-// status of the calls of the runtime is unknown: VerCors does not model
-// errors of the device, so that the usual checks of errors are reachable.
+// Kernel launches are synchronous in VerCors, but a launch may fail: then the
+// kernel does not run, and it leaves an error behind. cudaGetLastError
+// returns that error and resets it; cudaPeekAtLastError and
+// cudaDeviceSynchronize return it; cudaMemcpy and cudaMemset fail with it. So
+// after the error is checked (e.g. checkCudaErrors(cudaDeviceSynchronize()) or
+// getLastCudaError), the kernels launched before have run.
 cudaError_t cudaDeviceSynchronize();
 
 cudaError_t cudaGetLastError();
@@ -105,8 +175,11 @@ cudaError_t cudaSetDevice(int dev);
 //@ context dev != NULL ** \pointer_length(dev) >= 1 ** Perm(dev[0], write);
 cudaError_t cudaGetDevice(int* dev);
 
+// Without a GPU, cudaGetDeviceCount fails (cudaErrorNoDevice) with count 0.
 //@ context count != NULL ** \pointer_length(count) >= 1 ** Perm(count[0], write);
-//@ ensures count[0] >= 1;
+//@ ensures count[0] >= 0;
+//@ ensures \result == 0 ==> count[0] >= 1;
+//@ ensures cuda_assume_gpu_present() ==> \result == 0;
 cudaError_t cudaGetDeviceCount(int* count);
 
 // The properties of the device; their values are unknown.
@@ -172,7 +245,8 @@ cudaError_t cudaEventElapsedTime(float* ms, cudaEvent_t start, cudaEvent_t end);
 cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttr attr, int dev);
 
 // cudaMemset(p, value, n * sizeof(T)) sets the bytes of n elements of T to
-// value; with value 0, every element is 0.
+// value (with value 0, every element is 0) when it returns cudaSuccess;
+// otherwise p is unchanged.
 cudaError_t cudaMemset(void* devPtr, int value, size_t count);
 
 // Device functions of CUDA's math library
@@ -273,9 +347,19 @@ void __vercors_cuda_memcpy(long* dst, long* src, int n, int kind);
 // Warp votes. VerCors does not model the other threads of the warp, so the
 // result is only partly known: __any_sync is non-zero when the predicate of
 // this thread holds, __all_sync is zero when it does not.
+// The calling thread must be in the mask. Its lane is threadIdx.x % 32, which
+// is the lane for one-dimensional blocks, and for blocks whose x size is a
+// multiple of 32. With the full mask 0xffffffff, all threads of the
+// block must reach the vote (as for __syncthreads); for other masks, VerCors
+// does not check that the other threads in the mask reach it.
+#define __vercors_lane_id ((unsigned int) (threadIdx.x % 32))
+#define __any_sync(mask, predicate) __vercors_any_sync((mask), (predicate), __vercors_lane_id)
+#define __all_sync(mask, predicate) __vercors_all_sync((mask), (predicate), __vercors_lane_id)
+//@ requires 0 <= lane && lane < 32 && 0 <= mask && mask <= 4294967295 && ((mask >> lane) & ((unsigned int) 1)) == 1;
 //@ ensures predicate != 0 ==> \result != 0;
-unsigned int __any_sync(unsigned int mask, int predicate);
+unsigned int __vercors_any_sync(unsigned int mask, int predicate, unsigned int lane);
+//@ requires 0 <= lane && lane < 32 && 0 <= mask && mask <= 4294967295 && ((mask >> lane) & ((unsigned int) 1)) == 1;
 //@ ensures predicate == 0 ==> \result == 0;
-unsigned int __all_sync(unsigned int mask, int predicate);
+unsigned int __vercors_all_sync(unsigned int mask, int predicate, unsigned int lane);
 
 #endif

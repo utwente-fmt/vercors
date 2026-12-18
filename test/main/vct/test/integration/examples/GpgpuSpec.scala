@@ -150,6 +150,8 @@ __global__ void show(int* a) {
   printf("Thread %d has %d\n", threadIdx.x, a[threadIdx.x]);
 }
 
+// The CUDA calls are not checked
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_mapped_memory();
 int main() {
   int* a;
   cudaMalloc(&a, 4 * sizeof(int));
@@ -176,6 +178,8 @@ __global__ void show(int* a) {
   printf("Thread %d has %d\n", threadIdx.x, a[(threadIdx.x + 1) % 4]);
 }
 
+// The CUDA calls are not checked
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_mapped_memory();
 int main() {
   int* a;
   cudaMalloc(&a, 4 * sizeof(int));
@@ -423,11 +427,14 @@ __global__ void one(int* a) {
 }
 
 //@ context a != NULL ** \pointer_length(a) == 4 ** (\forall* int i; 0 <= i && i < 4; Perm(a[i], write));
+//@ requires cuda_assume_launch_succeeds();
 //@ ensures (\forall int i; 0 <= i && i < 4; {:a[i]:} == 1);
 void launch(/*@ device @*/ int* a) {
   one<<<1, 4>>>(a);
 }
 
+// The CUDA calls are not checked
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_mapped_memory();
 int main() {
   int* d_a;
   int* h_a = (int*) malloc(4 * sizeof(int));
@@ -449,17 +456,19 @@ int main() {
 #include <stdio.h>
 #include <stdlib.h>
 #include <assert.h>
+
 int main() {
   int* d;
   int* h = (int*) malloc(16 * sizeof(int));
   if (h == NULL) return 1;
-  cudaMalloc((void**)&d, 16 * sizeof(int));
+  if (cudaMalloc((void**)&d, 16 * sizeof(int)) != cudaSuccess) return 1;
   cudaMemset(d, 0, 16 * sizeof(int));
   cudaError_t err = cudaGetLastError();
   if (err != cudaSuccess) {
     printf("error: %s\n", cudaGetErrorString(err));
+    return 1;
   }
-  cudaMemcpy(h, d, 16 * sizeof(int), cudaMemcpyDeviceToHost);
+  if (cudaMemcpy(h, d, 16 * sizeof(int), cudaMemcpyDeviceToHost) != cudaSuccess) return 1;
   assert(h[3] == 0);
   cudaFree(d);
   free(h);
@@ -1068,6 +1077,597 @@ __global__ void k(int* count) {
 }
 """
 
+  // CUDA runtime calls may fail by default: a program checks them, or states
+  // cuda_assume_...() in its contract
+  vercors should fail withCode "preFailed:false" using silicon in "A cudaMalloc whose status is not checked may have failed" cuda
+"""
+// vercors-only: nvcc needs helper_cuda.h from cuda-samples/Common; on a GPU the calls succeed
+#include <helper_cuda.h>
+
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+
+int main() {
+  int h[32];
+  int* d;
+  cudaMalloc(&d, 32 * sizeof(int));
+  k<<<1, 32>>>(d);
+  checkCudaErrors(cudaMemcpy(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost));
+  //@ assert h[0] == 1;
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "After checked cudaMalloc and cudaMemcpy, the allocation and the (unchecked) launch succeeded" cuda
+"""
+// vercors-only: nvcc needs helper_cuda.h from cuda-samples/Common
+#include <helper_cuda.h>
+
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+
+int main() {
+  int h[32];
+  int* d;
+  checkCudaErrors(cudaMalloc(&d, 32 * sizeof(int)));
+  k<<<1, 32>>>(d);
+  checkCudaErrors(cudaMemcpy(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost));
+  //@ assert h[0] == 1;
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "cudaMalloc under cuda_assume_alloc_succeeds" cuda
+"""
+// vercors-only: nvcc needs helper_cuda.h from cuda-samples/Common
+#include <helper_cuda.h>
+
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+
+//@ requires cuda_assume_alloc_succeeds();
+int main() {
+  int h[32];
+  int* d;
+  cudaMalloc(&d, 32 * sizeof(int));
+  k<<<1, 32>>>(d);
+  checkCudaErrors(cudaMemcpy(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost));
+  //@ assert h[0] == 1;
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "A launch and a copy whose status is not checked may have failed" cuda
+"""
+// vercors-only: nvcc needs helper_cuda.h from cuda-samples/Common; on a GPU the calls succeed
+#include <helper_cuda.h>
+
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+
+int main() {
+  int h[32];
+  int* d;
+  checkCudaErrors(cudaMalloc(&d, 32 * sizeof(int)));
+  k<<<1, 32>>>(d);
+  cudaMemcpy(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost);
+  //@ assert h[0] == 1;
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "getLastCudaError checks the launch but not the copy after it" cuda
+"""
+// vercors-only: nvcc needs helper_cuda.h from cuda-samples/Common; on a GPU the calls succeed
+#include <helper_cuda.h>
+
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+
+int main() {
+  int h[32];
+  int* d;
+  checkCudaErrors(cudaMalloc(&d, 32 * sizeof(int)));
+  k<<<1, 32>>>(d);
+  getLastCudaError("k");
+  cudaMemcpy(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost);
+  //@ assert h[0] == 1;
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "Launch and copy under cuda_assume_launch_succeeds and cuda_assume_copies_succeed" cuda
+"""
+// vercors-only: nvcc needs helper_cuda.h from cuda-samples/Common
+#include <helper_cuda.h>
+
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_copies_succeed();
+int main() {
+  int h[32];
+  int* d;
+  checkCudaErrors(cudaMalloc(&d, 32 * sizeof(int)));
+  k<<<1, 32>>>(d);
+  cudaMemcpy(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost);
+  //@ assert h[0] == 1;
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "There may be no GPU" cuda
+"""
+// vercors-only: on a machine with a GPU this runs fine
+#include <cuda_runtime.h>
+
+int main() {
+  int n;
+  cudaGetDeviceCount(&n);
+  //@ assert n >= 1;
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "There is a GPU under cuda_assume_gpu_present" cuda
+"""
+#include <cuda_runtime.h>
+
+//@ requires cuda_assume_gpu_present();
+int main() {
+  int n;
+  cudaGetDeviceCount(&n);
+  //@ assert n >= 1;
+  return 0;
+}
+"""
+
+  vercors should error withCode "divergentBarrier" in "Barrier in a branch on the thread" cuda
+"""
+// vercors-only: nvcc accepts a divergent barrier (it hangs or misbehaves at run time)
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+  if (threadIdx.x < 16) {
+    __syncthreads();
+  }
+}
+"""
+
+  vercors should error withCode "divergentBarrier" in "Barrier in a loop whose bound depends on the thread" cuda
+"""
+// vercors-only: nvcc accepts a divergent barrier (it hangs or misbehaves at run time)
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+  int t = threadIdx.x;
+  int m = t % 2;
+  while (m < 4) {
+    __syncthreads();
+    m = m + 1;
+  }
+}
+"""
+
+  vercors should error withCode "divergentBarrier" in "Barrier after a return that only some threads take" cuda
+"""
+// vercors-only: nvcc accepts a divergent barrier (it hangs or misbehaves at run time)
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+  if (threadIdx.x >= 16) {
+    return;
+  }
+  __syncthreads();
+}
+"""
+
+  vercors should error withCode "divergentBarrier" in "Barrier in a loop that some threads leave early" cuda
+"""
+// vercors-only: nvcc accepts a divergent barrier (it hangs or misbehaves at run time)
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+  //@ loop_invariant 0 <= i && i <= 4;
+  for (int i = 0; i < 4; i++) {
+    if (threadIdx.x == 3) {
+      break;
+    }
+    __syncthreads();
+  }
+}
+"""
+
+  vercors should verify using silicon in "Barriers under conditions that are the same for all threads of a block" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+@*/
+__global__ void k(int n) {
+  int half = blockDim.x / 2;
+  if (blockIdx.x == 0 && n > half) {
+    __syncthreads();
+  }
+  for (int s = half; s > 0; s = s / 2) {
+    __syncthreads();
+  }
+}
+"""
+
+  // Launch limits (from the compute capability), warp vote masks and the
+  // device memory of cudaMalloc
+  vercors should error withCode "launchLimitExceeded" in "More threads per block than any GPU allows" cuda
+"""
+// vercors-only: nvcc accepts it; the launch fails at run time
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 2048 && gridDim.x == 2;
+  context_everywhere a != NULL && \pointer_length(a) == 4096;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int* a) {
+  a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
+}
+int main() {
+  int* d;
+  cudaMalloc(&d, 4096 * sizeof(int));
+  k<<<2, 2048>>>(d); // 2048 threads per block: more than the maximum of 1024
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should error withCode "launchLimitExceeded" in "More static shared memory than any GPU allows" cuda
+"""
+// vercors-only: the compiler rejects it only for some devices
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  requires Perm({:s[threadIdx.x]:}, write);
+@*/
+__global__ void k() {
+  __shared__ float s[1000000];
+  s[threadIdx.x] = 1;
+}
+"""
+
+  vercors should verify using silicon in "A launch within the limits" cuda
+"""
+// vercors-only: nvcc needs helper_cuda.h from cuda-samples/Common
+#include <helper_cuda.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 1024 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 4096;
+  context Perm({:a[\gtid]:}, write);
+  requires Perm({:s[threadIdx.x]:}, write);
+@*/
+__global__ void k(int* a) {
+  __shared__ float s[1024];
+  s[threadIdx.x] = 1;
+  a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
+}
+//@ requires cuda_assume_launch_succeeds();
+int main() {
+  int* d;
+  checkCudaErrors(cudaMalloc(&d, 4096 * sizeof(int)));
+  k<<<4, 1024>>>(d);
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "A launch with more dynamic shared memory than allowed without an opt-in" cuda
+"""
+// vercors-only: nvcc accepts it; the launch fails at run time
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context \shared_mem_size(s) == n;
+  requires n > 0;
+@*/
+__global__ void k(int n) {
+  extern __shared__ float s[];
+}
+//@ requires cuda_assume_launch_succeeds();
+int main() {
+  // 64 KB of dynamic shared memory: more than 48 KB without an opt-in
+  k<<<1, 32, 16384 * sizeof(float)>>>(16384);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "A warp vote by a thread that is not in the mask" cuda
+"""
+// vercors-only: nvcc accepts it (undefined behaviour)
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+  // lanes 16..31 call the vote with a mask of lanes 0..15
+  unsigned int r = __any_sync(0x0000ffff, 1);
+}
+"""
+
+  vercors should error withCode "divergentBarrier" in "A warp vote with the full mask that only some threads reach" cuda
+"""
+// vercors-only: nvcc accepts a divergent warp vote (undefined behaviour)
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+  if (threadIdx.x < 16) {
+    unsigned int r = __all_sync(0xffffffff, 1);
+  }
+}
+"""
+
+  vercors should verify using silicon in "A warp vote with a partial mask in a branch" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k() {
+  if (threadIdx.x < 16) {
+    unsigned int r = __any_sync(0x0000ffff, 1);
+  }
+  unsigned int all = __all_sync(0xffffffff, 1);
+}
+"""
+
+  vercors should verify using silicon in "Allocations from cuda_device_memory, all freed again" cuda
+"""
+// vercors-only: given {reserved = true} is VerCors ghost code only
+#include <cuda_runtime.h>
+//@ requires cuda_device_memory(1024);
+//@ ensures cuda_device_memory(1024);
+int main() {
+  int* d;
+  int* e;
+  //@ ghost cuda_device_memory_split(512, 512);
+  cudaMalloc(&d, 128 * sizeof(int)) /*@ given {reserved = true} @*/;
+  cudaMalloc(&e, 128 * sizeof(int)) /*@ given {reserved = true} @*/;
+  cudaFree(d);
+  cudaFree(e);
+  //@ ghost cuda_device_memory_merge(512, 512);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "Allocations from cuda_device_memory, one not freed" cuda
+"""
+// vercors-only: the leak is only in the specification
+#include <cuda_runtime.h>
+//@ requires cuda_device_memory(1024);
+//@ ensures cuda_device_memory(1024);
+int main() {
+  int* d;
+  int* e;
+  //@ ghost cuda_device_memory_split(512, 512);
+  cudaMalloc(&d, 128 * sizeof(int)) /*@ given {reserved = true} @*/;
+  cudaMalloc(&e, 128 * sizeof(int)) /*@ given {reserved = true} @*/;
+  cudaFree(d);
+
+  //@ ghost cuda_device_memory_merge(512, 512);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "An allocation of more than the cuda_device_memory there is" cuda
+"""
+// vercors-only: the shortage is only in the specification
+#include <cuda_runtime.h>
+//@ requires cuda_device_memory(256);
+//@ ensures true;
+int main() {
+  int* d;
+  int* e;
+
+  cudaMalloc(&d, 128 * sizeof(int)) /*@ given {reserved = true} @*/;
+  cudaMalloc(&e, 128 * sizeof(int)) /*@ given {reserved = true} @*/;
+  cudaFree(d);
+  cudaFree(e);
+
+  return 0;
+}
+"""
+
+  vercors should error withCode "wrongMemoryKind" in "cudaMemcpy with the wrong kind in a variable" cuda
+"""
+// vercors-only: nvcc accepts it; the copy fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+int main() {
+  int* h = (int*) malloc(32 * sizeof(int));
+  //@ assume h != NULL;
+  int* d;
+  cudaMalloc(&d, 32 * sizeof(int));
+  int kind = cudaMemcpyDeviceToHost; // wrong direction, through a variable
+  cudaMemcpy(d, h, 32 * sizeof(int), kind);
+
+  cudaFree(d);
+  free(h);
+  return 0;
+}
+"""
+
+  vercors should error withCode "deviceMemoryOnHost" in "Host code writes device memory that a function returned" cuda
+"""
+// vercors-only: nvcc accepts it; the write crashes at run time
+#include <cuda_runtime.h>
+//@ ensures \result != NULL ** \pointer_length(\result) == 32 ** (\forall* int i; 0 <= i && i < 32; Perm(\result[i], write));
+int* alloc() {
+  int* d;
+  cudaMalloc(&d, 32 * sizeof(int));
+  return d;
+}
+int main() {
+  int* p = alloc();
+  p[0] = 1; // host writes device memory
+  return 0;
+}
+"""
+
+  // Relaxed atomics need fences; launches are asynchronous
+  vercors should error withCode "atomicNeedsFence" in "An atomic that hands other memory between threads without a fence" cuda
+"""
+// vercors-only: nvcc accepts it; the data may not be visible yet
+#include <cuda_runtime.h>
+// Thread 0 of every block writes data and then raises a flag with an atomic;
+// the flag in the kernel invariant hands the permission to data along.
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere flag != NULL && \pointer_length(flag) == 1;
+  context_everywhere data != NULL && \pointer_length(data) == 1;
+  kernel_invariant Perm(flag[0], write) ** Perm(data[0], 1\2);
+@*/
+__global__ void k(int* flag, int* data) {
+  if (threadIdx.x == 0) {
+    atomicAdd(flag, 1);
+  }
+}
+"""
+
+  vercors should verify using silicon in "An atomic that hands other memory between threads with fences around it" cuda
+"""
+#include <cuda_runtime.h>
+// Thread 0 of every block writes data and then raises a flag with an atomic;
+// the flag in the kernel invariant hands the permission to data along.
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere flag != NULL && \pointer_length(flag) == 1;
+  context_everywhere data != NULL && \pointer_length(data) == 1;
+  kernel_invariant Perm(flag[0], write) ** Perm(data[0], 1\2);
+@*/
+__global__ void k(int* flag, int* data) {
+  if (threadIdx.x == 0) {
+    __threadfence();
+    atomicAdd(flag, 1);
+    __threadfence();
+  }
+}
+"""
+
+  vercors should error withCode "mappedMemoryBeforeSync" in "The host reads mapped memory before the kernel has finished" cuda
+"""
+// vercors-only: nvcc accepts it; the kernel may not have run yet
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_mapped_memory() && cuda_assume_launch_succeeds();
+int main() {
+  int* h;
+  int* d;
+  cudaSetDeviceFlags(cudaDeviceMapHost);
+  cudaHostAlloc((void**)&h, 32 * sizeof(int), cudaHostAllocMapped);
+  cudaHostGetDevicePointer((void**)&d, (void*)h, 0);
+  k<<<1, 32>>>(d);
+  // no cudaDeviceSynchronize: on a GPU the kernel may not have run yet
+  //@ assert h[0] == 1;
+  cudaFreeHost(h);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "The host reads mapped memory after cudaDeviceSynchronize" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_mapped_memory() && cuda_assume_launch_succeeds();
+int main() {
+  int* h;
+  int* d;
+  cudaSetDeviceFlags(cudaDeviceMapHost);
+  cudaHostAlloc((void**)&h, 32 * sizeof(int), cudaHostAllocMapped);
+  cudaHostGetDevicePointer((void**)&d, (void*)h, 0);
+  k<<<1, 32>>>(d);
+  cudaDeviceSynchronize();
+  //@ assert h[0] == 1;
+  cudaFreeHost(h);
+  return 0;
+}
+"""
+
   vercors should error withCode "gpuAtomicOutsideKernel" in "Atomic outside a kernel" cuda
 """
 // vercors-only: nvcc accepts an atomic in a device function
@@ -1122,6 +1722,8 @@ __global__ void one(int *a) {
   a[threadIdx.x] = 1;
 }
 
+// The CUDA calls are not checked
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_mapped_memory();
 int main() {
   int *h;
   int *d;
@@ -1135,13 +1737,17 @@ int main() {
 }
 """
   // The NULL check after checkCudaErrors(cudaMallocHost(...)) is dead
-  vercors should verify using silicon flag "--no-dead-code-check" example "concepts/cuda-samples/matrixMul.cu"
+  // The launches of matrixMul are checked against the limits of compute
+  // capability 8.6
+  vercors should verify using silicon flags("--no-dead-code-check", "--cuda-compute-capability", "8.6") example "concepts/cuda-samples/matrixMul.cu"
 
   // Pinned host memory, with the size in a variable
   vercors should verify using silicon in "cudaMallocHost with the size in a variable" cuda
 """
 #include <cuda_runtime.h>
 
+// The CUDA calls are not checked
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_mapped_memory();
 int main() {
   unsigned int n = 16;
   unsigned int bytes = sizeof(float) * n;
@@ -1171,6 +1777,8 @@ __global__ void fill(int *a) {
   a[threadIdx.x] = BLOCK;
 }
 
+// The CUDA calls are not checked
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_mapped_memory();
 int main() {
   int *d;
   cudaMalloc((void **)&d, 16 * sizeof(int));
@@ -1196,6 +1804,8 @@ __global__ void max(int *g) {
   g[threadIdx.x] = 0;
 }
 
+// The CUDA calls are not checked
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_mapped_memory();
 int main() {
   const int BYTES = 10 * sizeof(int);
   int *d;

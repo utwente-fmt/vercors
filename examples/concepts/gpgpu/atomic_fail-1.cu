@@ -24,6 +24,8 @@ __global__ void example(int in[], int len, int* out) {
     atomicAdd(out, tmp);
 }
 
+// The CUDA calls are not checked: main is verified assuming that they succeed
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
 int main() {
   int size = 100;
   int* d_a;

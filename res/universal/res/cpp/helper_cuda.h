@@ -11,9 +11,9 @@ void __vercors_check_cuda(int status);
 #define checkCudaErrors(val) __vercors_check_cuda(val)
 #define getLastCudaError(msg) __vercors_check_cuda(cudaGetLastError())
 
-// Selects a device (the -device=n argument, or the best one); there is one
-// device in VerCors.
-//@ ensures \result == 0;
+// Selects a device (the -device=n argument, or the best one). It stops the
+// program when there is no device, so it may not return.
+//@ ensures \result >= 0;
 int findCudaDevice(int argc, const char **argv);
 
 // Whether the device has at least the given compute capability (unknown)

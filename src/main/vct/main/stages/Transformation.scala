@@ -200,6 +200,7 @@ object Transformation extends LazyLogging {
           opaqueBitwiseOperators = options.opaqueBitwiseOperators,
           checkIntegerBounds = options.checkIntegerBounds,
           unsetTarget = options.targetString.isEmpty,
+          cudaComputeCapability = options.cudaComputeCapability,
         )
     }
 
@@ -399,6 +400,7 @@ case class SilverTransformation(
     opaqueBitwiseOperators: Boolean = false,
     checkIntegerBounds: Boolean = false,
     unsetTarget: Boolean = true,
+    cudaComputeCapability: Option[(Int, Int)] = None,
 ) extends Transformation(
       onPassEvent,
       Seq(
@@ -433,7 +435,7 @@ case class SilverTransformation(
         DisambiguatePredicateExpression,
 
         // Encode language-neutral GPU kernels into nested parallel blocks
-        EncodeGpuKernels,
+        EncodeGpuKernels.withArg(cudaComputeCapability),
 
         // VeyMont choreography encoding
         BranchToIfElse,

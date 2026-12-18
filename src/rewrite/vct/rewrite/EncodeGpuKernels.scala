@@ -5,7 +5,7 @@ import hre.util.ScopedStack
 import vct.col.ast._
 import vct.col.origin._
 import vct.col.ref.Ref
-import vct.col.rewrite.{Generation, Rewriter, RewriterBuilder}
+import vct.col.rewrite.{Generation, Rewriter, RewriterBuilderArg}
 import vct.col.util.AstBuildHelpers._
 import vct.col.util.{Substitute, SuccessionMap}
 import vct.result.VerificationError.UserError
@@ -22,7 +22,7 @@ import scala.collection.mutable
   * index expressions into [[GpuThreadIdx]], [[GpuBlockIdx]], [[GpuBlockDim]],
   * [[GpuGridDim]] and [[GpuWorkDim]].
   */
-case object EncodeGpuKernels extends RewriterBuilder {
+case object EncodeGpuKernels extends RewriterBuilderArg[Option[(Int, Int)]] {
   override def key: String = "encodeGpuKernels"
   override def desc: String =
     "Encode GPU kernels into procedures with nested parallel blocks."
@@ -44,6 +44,81 @@ case object EncodeGpuKernels extends RewriterBuilder {
   }
 
   private val dimNames = Seq("x", "y", "z")
+
+  /** Limits of a kernel launch on a device of a compute capability (CUDA C++
+    * Programming Guide, "Features and Technical Specifications"). Shared memory
+    * per block is the amount without the opt-in of cudaFuncSetAttribute(…,
+    * cudaFuncAttributeMaxDynamicSharedMemorySize, …), which VerCors does not
+    * model; `sharedOptIn` is the maximum with it.
+    */
+  case class CudaLimits(
+      maxThreadsPerBlock: Int,
+      maxBlockDim: Seq[BigInt],
+      maxGridDim: Seq[BigInt],
+      sharedPerBlock: Int,
+      sharedOptIn: Int,
+      warpSize: Int,
+  )
+
+  private def limitsWithOptIn(optIn: Int): CudaLimits =
+    CudaLimits(
+      maxThreadsPerBlock = 1024,
+      maxBlockDim = Seq(1024, 1024, 64),
+      maxGridDim = Seq(BigInt(2).pow(31) - 1, 65535, 65535),
+      sharedPerBlock = 48 * 1024,
+      sharedOptIn = optIn,
+      warpSize = 32,
+    )
+
+  val cudaLimits: Map[(Int, Int), CudaLimits] = Map(
+    (5, 0) -> limitsWithOptIn(48 * 1024),
+    (5, 2) -> limitsWithOptIn(48 * 1024),
+    (5, 3) -> limitsWithOptIn(48 * 1024),
+    (6, 0) -> limitsWithOptIn(48 * 1024),
+    (6, 1) -> limitsWithOptIn(48 * 1024),
+    (6, 2) -> limitsWithOptIn(48 * 1024),
+    (7, 0) -> limitsWithOptIn(96 * 1024),
+    (7, 2) -> limitsWithOptIn(96 * 1024),
+    (7, 5) -> limitsWithOptIn(64 * 1024),
+    (8, 0) -> limitsWithOptIn(163 * 1024),
+    (8, 6) -> limitsWithOptIn(99 * 1024),
+    (8, 7) -> limitsWithOptIn(163 * 1024),
+    (8, 9) -> limitsWithOptIn(99 * 1024),
+    (9, 0) -> limitsWithOptIn(227 * 1024),
+    (10, 0) -> limitsWithOptIn(227 * 1024),
+    (12, 0) -> limitsWithOptIn(99 * 1024),
+  )
+
+  // The limits that hold for every compute capability above
+  val strictestLimits: CudaLimits = {
+    val all = cudaLimits.values.toSeq
+    CudaLimits(
+      all.map(_.maxThreadsPerBlock).min,
+      (0 until 3).map(d => all.map(_.maxBlockDim(d)).min),
+      (0 until 3).map(d => all.map(_.maxGridDim(d)).min),
+      all.map(_.sharedPerBlock).min,
+      all.map(_.sharedOptIn).min,
+      all.map(_.warpSize).min,
+    )
+  }
+
+  // Warn once per run that no compute capability was given
+  @volatile
+  private var warnedNoComputeCapability = false
+
+  case class LaunchLimitExceeded(kernel: GpuKernel[_], what: String)
+      extends UserError {
+    override def code: String = "launchLimitExceeded"
+    override def text: String =
+      kernel.o.messageInContext(s"This kernel needs $what.")
+  }
+
+  case class UnknownComputeCapability(cc: (Int, Int)) extends UserError {
+    override def code: String = "unknownComputeCapability"
+    override def text: String =
+      s"Unknown CUDA compute capability ${cc._1}.${cc._2}; known are ${cudaLimits
+          .keys.toSeq.sorted.map { case (a, b) => s"$a.$b" }.mkString(", ")}."
+  }
 
   case class WrongGPUDimension(o: Origin) extends UserError {
     override def code: String = "wrongGPUDimension"
@@ -74,6 +149,30 @@ case object EncodeGpuKernels extends RewriterBuilder {
     override def text: String =
       e.o.messageInContext(
         "`\\shared_mem_size` should reference a dynamic shared memory location."
+      )
+  }
+
+  case class AtomicNeedsFence(atomic: Node[_], memory: Node[_])
+      extends UserError {
+    override def code: String = "atomicNeedsFence"
+    override def text: String =
+      vct.result.Message.messagesInContext(
+        memory.o ->
+          "The kernel invariant holds memory that is not updated atomically, so atomics hand it between threads, ...",
+        atomic.o ->
+          "... but CUDA atomics do not order other memory accesses: this atomic needs a __threadfence() before it (to publish) and after it (to read what other threads published).",
+      )
+  }
+
+  case class DivergentBarrier(barrier: Node[_], cause: Node[_])
+      extends UserError {
+    override def code: String = "divergentBarrier"
+    override def text: String =
+      vct.result.Message.messagesInContext(
+        barrier.o ->
+          "Every thread of a block must reach this barrier (or warp vote with the full mask), or none of them, ...",
+        cause.o ->
+          "... but whether a thread gets here may depend on the thread, through this. (Only conditions on constants, parameters, blockIdx, blockDim, gridDim and locals computed from them count as the same for all threads.)",
       )
   }
 
@@ -175,9 +274,24 @@ case object EncodeGpuKernels extends RewriterBuilder {
   }
 }
 
-case class EncodeGpuKernels[Pre <: Generation]()
-    extends Rewriter[Pre] with LazyLogging {
+case class EncodeGpuKernels[Pre <: Generation](
+    computeCapability: Option[(Int, Int)] = None
+) extends Rewriter[Pre] with LazyLogging {
   import EncodeGpuKernels._
+
+  private val limits: CudaLimits =
+    computeCapability match {
+      case None =>
+        if (!warnedNoComputeCapability) {
+          warnedNoComputeCapability = true
+          logger.warn(
+            "No CUDA compute capability given (--cuda-compute-capability <major>.<minor>): kernel launches are checked against the limits that hold for every supported compute capability (5.0 and up)."
+          )
+        }
+        strictestLimits
+      case Some(cc) =>
+        cudaLimits.getOrElse(cc, throw UnknownComputeCapability(cc))
+    }
 
   private def IndexVariableOrigin(kind: IdxKind, dim: Int): Origin =
     Origin(Seq(
@@ -277,6 +391,233 @@ case class EncodeGpuKernels[Pre <: Generation]()
   /** Errors when the kernel uses a dimension it declared not to use, and warns
     * when it declares a dimension it does not use.
     */
+  /** CUDA atomics are relaxed: they do not order the other memory accesses of a
+    * thread. Through the kernel invariant, an atomic may hand permission to
+    * other memory between threads (e.g. a flag that says that data is ready);
+    * that is only right with __threadfence() around the atomic. Decision: a
+    * static check. When the kernel invariant has permission to memory (another
+    * pointer) than the atomics update, every atomic must have a __threadfence()
+    * before and after it in the code of the kernel.
+    */
+  private def checkAtomicFences(kernel: GpuKernel[Pre]): Unit = {
+    val body = kernel.body.getOrElse(
+      return
+    )
+    def base(e: Node[Pre]): Option[Variable[Pre]] =
+      e match {
+        case Local(Ref(v)) => Some(v)
+        case PointerSubscript(p, _) => base(p)
+        case AmbiguousSubscript(p, _) => base(p)
+        case DerefPointer(p) => base(p)
+        case PointerAdd(p, _) => base(p)
+        case AmbiguousPlus(p, _) => base(p)
+        case AddrOf(p) => base(p)
+        case AmbiguousLocation(p) => base(p)
+        case PointerLocation(p) => base(p)
+        case Deref(obj, _) => base(obj)
+        case _ => None
+      }
+    val atomics: Seq[Node[Pre]] = body.collect {
+      case a: GpgpuAtomicUpdate[Pre] => a
+      case a: GpgpuAtomic[Pre] => a
+    }
+    if (atomics.isEmpty)
+      return
+    val atomicBases =
+      body.collect { case a: GpgpuAtomicUpdate[Pre] => base(a.location) }
+        .flatten.toSet
+    // Ghost memory (given arguments) is not ordered by the hardware
+    val ghost = kernel.contract.givenArgs.toSet
+    val other = kernel.contract.kernelInvariant.collectFirst {
+      case p @ Perm(loc, _)
+          if base(loc)
+            .exists(b => !atomicBases.contains(b) && !ghost.contains(b)) =>
+        p
+    }
+    if (other.isEmpty)
+      return
+    def isFence(n: Node[Pre]): Boolean =
+      n match {
+        case inv: ProcedureInvocation[Pre] =>
+          inv.ref.decl.o.find[PreferredName]
+            .exists(_.preferredName.lastOption.contains("__threadfence"))
+        case _ => false
+      }
+    // The fences and atomics in the order of the code
+    val order: Seq[Node[Pre]] = body.collect {
+      case n if isFence(n) => n
+      case a: GpgpuAtomicUpdate[Pre] => a
+      case a: GpgpuAtomic[Pre] => a
+    }
+    order.zipWithIndex.foreach {
+      case (a, i) if !isFence(a) =>
+        val before = order.take(i).exists(isFence)
+        val after = order.drop(i + 1).exists(isFence)
+        if (!before || !after)
+          throw AtomicNeedsFence(a, other.get)
+      case _ =>
+    }
+  }
+
+  /** A barrier must be reached by all threads of a block or by none of them.
+    * Decision: a static check. Every condition around a barrier (if, loop,
+    * switch), and every return, break or continue before it that may skip it,
+    * must be the same for all threads of the block: built from constants,
+    * parameters, blockIdx, blockDim, gridDim and locals that are only assigned
+    * such values (in such places). Memory reads and calls are taken to differ
+    * between threads.
+    */
+  private def checkBarrierUniformity(body: Statement[Pre]): Unit = {
+    // Warp votes with the full mask must be reached by all threads of the
+    // warp; as for barriers, all threads of the block is checked
+    val warpIntrinsics = Set("__vercors_any_sync", "__vercors_all_sync")
+    def isWarpIntrinsic(inv: ProcedureInvocation[Pre]): Boolean =
+      inv.ref.decl.o.find[PreferredName]
+        .exists(n => n.preferredName.lastOption.exists(warpIntrinsics.contains))
+    val assignedValues: Map[Variable[Pre], Seq[Expr[Pre]]] =
+      body.collect {
+        case Assign(Local(Ref(v)), value) => (v, value)
+        case PreAssignExpression(Local(Ref(v)), value) => (v, value)
+      }.groupMap(_._1)(_._2)
+    def isFullMask(e: Expr[Pre]): Boolean =
+      e match {
+        case IntegerValue(v) => v == BigInt("4294967295")
+        case CIntegerValue(v, _) => v == BigInt("4294967295")
+        case Cast(inner, _) => isFullMask(inner)
+        case Local(Ref(v)) =>
+          assignedValues.get(v)
+            .exists(vs => vs.nonEmpty && vs.forall(isFullMask))
+        case _ => false
+      }
+    def fullMaskVotes(n: Node[Pre]): Seq[ProcedureInvocation[Pre]] =
+      n.collect {
+        case inv: ProcedureInvocation[Pre]
+            if isWarpIntrinsic(inv) && inv.args.headOption.exists(isFullMask) =>
+          inv
+      }
+    if (
+      body.collectFirst { case b: GpgpuBarrier[Pre] => b }.isEmpty &&
+      fullMaskVotes(body).isEmpty
+    )
+      return
+    val nonUniform = mutable.Set[Variable[Pre]]()
+    // The first part of e that may differ between threads
+    def varying(e: Node[Pre]): Option[Node[Pre]] =
+      e.collectFirst {
+        case n: GpuThreadIdx[Pre] => n
+        case n @ GpuLinearId(_, _) => n
+        case n @ Local(Ref(v)) if nonUniform.contains(v) => n
+        case n: Deref[Pre] => n
+        case n: DerefPointer[Pre] => n
+        case n: PointerSubscript[Pre] => n
+        case n: ArraySubscript[Pre] => n
+        case n: AmbiguousSubscript[Pre] => n
+        case n: ProcedureInvocation[Pre] => n
+        case n: MethodInvocation[Pre] => n
+        case n: GpgpuAtomicUpdate[Pre] => n
+      }
+    var changed = true
+    var check = false
+    // A return that only some threads take: the barriers after it are not
+    // reached by those threads
+    var divergentReturn: Option[Node[Pre]] = None
+    def assigned(
+        v: Variable[Pre],
+        value: Expr[Pre],
+        ctx: Option[Node[Pre]],
+    ): Unit =
+      if (
+        !nonUniform.contains(v) && (ctx.isDefined || varying(value).isDefined)
+      ) {
+        nonUniform += v
+        changed = true
+      }
+    // ctx: the reason the current place may differ between threads, if any
+    def walk(s: Statement[Pre], ctx: Option[Node[Pre]]): Unit = {
+      // Assignments (and warp votes) in the expressions of this statement
+      s.subnodes.foreach {
+        case e: Expr[Pre] =>
+          if (check)
+            fullMaskVotes(e).headOption.foreach(v =>
+              ctx.orElse(divergentReturn)
+                .foreach(c => throw DivergentBarrier(v, c))
+            )
+          e.foreach {
+            case PreAssignExpression(Local(Ref(v)), value) =>
+              assigned(v, value, ctx)
+            case PostAssignExpression(Local(Ref(v)), value) =>
+              assigned(v, value, ctx)
+            case _ =>
+          }
+        case _ =>
+      }
+      s match {
+        case b: GpgpuBarrier[Pre] =>
+          if (check)
+            ctx.orElse(divergentReturn)
+              .foreach(c => throw DivergentBarrier(b, c))
+        case r: Return[Pre] =>
+          if (check && ctx.isDefined && divergentReturn.isEmpty)
+            divergentReturn = Some(r)
+        case Assign(Local(Ref(v)), value) => assigned(v, value, ctx)
+        case Branch(branches) =>
+          var c = ctx
+          branches.foreach { case (cond, stat) =>
+            c = c.orElse(varying(cond))
+            walk(stat, c)
+          }
+        case IndetBranch(branches) =>
+          branches.foreach(b => walk(b, ctx.orElse(Some(s))))
+        case Switch(expr, body) => walk(body, ctx.orElse(varying(expr)))
+        case Loop(init, cond, update, _, body) =>
+          walk(init, ctx)
+          val inner = ctx.orElse(varying(cond))
+          // A break or continue that only some threads take makes the
+          // threads leave the loop (or an iteration) at different points, so
+          // the barriers in the loop count as in a varying place
+          val loopExit =
+            if (
+              check &&
+              body.collectFirst { case b: GpgpuBarrier[Pre] => b }.isDefined
+            )
+              divergentExit(body, inner)
+            else
+              None
+          walk(body, inner.orElse(loopExit))
+          walk(update, inner.orElse(loopExit))
+        case other =>
+          other.subnodes.foreach {
+            case st: Statement[Pre] => walk(st, ctx)
+            case _ =>
+          }
+      }
+    }
+    // A break or continue in s (not in a nested loop) in a varying place
+    def divergentExit(
+        s: Statement[Pre],
+        ctx: Option[Node[Pre]],
+    ): Option[Node[Pre]] =
+      s match {
+        case b: Break[Pre] => ctx.map(_ => b)
+        case c: Continue[Pre] => ctx.map(_ => c)
+        case _: Loop[Pre] => None
+        case Branch(branches) =>
+          var c = ctx
+          branches.flatMap { case (cond, stat) =>
+            c = c.orElse(varying(cond))
+            divergentExit(stat, c)
+          }.headOption
+        case Switch(expr, body) =>
+          divergentExit(body, ctx.orElse(varying(expr)))
+        case other =>
+          other.subnodes.collect { case st: Statement[Pre] => st }
+            .flatMap(divergentExit(_, ctx)).headOption
+      }
+    while (changed) { changed = false; walk(body, None) }
+    check = true
+    walk(body, None)
+  }
+
   private def checkKernelDim(kernel: GpuKernel[Pre]): Unit = {
     val uses =
       dimensionUses(kernel.contract) ++
@@ -543,12 +884,147 @@ case class EncodeGpuKernels[Pre <: Generation]()
     (sizes, decls, inits)
   }
 
+  /** Sizes that the contract fixes, and static shared memory, beyond the launch
+    * limits: reported here, as the precondition of the kernel would otherwise
+    * be unsatisfiable.
+    */
+  private def checkStaticLimits(
+      kernel: GpuKernel[Pre],
+      known: Map[(IdxKind, Int), BigInt],
+  ): Unit = {
+    val cc = computeCapability.map { case (a, b) =>
+      s"compute capability $a.$b"
+    }.getOrElse("every compute capability")
+    def get(k: IdxKind, d: Int): BigInt = known.getOrElse((k, d), BigInt(1))
+    val threads = (0 until 3).map(get(BlockDim, _)).product
+    if (threads > limits.maxThreadsPerBlock)
+      throw LaunchLimitExceeded(
+        kernel,
+        s"$threads threads per block, but at most ${limits.maxThreadsPerBlock} are allowed ($cc)",
+      )
+    for (d <- 0 until 3) {
+      if (get(BlockDim, d) > limits.maxBlockDim(d))
+        throw LaunchLimitExceeded(
+          kernel,
+          s"blockDim.${dimNames(d)} == ${get(BlockDim, d)}, but at most ${limits
+              .maxBlockDim(d)} is allowed ($cc)",
+        )
+      if (get(GridDim, d) > limits.maxGridDim(d))
+        throw LaunchLimitExceeded(
+          kernel,
+          s"gridDim.${dimNames(d)} == ${get(GridDim, d)}, but at most ${limits
+              .maxGridDim(d)} is allowed ($cc)",
+        )
+    }
+    def bytes(t: Type[Pre]): Option[BigInt] =
+      t.bits match {
+        case vct.col.typerules.TypeSize.Exact(b) => Some(b / 8)
+        case _ => None
+      }
+    val static =
+      kernel.sharedMemory.collect {
+        case GpuStaticSharedMemory(_, NewPointerArray(elem, dims, _)) =>
+          (bytes(elem), dims.map(intValue)) match {
+            case (Some(b), ds) if ds.forall(_.isDefined) =>
+              b * ds.map(_.get).product
+            case _ => BigInt(0)
+          }
+        case GpuStaticSharedMemory(_, NewNonNullPointer(elem, size, _)) =>
+          (bytes(elem), intValue(size)) match {
+            case (Some(b), Some(n)) => b * n
+            case _ => BigInt(0)
+          }
+      }.sum
+    if (static > limits.sharedPerBlock)
+      throw LaunchLimitExceeded(
+        kernel,
+        s"$static bytes of static shared memory, but at most ${limits.sharedPerBlock} are allowed per block ($cc)",
+      )
+  }
+
+  /** The limits of a launch (see CudaLimits), as part of the precondition of
+    * the kernel: a launch must establish them, and a kernel whose contract
+    * contradicts them has an unsatisfiable contract. Decision: shared memory
+    * whose element size is unknown is not counted.
+    */
+  private def launchLimits(
+      kernel: GpuKernel[Pre],
+      blockDim: Vec,
+      gridDim: Vec,
+  ): Expr[Post] = {
+    val cc = computeCapability.map { case (a, b) =>
+      s"compute capability $a.$b"
+    }.getOrElse("every compute capability")
+    def at(what: String): Origin =
+      kernel.o.where(context = s"the launch limit $what ($cc)")
+    def bytes(t: Type[Post]): Option[BigInt] =
+      t.bits match {
+        case vct.col.typerules.TypeSize.Exact(b) => Some(b / 8)
+        case _ => None
+      }
+    val sharedBytes: Seq[Expr[Post]] = kernel.sharedMemory.flatMap { mem =>
+      implicit val o: Origin = mem.o
+      mem match {
+        case GpuDynamicSharedMemory(v) =>
+          dynamicSharedSize.get(v).flatMap { size =>
+            v.t.asPointer.flatMap(p => bytes(dispatch(p.element)))
+              .map(b => size.get * const[Post](b))
+          }
+        case GpuStaticSharedMemory(_, init) =>
+          init match {
+            case NewPointerArray(elem, dims, _) =>
+              bytes(dispatch(elem)).map(b =>
+                dims.map(dispatch).foldLeft[Expr[Post]](const(b))(_ * _)
+              )
+            case NewNonNullPointer(elem, size, _) =>
+              bytes(dispatch(elem)).map(b => dispatch(size) * const[Post](b))
+            case _ => None
+          }
+      }
+    }
+    val threads = {
+      implicit val o: Origin = at(
+        s"threads per block <= ${limits.maxThreadsPerBlock}"
+      )
+      blockDim(0).get * blockDim(1).get * blockDim(2).get <=
+        const[Post](limits.maxThreadsPerBlock)
+    }
+    val dims = (0 until 3).flatMap { d =>
+      Seq(
+        {
+          implicit val o: Origin = at(
+            s"blockDim.${dimNames(d)} <= ${limits.maxBlockDim(d)}"
+          )
+          blockDim(d).get <= const[Post](limits.maxBlockDim(d))
+        }, {
+          implicit val o: Origin = at(
+            s"gridDim.${dimNames(d)} <= ${limits.maxGridDim(d)}"
+          )
+          gridDim(d).get <= const[Post](limits.maxGridDim(d))
+        },
+      )
+    }
+    val shared =
+      if (sharedBytes.isEmpty)
+        Nil
+      else {
+        implicit val o: Origin = at(
+          s"shared memory per block <= ${limits.sharedPerBlock} bytes"
+        )
+        Seq(sharedBytes.reduce(_ + _) <= const[Post](limits.sharedPerBlock))
+      }
+    implicit val o: Origin = kernel.o
+    foldStar(threads +: (dims ++ shared))
+  }
+
   private def encodeKernel(kernel: GpuKernel[Pre]): Procedure[Post] = {
     implicit val o: Origin = kernel.o
     val contract = kernel.contract
     val blockDimVec = new Vec(BlockDim)
     val gridDimVec = new Vec(GridDim)
     checkKernelDim(kernel)
+    kernel.body.foreach(checkBarrierUniformity)
+    checkAtomicFences(kernel)
     // Dimensions beyond the kernel dimension have size 1, so their indices are 0.
     val unusedDims = (kernel.kernelDim until 3)
       .flatMap(d => Seq((ThreadIdx, d), (BlockIdx, d)))
@@ -561,6 +1037,7 @@ case class EncodeGpuKernels[Pre <: Generation]()
         Seq((BlockDim, d) -> BigInt(1), (GridDim, d) -> BigInt(1))
       )
     val noShared = hasNoSharedMemNames(kernel) _
+    checkStaticLimits(kernel, knownSizes)
 
     currentKernel.having(kernel) {
       constantDims.having(constants) {
@@ -619,9 +1096,13 @@ case class EncodeGpuKernels[Pre <: Generation]()
               inRequiresOfKernel = true
               try {
                 foldStar(
-                  Seq(gridContext, nonZeroThreads, kernelInvs) ++
-                    unfoldStar(contractRequires).filter(noShared)
-                      .map(allThreadsInGrid(KernelNotInjective(kernel)))
+                  Seq(
+                    gridContext,
+                    nonZeroThreads,
+                    launchLimits(kernel, blockDimVec, gridDimVec),
+                    kernelInvs,
+                  ) ++ unfoldStar(contractRequires).filter(noShared)
+                    .map(allThreadsInGrid(KernelNotInjective(kernel)))
                 )
               } finally { inRequiresOfKernel = old }
             }

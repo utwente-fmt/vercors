@@ -751,8 +751,12 @@ case class CPPToCol[G](
       case ShiftExpression2(left, _, _, right) =>
         val l = convert(left)
         val r = convert(right)
-        // The true in BitUShr will be replaced in LangSpecificToCol
-        if (isSigned(l.t) || isSigned(r.t))
+        // The true in BitUShr will be replaced in LangSpecificToCol. A name
+        // in a contract is not resolved yet, so its type is unknown here:
+        // then the shift is taken to be unsigned (logical).
+        val signed = scala.util.Try(isSigned(l.t) || isSigned(r.t))
+          .getOrElse(false)
+        if (signed)
           BitShr(l, r, 0)(blame(expr))
         else
           BitUShr(l, r, 0, signed = true)(blame(expr))

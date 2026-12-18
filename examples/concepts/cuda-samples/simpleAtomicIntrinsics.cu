@@ -224,6 +224,8 @@ void print_array(int *array, int size)
     printf("}\n");
 }
 
+// The CUDA calls are not checked: main is verified assuming that they succeed
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
 // Program main
 int main(int argc, char **argv)
 {

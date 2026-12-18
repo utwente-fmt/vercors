@@ -7,7 +7,7 @@ double fabs(double x);
 //@ ensures \result >= 0;
 float fabsf(float x);
 double sqrt(double x);
-//@ ensures \result >= x;
+//@ ensures \result >= x && \result < x + 1;
 double ceil(double x);
 double floor(double x);
 float sqrtf(float x);
