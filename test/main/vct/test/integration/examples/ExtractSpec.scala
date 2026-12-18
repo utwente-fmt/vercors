@@ -266,7 +266,7 @@ void f(int* a) {
 """
 
   // The smoke check of the postcondition of an extracted part used to crash
-  vercors should fail withCode "framePost:false,extractPostUnsatisfiable" using silicon in "Extracted part with an unsatisfiable postcondition" c
+  vercors should fail withCode "framePost:false,postUnsatisfiable" using silicon in "Extracted part with an unsatisfiable postcondition" c
 """
 void f(int x) {
   /*@ extract frame

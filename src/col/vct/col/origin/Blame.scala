@@ -453,18 +453,6 @@ sealed trait ExtractFailure extends VerificationFailure
 sealed trait ExtractTerminationMeasureFailed
     extends TerminationMeasureFailed with ExtractFailure
 
-/** The postcondition of an extracted part (for a loop: its invariant and the
-  * negation of its condition) may be unsatisfiable.
-  */
-case class ExtractPostconditionUnsatisfiable(node: Extract[_])
-    extends ExtractFailure with NodeVerificationFailure {
-  override def code: String = "extractPostUnsatisfiable"
-  override def descInContext: String =
-    "The postcondition of this extracted part may be unsatisfiable (equivalent to false)."
-  override def inlineDescWithSource(source: String): String =
-    s"The postcondition of the extracted part `$source` may be unsatisfiable (equivalent to false)."
-}
-
 case class ExtractTerminationMeasureFailedNoClause(node: Extract[_])
     extends ExtractTerminationMeasureFailed with NodeVerificationFailure {
   override def code: String = "extractDecreasesFailedNoClause"
@@ -922,6 +910,15 @@ case class ExtractedKernelPostconditionFailed(
     s"The postcondition of `$node` may not hold, since $failure."
 }
 
+case class KernelPostconditionUnsatisfiable(node: CGpgpuKernelSpecifier[_])
+    extends KernelFailure with NodeVerificationFailure {
+  override def code: String = "postKernelUnsatisfiable"
+  override def descInContext: String =
+    "The postcondition of this kernel body, including its thread bounds and context, may be unsatisfiable (equivalent to false)."
+  override def inlineDescWithSource(source: String): String =
+    s"The postcondition of `$source` may be unsatisfiable."
+}
+
 case class ExtractedKernelPostconditionUnsatisfiable(
     node: CGpgpuKernelSpecifier[_]
 ) extends KernelFailure with NodeVerificationFailure {
@@ -995,6 +992,14 @@ case class KernelBarrierInconsistent(
   override def inlineDescWithSource(node: String, failure: String): String =
     s"The precondition of `$node` is not consistent with its postcondition, since $failure."
 }
+case class KernelBarrierUnsatisfiable(node: GpgpuBarrier[_])
+    extends KernelBarrierFailure with NodeVerificationFailure {
+  override def code: String = "kernelBarrierUnsatisfiable"
+  override def descInContext: String =
+    "The postcondition of this barrier may be unsatisfiable (equivalent to false)."
+  override def inlineDescWithSource(source: String): String =
+    s"The postcondition of `$node` may be unsatisfiable."
+}
 case class KernelBarrierInvariantBroken(
     failure: ContractFailure,
     node: GpgpuBarrier[_],
@@ -1055,6 +1060,16 @@ case class ParBarrierInconsistent(failure: ContractFailure, node: ParBarrier[_])
   override def inlineDescWithSource(node: String, failure: String): String =
     s"The precondition of `$node` is not consistent with its postcondition, since $failure."
 }
+
+case class ParBarrierUnsatisfiable(node: ParBarrier[_])
+    extends ParBarrierFailure with NodeVerificationFailure {
+  override def code: String = "barrierUnsatisfiable"
+  override def descInContext: String =
+    "The postcondition of this barrier may be unsatisfiable (equivalent to false)."
+  override def inlineDescWithSource(source: String): String =
+    s"The postcondition of `$source` may be unsatisfiable."
+}
+
 case class ParBarrierMayNotThrow(node: ParBarrier[_])
     extends ParBarrierFailure with NodeVerificationFailure {
   override def code: String = "barrierThrows"
@@ -1098,8 +1113,9 @@ case class ParPredicateNotInjective(block: ParBlock[_], predicate: Expr[_])
 }
 
 sealed trait ParBlockContractFailure extends ParBlockFailure
+sealed trait ParRegionFailure extends ParBlockContractFailure
 case class ParPreconditionFailed(failure: ContractFailure, node: ParRegion[_])
-    extends ParBlockContractFailure with WithContractFailure {
+    extends ParRegionFailure with WithContractFailure {
   override def baseCode: String = "parPreFailed"
   override def descInContext: String =
     "The precondition of this parallel region may not hold, since"
@@ -1116,6 +1132,25 @@ case class ParBlockPostconditionFailed(
   override def inlineDescWithSource(node: String, failure: String): String =
     s"The postcondition of `$node` may not hold, since $failure."
 }
+
+case class ParPreconditionUnsatisfiable(node: ParRegion[_])
+    extends ParRegionFailure with NodeVerificationFailure {
+  override def code: String = "parPreUnsatisfiable"
+  override def descInContext: String =
+    "The precondition of this parallel region may be unsatisfiable (equivalent to false)."
+  override def inlineDescWithSource(source: String): String =
+    s"The precondition of `$node` may be unsatisfiable."
+}
+
+case class ParBlockPostconditionUnsatisfiable(node: ParBlock[_])
+    extends ParBlockContractFailure with NodeVerificationFailure {
+  override def code: String = "parPostUnsatisfiable"
+  override def descInContext: String =
+    "The postcondition of this parallel block may be unsatisfiable (equivalent to false)."
+  override def inlineDescWithSource(source: String): String =
+    s"The postcondition of `$node` may be unsatisfiable."
+}
+
 case class ParBlockMayNotThrow(node: ParBlock[_])
     extends ParBlockContractFailure with NodeVerificationFailure {
   override def code: String = "parThrows"
@@ -1495,8 +1530,13 @@ case class ScaleNegative(node: Scale[_]) extends NodeVerificationFailure {
     s"The scale in `$source` may be negative."
 }
 
-case class NontrivialUnsatisfiable(node: ApplicableContract[_])
-    extends NodeVerificationFailure with BipConstructorFailure {
+sealed trait ContractUnsatisfiable
+    extends NodeVerificationFailure
+    with BipConstructorFailure
+    with FramedProofFailure
+
+case class NontrivialPreconditionUnsatisfiable(node: Node[_])
+    extends ContractUnsatisfiable {
   override def code: String = "unsatisfiable"
   override def descInContext: String =
     "The precondition of this contract may be unsatisfiable (equivalent to false). If this is intentional, replace it with `requires false`."
@@ -1504,9 +1544,8 @@ case class NontrivialUnsatisfiable(node: ApplicableContract[_])
     s"The precondition in `$source` may be unsatisfiable."
 }
 
-// from CheckPostconditionSatisfiability
-case class NontrivialPostconditionUnsatisfiable(node: ApplicableContract[_])
-    extends NodeVerificationFailure with ContractedFailure {
+case class NontrivialPostconditionUnsatisfiable(node: Node[_])
+    extends ContractUnsatisfiable {
   override def code: String = "postUnsatisfiable"
   override def descInContext: String =
     "The postcondition of this contract may be unsatisfiable (equivalent to false). If this is intentional, replace it with `ensures false`."
@@ -1643,8 +1682,21 @@ case class BipTransitionPreconditionUnsatisfiable(node: BipTransition[_])
     s"Precondition unsatisfiable for transition `$source`"
 }
 
+case class BipTransitionPostconditionUnsatisfiable(node: BipTransition[_])
+    extends BipTransitionFailure with NodeVerificationFailure {
+  override def code: String = "bipTransitionPostconditionUnsatisfiable"
+  override def descInContext: String =
+    "The postcondition of this transition is unsatisfiable (equivalent to false)."
+
+  override def inlineDescWithSource(source: String): String =
+    s"Postcondition unsatisfiable for transition `$source`"
+}
+
+trait BipOutgoingDataContractUnsatisfiable
+    extends JavaAnnotationFailure with NodeVerificationFailure
+
 case class BipOutgoingDataPreconditionUnsatisfiable(node: BipOutgoingData[_])
-    extends JavaAnnotationFailure with NodeVerificationFailure {
+    extends BipOutgoingDataContractUnsatisfiable {
   override def code: String = "bipOutgoingDataPreconditionUnsatisfiable"
   override def descInContext: String =
     "The precondition of this outgoing data is unsatisfiable (equivalent to false)."
@@ -1653,13 +1705,35 @@ case class BipOutgoingDataPreconditionUnsatisfiable(node: BipOutgoingData[_])
     s"Precondition unsatisfiable for outgoing data `$source`"
 }
 
+case class BipOutgoingDataPostconditionUnsatisfiable(node: BipOutgoingData[_])
+    extends BipOutgoingDataContractUnsatisfiable {
+  override def code: String = "bipOutgoingDataPostconditionUnsatisfiable"
+  override def descInContext: String =
+    "The postcondition of this outgoing data is unsatisfiable (equivalent to false)."
+
+  override def inlineDescWithSource(source: String): String =
+    s"Postcondition unsatisfiable for outgoing data `$source`"
+}
+
+trait BipGuardContractUnsatisfiable
+    extends JavaAnnotationFailure with NodeVerificationFailure
+
 case class BipGuardPreconditionUnsatisfiable(node: BipGuard[_])
-    extends JavaAnnotationFailure with NodeVerificationFailure {
+    extends BipGuardContractUnsatisfiable {
   override def code: String = "bipGuardPreconditionUnsatisfiable"
   override def descInContext: String =
     "The precondition of this guard (consisting of only the component invariant) is unsatisfiable (equivalent to false)."
   override def inlineDescWithSource(source: String): String =
     s"Precondition unsatisfiable for guard `$source`"
+}
+
+case class BipGuardPostconditionUnsatisfiable(node: BipGuard[_])
+    extends BipGuardContractUnsatisfiable {
+  override def code: String = "bipGuardPostconditionUnsatisfiable"
+  override def descInContext: String =
+    "The postcondition of this guard (consisting of only the component invariant) is unsatisfiable (equivalent to false)."
+  override def inlineDescWithSource(source: String): String =
+    s"Postcondition unsatisfiable for guard `$source`"
 }
 
 sealed trait BipGlueFailure extends VerificationFailure
@@ -1951,7 +2025,7 @@ object LLVMSretPerm
 
 object UnsafeDontCare {
   case class Satisfiability(reason: String)
-      extends UnsafeDontCare[NontrivialUnsatisfiable]
+      extends UnsafeDontCare[ContractUnsatisfiable]
   case class Contract(reason: String) extends UnsafeDontCare[ContractedFailure]
   case class Invocation(reason: String)
       extends UnsafeDontCare[InvocationFailure]

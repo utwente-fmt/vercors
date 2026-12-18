@@ -61,10 +61,6 @@ case object EncodeExtract extends RewriterBuilder {
               .blame(ExtractTerminationMeasureFailedNoClause(extract))
         case error: ContextEverywhereFailedInPost =>
           PanicBlame("Extracted method has no context contract").blame(error)
-        // Smoke check: an extracted part only knows its own contract (e.g. the
-        // loop invariant), so this usually means a fact is missing from it.
-        case NontrivialPostconditionUnsatisfiable(_) =>
-          extract.blame.blame(ExtractPostconditionUnsatisfiable(extract))
         case error: SignalsFailed =>
           PanicBlame("Extracted method cannot throw?").blame(error)
         case error: ExceptionNotInSignals =>
@@ -125,6 +121,9 @@ case class EncodeExtract[Pre <: Generation]() extends Rewriter[Pre] {
       ensures: Expr[Pre],
       postBlame: Blame[PostconditionFailed],
       decreases: Option[DecreasesClause[Pre]],
+      satBlame: Blame[ContractUnsatisfiable] = UnsafeDontCare.Satisfiability(
+        "It is acceptable that paths are not reachable in a program."
+      ),
   )(implicit o: Origin): InvokeProcedure[Post] = {
 
     body.collectFirst { case ret: Return[Pre] => ret }
@@ -176,9 +175,7 @@ case class EncodeExtract[Pre <: Generation]() extends Rewriter[Pre] {
         typeArgs = variables.dispatch(typeMap.keys.toSeq),
         body = Some(Block(Seq(dispatch(inForOutAssign), dispatch(newBody)))),
         contract = contract(
-          UnsafeDontCare.Satisfiability(
-            "It is acceptable that paths are not reachable in a program."
-          ),
+          satBlame,
           requires = UnitAccountedPredicate(dispatch(fixedRequires)),
           ensures = UnitAccountedPredicate(dispatch(newEnsures)),
           decreases = fixedDecreases.map(dispatch),
@@ -264,6 +261,7 @@ case class EncodeExtract[Pre <: Generation]() extends Rewriter[Pre] {
               post,
               FramedProofPostconditionFailed(proof),
               decreases,
+              proof.blame,
             )(extract.o)
 
           case other => throw WrongExtractNode(other)

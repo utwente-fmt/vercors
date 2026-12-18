@@ -74,7 +74,7 @@ abstract class ToCol[G](
     }
 
     def consumeApplicableContract(
-        blame: Blame[NontrivialUnsatisfiable]
+        blame: Blame[ContractUnsatisfiable]
     )(implicit o: Origin): ApplicableContract[G1] = {
       ApplicableContract(
         UnitAccountedPredicate(AstBuildHelpers.foldStar(consume(requires))),

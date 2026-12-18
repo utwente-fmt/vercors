@@ -10,7 +10,7 @@ import vct.col.origin.{
   ExpectedErrorTrippedTwice,
   FilterExpectedErrorBlame,
   NontrivialPostconditionUnsatisfiable,
-  NontrivialUnsatisfiable,
+  NontrivialPreconditionUnsatisfiable,
   Origin,
   PanicBlame,
   UnsafeDontCare,
@@ -43,19 +43,40 @@ case object CheckContractSatisfiability extends RewriterBuilderArg[Boolean] {
         case _: ExpectedErrorTrippedTwice =>
         // Ignore: Carbon may report the assert failed, even when the contract is not well-formed.
         case ExpectedErrorNotTripped(_) =>
-          contract.blame.blame(NontrivialUnsatisfiable(contract))
+          contract.blame.blame(NontrivialPreconditionUnsatisfiable(contract))
+      }
+  }
+
+  case class AssertPassedFramedNontrivialUnsatisfiable(frame: FramedProof[_])
+      extends Blame[ExpectedErrorFailure] {
+    override def blame(error: ExpectedErrorFailure): Unit =
+      error match {
+        case _: ExpectedErrorTrippedTwice =>
+        // Ignore: Carbon may report the assert failed, even when the contract is not well-formed.
+        case ExpectedErrorNotTripped(_) =>
+          frame.blame.blame(NontrivialPreconditionUnsatisfiable(frame))
       }
   }
 
   case class AssertPassedPostconditionUnsatisfiable(
-      contract: ApplicableContract[_],
-      applicable: ContractApplicable[_],
+      contract: ApplicableContract[_]
   ) extends Blame[ExpectedErrorFailure] {
     override def blame(error: ExpectedErrorFailure): Unit =
       error match {
         case _: ExpectedErrorTrippedTwice =>
         case ExpectedErrorNotTripped(_) =>
-          applicable.blame.blame(NontrivialPostconditionUnsatisfiable(contract))
+          contract.blame.blame(NontrivialPostconditionUnsatisfiable(contract))
+      }
+  }
+
+  case class AssertPassedFramedPostconditionUnsatisfiable(
+      framed: FramedProof[_]
+  ) extends Blame[ExpectedErrorFailure] {
+    override def blame(error: ExpectedErrorFailure): Unit =
+      error match {
+        case _: ExpectedErrorTrippedTwice =>
+        case ExpectedErrorNotTripped(_) =>
+          framed.blame.blame(NontrivialPostconditionUnsatisfiable(framed))
       }
   }
 
@@ -78,7 +99,8 @@ case class CheckContractSatisfiability[Pre <: Generation](
 
   private def returnTypeOf(ca: ContractApplicable[Pre]): Option[Type[Pre]] =
     ca match {
-      case p: Procedure[Pre] => Some(p.returnType).filterNot(_ == TVoid[Pre]())
+      case p: AbstractMethod[Pre] =>
+        Some(p.returnType).filterNot(_ == TVoid[Pre]())
       case f: AbstractFunction[Pre] => Some(f.returnType)
       case _ => None
     }
@@ -158,51 +180,23 @@ case class CheckContractSatisfiability[Pre <: Generation](
         val err = ExpectedError(
           "assertFailed:false",
           origin,
-          AssertPassedPostconditionUnsatisfiable(contract, applicable),
+          AssertPassedPostconditionUnsatisfiable(contract),
         )
-        val onlyAssertBlame = FilterExpectedErrorBlame(
-          PanicBlame("A boolean assert can only report assertFailed:false"),
+        declarePostconditionCheck(
           err,
+          precond,
+          ts.keys,
+          in.keys ++ inForOut.keys.map(_._1).toSeq,
+          extracted,
         )
-        expectedErrors.top += err
-        variables.scope {
-          localHeapVariables.scope {
-            globalDeclarations.declare(
-              wellFormednessBlame.having(NotWellFormedIgnoreCheckSat(err)) {
-                procedure(
-                  blame = PanicBlame(
-                    "The postcondition of a method checking post-sat is empty"
-                  ),
-                  contractBlame = UnsafeDontCare.Satisfiability(
-                    "the precondition of a check-post-sat method is only there to check it."
-                  ),
-                  requires = UnitAccountedPredicate(dispatch(precond)),
-                  typeArgs = variables.dispatch(ts.keys),
-                  args = variables
-                    .dispatch(in.keys ++ inForOut.keys.map(_._1).toSeq),
-                  body = Some(Scope[Post](
-                    Nil,
-                    Block(Seq(
-                      Exhale(dispatch(precond))(PanicBlame(
-                        "Exhaling just inhaled precondition should not fail"
-                      )),
-                      Inhale(dispatch(extracted)),
-                      Assert(ff)(onlyAssertBlame),
-                    )),
-                  )),
-                )
-              }
-            )
-          }
-        }
     }
   }
 
-  def checkSatisfiability(
+  def checkPrecondition(
       contract: ApplicableContract[Pre],
       applicable: ContractApplicable[Pre],
   ): Unit = {
-    implicit val origin: Origin = applicable.o.where(prefix = "checksat")
+    implicit val origin: Origin = applicable.o.where(prefix = "checkPreSat")
     foldStar(splitAccountedPredicate(contract.requires)) match {
       case BooleanValue(false) =>
       // Assume the contract is not intended to be satisfiable
@@ -214,37 +208,147 @@ case class CheckContractSatisfiability[Pre <: Generation](
           origin,
           AssertPassedNontrivialUnsatisfiable(contract),
         )
-        val onlyAssertBlame = FilterExpectedErrorBlame(
-          PanicBlame("A boolean assert can only report assertFailed:false"),
-          err,
-        )
-        expectedErrors.top += err
+        declarePreconditionCheck(err, pred)
+    }
+  }
+
+  def checkPostcondition(frame: FramedProof[Pre]): Unit = {
+    implicit val origin: Origin = frame.o.where(prefix = "checkPostSat")
+
+    val ensuresPred = unfoldStar(frame.post).reduceOption[Expr[Pre]] {
+      case (e1 @ BooleanValue(false), _) => e1
+      case (_, e2 @ BooleanValue(false)) => e2
+      case (BooleanValue(true), e2) => e2
+      case (e1, BooleanValue(true)) => e1
+      case (e1, e2) => Star(e1, e2)(e1.o)
+    }.getOrElse(BooleanValue[Pre](true))
+    if (hasUnsupportedExpression(ensuresPred))
+      return
+    ensuresPred match {
+      case BooleanValue(
+            false
+          ) => // trivially false postcondition — skip (already always an error)
+      case BooleanValue(true) => // trivially true — nothing to check
+      case _ =>
         val extractObj = Extract[Pre]()
-        val (result, extractObj.Data(ts, in, inForOut, _, _, _)) =
-          try { (extractObj.extract(pred), extractObj.finish()) }
-          catch { case _: GenericsNotSupported => return }
-        variables.scope {
-          localHeapVariables.scope {
-            globalDeclarations.declare(procedure(
+        val (extracted, precond, extractObj.Data(ts, in, inForOut, _, _, _)) =
+          try {
+            (
+              extractObj.extract(ensuresPred),
+              extractObj.extract(frame.pre),
+              extractObj.finish(),
+            )
+          } catch { case _: GenericsNotSupported => return }
+        if (hasUnsupportedExpression(precond))
+          return
+
+        val err = ExpectedError(
+          "assertFailed:false",
+          origin,
+          AssertPassedFramedPostconditionUnsatisfiable(frame),
+        )
+        declarePostconditionCheck(
+          err,
+          precond,
+          ts.keys,
+          in.keys ++ inForOut.keys.map(_._1).toSeq,
+          extracted,
+        )
+    }
+  }
+
+  def checkPrecondition(frame: FramedProof[Pre]): Unit = {
+    implicit val origin: Origin = frame.o.where(prefix = "checkPreSat")
+    frame.pre match {
+      case BooleanValue(false) =>
+      // Assume the contract is not intended to be satisfiable
+      case pred =>
+        if (hasUnsupportedExpression(pred))
+          return
+        val err = ExpectedError(
+          "assertFailed:false",
+          origin,
+          AssertPassedFramedNontrivialUnsatisfiable(frame),
+        )
+        declarePreconditionCheck(err, pred)
+    }
+  }
+
+  def declarePreconditionCheck(err: ExpectedError, pred: Expr[Pre])(
+      implicit o: Origin
+  ): Unit = {
+    val onlyAssertBlame = FilterExpectedErrorBlame(
+      PanicBlame("A boolean assert can only report assertFailed:false"),
+      err,
+    )
+    expectedErrors.top += err
+    val extractObj = Extract[Pre]()
+    val (result, extractObj.Data(ts, in, inForOut, _, _, _)) =
+      try { (extractObj.extract(pred), extractObj.finish()) }
+      catch { case _: GenericsNotSupported => return }
+    variables.scope {
+      localHeapVariables.scope {
+        globalDeclarations.declare(procedure(
+          blame = PanicBlame(
+            "The postcondition of a method checking satisfiability is empty"
+          ),
+          contractBlame = UnsafeDontCare.Satisfiability(
+            "the precondition of a check-sat method is only there to check it."
+          ),
+          requires =
+            UnitAccountedPredicate(
+              wellFormednessBlame.having(NotWellFormedIgnoreCheckSat(err)) {
+                dispatch(result)
+              }
+            )(result.o),
+          typeArgs = variables.dispatch(ts.keys),
+          args = variables.dispatch(in.keys ++ inForOut.keys.map(_._1).toSeq),
+          body = Some(Scope[Post](Nil, Assert(ff)(onlyAssertBlame))),
+        ))
+      }
+    }
+  }
+
+  def declarePostconditionCheck(
+      err: ExpectedError,
+      precond: Expr[Pre],
+      ts: Iterable[Variable[Pre]],
+      in: Iterable[Variable[Pre]],
+      extracted: Expr[Pre],
+  )(implicit o: Origin): Unit = {
+    val onlyAssertBlame = FilterExpectedErrorBlame(
+      PanicBlame("A boolean assert can only report assertFailed:false"),
+      err,
+    )
+    expectedErrors.top += err
+    variables.scope {
+      localHeapVariables.scope {
+        globalDeclarations.declare(
+          wellFormednessBlame.having(NotWellFormedIgnoreCheckSat(err)) {
+            procedure(
               blame = PanicBlame(
-                "The postcondition of a method checking satisfiability is empty"
+                "The postcondition of a method checking post-sat is empty"
               ),
               contractBlame = UnsafeDontCare.Satisfiability(
-                "the precondition of a check-sat method is only there to check it."
+                "the precondition of a check-post-sat method is only there to check it."
               ),
-              requires =
-                UnitAccountedPredicate(
-                  wellFormednessBlame.having(NotWellFormedIgnoreCheckSat(err)) {
-                    dispatch(result)
-                  }
-                )(result.o),
-              typeArgs = variables.dispatch(ts.keys),
-              args = variables
-                .dispatch(in.keys ++ inForOut.keys.map(_._1).toSeq),
-              body = Some(Scope[Post](Nil, Assert(ff)(onlyAssertBlame))),
-            ))
+              requires = UnitAccountedPredicate(dispatch(precond)),
+              typeArgs = variables.dispatch(ts),
+              args = variables.dispatch(in),
+              body = Some(Scope[Post](
+                Nil,
+                Block(Seq(
+                  Exhale(dispatch(precond))(PanicBlame(
+                    "Exhaling just inhaled precondition should not fail"
+                  )),
+                  Inhale(dispatch(extracted)),
+                  Assert(ff)(onlyAssertBlame),
+                )),
+              )),
+            )
           }
-        }
+        )
+      }
     }
   }
 
@@ -264,13 +368,25 @@ case class CheckContractSatisfiability[Pre <: Generation](
       case _ => super.dispatch(decl)
     }
 
+  override def dispatch(stat: Statement[Pre]): Statement[Post] = {
+    if (doCheck) {
+      stat match {
+        case frame: FramedProof[Pre] =>
+          checkPrecondition(frame)
+          checkPostcondition(frame)
+        case _ =>
+      }
+    }
+    super.dispatch(stat)
+  }
+
   override def dispatch(
       contract: ApplicableContract[Pre]
   ): ApplicableContract[Post] = {
     if (doCheck) {
       currentApplicable.topOption.foreach(app => {
 
-        checkSatisfiability(contract, app)
+        checkPrecondition(contract, app)
         checkPostcondition(contract, app)
       })
     }

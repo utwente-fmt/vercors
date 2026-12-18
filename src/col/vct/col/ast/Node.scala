@@ -310,11 +310,11 @@ final case class TVeyMontChannel[G](channelType: String)(
 @family
 sealed trait ParRegion[G] extends NodeFamily[G] with ParRegionImpl[G]
 final case class ParParallel[G](regions: Seq[ParRegion[G]])(
-    val blame: Blame[ParPreconditionFailed]
+    val blame: Blame[ParRegionFailure]
 )(implicit val o: Origin)
     extends ParRegion[G] with ParParallelImpl[G]
 final case class ParSequential[G](regions: Seq[ParRegion[G]])(
-    val blame: Blame[ParPreconditionFailed]
+    val blame: Blame[ParRegionFailure]
 )(implicit val o: Origin)
     extends ParRegion[G] with ParSequentialImpl[G]
 @scopes[Variable]
@@ -1029,7 +1029,7 @@ final case class ApplicableContract[G](
     givenArgs: Seq[Variable[G]],
     yieldsArgs: Seq[Variable[G]],
     decreases: Option[DecreasesClause[G]],
-)(val blame: Blame[NontrivialUnsatisfiable])(implicit val o: Origin)
+)(val blame: Blame[ContractUnsatisfiable])(implicit val o: Origin)
     extends NodeFamily[G] with ApplicableContractImpl[G]
 
 /** @inheritdoc */
@@ -3832,7 +3832,7 @@ final class BipOutgoingData[G](
     val t: Type[G],
     val body: Statement[G],
     val pure: Boolean,
-)(val blame: Blame[BipOutgoingDataPreconditionUnsatisfiable])(
+)(val blame: Blame[BipOutgoingDataContractUnsatisfiable])(
     implicit val o: Origin
 ) extends BipData[G] with BipOutgoingDataImpl[G]
 final case class BipLocalIncomingData[G](ref: Ref[G, BipIncomingData[G]])(
@@ -3865,7 +3865,7 @@ final class BipGuard[G](
     val data: Seq[Ref[G, BipIncomingData[G]]],
     val body: Statement[G],
     val pure: Boolean,
-)(val blame: Blame[BipGuardPreconditionUnsatisfiable])(implicit val o: Origin)
+)(val blame: Blame[BipGuardContractUnsatisfiable])(implicit val o: Origin)
     extends ClassDeclaration[G] with BipGuardImpl[G]
 final case class BipGuardInvocation[G](
     obj: Expr[G],
@@ -3916,7 +3916,7 @@ final class VCLLVMFunctionContract[G](
     val value: String,
     val variableRefs: Seq[(String, Ref[G, Variable[G]])],
     val invokableRefs: Seq[(String, Ref[G, LLVMCallable[G]])],
-)(val blame: Blame[NontrivialUnsatisfiable])(implicit val o: Origin)
+)(val blame: Blame[ContractUnsatisfiable])(implicit val o: Origin)
     extends LLVMFunctionContract[G] with VCLLVMFunctionContractImpl[G] {
   var data: Option[ApplicableContract[G]] = None
 }
@@ -3928,7 +3928,7 @@ final case class PallasFunctionContract[G](
     llvmYieldsArgs: Seq[LLVMFunctionArgument[G]],
     assumed: Boolean = false,
     external: Boolean,
-)(val blame: Blame[NontrivialUnsatisfiable])(implicit val o: Origin)
+)(val blame: Blame[ContractUnsatisfiable])(implicit val o: Origin)
     extends LLVMFunctionContract[G] with PallasFunctionContractImpl[G]
 
 final case class LLVMLoopContract[G](invariant: Expr[G])(

@@ -70,9 +70,14 @@ case object LangCToCol {
           PanicBlame(
             "The precondition of an extracted gpu body should only fail in the complete kernel"
           ).blame(preFailed)
+        case NontrivialPreconditionUnsatisfiable(
+              _
+            ) => // Ignored since this should already be checked elsewhere
         case FramedProofPostFailed(failure, _) =>
           kernel.blame
             .blame(ExtractedKernelPostconditionFailed(failure, kernel))
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          kernel.blame.blame(ExtractedKernelPostconditionUnsatisfiable(kernel))
       }
   }
 
@@ -80,8 +85,6 @@ case object LangCToCol {
       extends Blame[ExtractFailure] {
     override def blame(error: ExtractFailure): Unit =
       error match {
-        case _: ExtractPostconditionUnsatisfiable =>
-          kernel.blame.blame(ExtractedKernelPostconditionUnsatisfiable(kernel))
         case failure: ExtractTerminationMeasureFailed =>
           PanicBlame(
             "The decrease clause should fail on the kernel, not the extracted body"
@@ -239,8 +242,13 @@ case object LangCToCol {
           PanicBlame(
             "Kernel parallel block precondition cannot fail, since an identical predicate is required before."
           ).blame(error)
+        case ParPreconditionUnsatisfiable(
+              _
+            ) => // Should already be checked previously
         case ParBlockPostconditionFailed(failure, _) =>
           kernel.blame.blame(KernelPostconditionFailed(failure, Left(kernel)))
+        case ParBlockPostconditionUnsatisfiable(_) =>
+          kernel.blame.blame(KernelPostconditionUnsatisfiable(kernel))
         case ParBlockMayNotThrow(_) =>
           PanicBlame(
             "Please don't throw exceptions from a gpgpu kernel, it's not polite."
@@ -256,6 +264,8 @@ case object LangCToCol {
           barrier.blame.blame(KernelBarrierNotEstablished(failure, barrier))
         case ParBarrierInconsistent(failure, _) =>
           barrier.blame.blame(KernelBarrierInconsistent(failure, barrier))
+        case ParBarrierUnsatisfiable(_) =>
+          barrier.blame.blame(KernelBarrierUnsatisfiable(barrier))
         case ParBarrierMayNotThrow(_) =>
           PanicBlame(
             "Please don't throw exceptions from a gpgpu barrier, it's not polite."
