@@ -88,12 +88,13 @@
 
 // Increment without atomics: threads race on shared elements and lose updates
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 1000 && gridDim.x == 1000;
   context_everywhere g != NULL && \pointer_length(g) == 10;
   kernel_invariant (\forall* int j; 0 <= j && j < 10; Perm({:g[j]:}, write));
 @*/
-__global__ void increment(int *g)
+__global__ void increment(/*@unique<1>*/ int *g)
 {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     // ceil_div rounds up the grid, this may launch extra threads
@@ -106,13 +107,15 @@ __global__ void increment(int *g)
 }
 
 // Increment with atomicAdd: read-modify-write is one indivisible operation
+// (no extract_body: the atomics need the kernel invariant, which an
+// extracted kernel body cannot use)
 /*@
   kernel_dim 1;
   context blockDim.x == 1000 && gridDim.x == 1000;
   context_everywhere g != NULL && \pointer_length(g) == 10;
   kernel_invariant (\forall* int j; 0 <= j && j < 10; Perm({:g[j]:}, write));
 @*/
-__global__ void increment_atomic(int *g)
+__global__ void increment_atomic(/*@unique<1>*/ int *g)
 {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid < NUM_THREADS) {
@@ -124,12 +127,13 @@ __global__ void increment_atomic(int *g)
 // Max without atomics: another thread can write between the compare and the
 // store, so a smaller value can overwrite a larger one
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 1000 && gridDim.x == 1000;
   context_everywhere g != NULL && \pointer_length(g) == 10;
   kernel_invariant (\forall* int j; 0 <= j && j < 10; Perm({:g[j]:}, write));
 @*/
-__global__ void max(int *g)
+__global__ void max(/*@unique<1>*/ int *g)
 {
     // each thread contributes its global index as the value
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -141,13 +145,15 @@ __global__ void max(int *g)
 }
 
 // Max with atomicMax: the compare and the store happen as one operation
+// (no extract_body: the atomics need the kernel invariant, which an
+// extracted kernel body cannot use)
 /*@
   kernel_dim 1;
   context blockDim.x == 1000 && gridDim.x == 1000;
   context_everywhere g != NULL && \pointer_length(g) == 10;
   kernel_invariant (\forall* int j; 0 <= j && j < 10; Perm({:g[j]:}, write));
 @*/
-__global__ void max_atomic(int *g)
+__global__ void max_atomic(/*@unique<1>*/ int *g)
 {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid < NUM_THREADS) {
@@ -159,12 +165,13 @@ __global__ void max_atomic(int *g)
 // Increment written as compare-and-swap, without atomics: the value can change
 // between the compare and the swap, so increments are lost
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 1000 && gridDim.x == 1000;
   context_everywhere g != NULL && \pointer_length(g) == 10;
   kernel_invariant (\forall* int j; 0 <= j && j < 10; Perm({:g[j]:}, write));
 @*/
-__global__ void cas(int *g)
+__global__ void cas(/*@unique<1>*/ int *g)
 {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid < NUM_THREADS) {
@@ -179,13 +186,15 @@ __global__ void cas(int *g)
 // Increment with an atomicCAS retry loop: the classic pattern for building
 // any atomic operation out of compare-and-swap. atomicCAS returns the value
 // it found: if another thread interfered, the swap did not happen and we retry
+// (no extract_body: the atomics need the kernel invariant, which an
+// extracted kernel body cannot use)
 /*@
   kernel_dim 1;
   context blockDim.x == 1000 && gridDim.x == 1000;
   context_everywhere g != NULL && \pointer_length(g) == 10;
   kernel_invariant (\forall* int j; 0 <= j && j < 10; Perm({:g[j]:}, write));
 @*/
-__global__ void cas_atomic(int *g)
+__global__ void cas_atomic(/*@unique<1>*/ int *g)
 {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid < NUM_THREADS) {
@@ -246,7 +255,7 @@ int main(int argc, char **argv)
     const int ARRAY_BYTES = ARRAY_SIZE * sizeof(int);
 
     // declare and allocate GPU memory (zeroed with cudaMemset before each run)
-    int *d_array;
+    /*@unique<1>*/ int *d_array;
     cudaMalloc((void **)&d_array, ARRAY_BYTES);
 
     // CUDA events record timestamps on the GPU stream to measure device time

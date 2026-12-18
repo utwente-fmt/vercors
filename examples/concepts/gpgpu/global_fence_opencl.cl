@@ -4,6 +4,7 @@
 
 
 /*@
+  extract_body
   kernel_dim 1;
   context get_local_size(0) == 32;
   context get_num_groups(0) == 4;
@@ -20,8 +21,11 @@
 
   ensures \gtid<n ==> {:out[\gtid]:} == \old(out[\gtid]) + in[0];
 @*/
-__kernel void blur_x(global int* in, global int* out, int n, global int* s) {
+__kernel void blur_x(/*@unique<1>*/ global int* in, /*@unique<2>*/ global int* out, int n, /*@unique<3>*/ global int* s) {
   int tid = get_group_id(0) * get_local_size(0) + get_local_id(0);
+  // The value of out before the barrier (\old in a barrier contract is not
+  // supported together with extract_body)
+  //@ ghost int out0 = tid < n ? out[tid] : 0;
   if(get_local_id(0) == 0) {
     s[get_group_id(0)] = in[0];
   }
@@ -29,7 +33,7 @@ __kernel void blur_x(global int* in, global int* out, int n, global int* s) {
   /*@
     context Perm(in[0], write \ (get_local_size(0) * get_num_groups(0)));
     context \gtid<n ==> Perm({:out[\gtid]:}, write);
-    context \gtid<n ==> \old(out[\gtid]) == {:out[get_group_id(0) * get_local_size(0) + get_local_id(0)]:};
+    context \gtid<n ==> out0 == {:out[get_group_id(0) * get_local_size(0) + get_local_id(0)]:};
 
     requires get_local_id(0) == 0 ==> Perm(s[get_group_id(0)], write);
     requires get_local_id(0) == 0 ==> s[get_group_id(0)] == in[0];

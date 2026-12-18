@@ -27,6 +27,7 @@ pure float stencil(seq<float> g, int r, int c) =
 // cuda_matmul_tiled.cu, the specification uses a ghost sequence _in with the
 // input and a pure function over it.
 /*@
+  extract_body
   kernel_dim 2;
   given seq<float> _in;
   context_everywhere |_in| == N() * N();
@@ -39,7 +40,7 @@ pure float stencil(seq<float> g, int r, int c) =
   ensures interior((blockIdx.y * TILE() + threadIdx.y), (blockIdx.x * TILE() + threadIdx.x)) ==> {:2:out[(blockIdx.y * TILE() + threadIdx.y) * N() + (blockIdx.x * TILE() + threadIdx.x)]:} == stencil(_in, (blockIdx.y * TILE() + threadIdx.y), (blockIdx.x * TILE() + threadIdx.x));
   ensures !interior((blockIdx.y * TILE() + threadIdx.y), (blockIdx.x * TILE() + threadIdx.x)) ==> {:2:out[(blockIdx.y * TILE() + threadIdx.y) * N() + (blockIdx.x * TILE() + threadIdx.x)]:} == _in[(blockIdx.y * TILE() + threadIdx.y) * N() + (blockIdx.x * TILE() + threadIdx.x)];
 @*/
-__global__ void jacobi(const float *in, float *out) {
+__global__ void jacobi(/*@unique<1>*/ const float *in, /*@unique<2>*/ float *out) {
   int r = blockIdx.y * TILE + threadIdx.y;
   int c = blockIdx.x * TILE + threadIdx.x;
   if (0 < r && r < N - 1 && 0 < c && c < N - 1) {
@@ -68,7 +69,8 @@ int main() {
     //@ ghost _in = _in + seq<float>{h_in[i]};
   }
 
-  float *d_in, *d_out;
+  /*@unique<1>*/ float *d_in;
+  /*@unique<2>*/ float *d_out;
   cudaMalloc((void **)&d_in, N * N * sizeof(float));
   cudaMalloc((void **)&d_out, N * N * sizeof(float));
   cudaMemcpy(d_in, h_in, N * N * sizeof(float), cudaMemcpyHostToDevice);

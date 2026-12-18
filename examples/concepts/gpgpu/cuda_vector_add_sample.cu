@@ -19,6 +19,7 @@
 //@ inline pure int BLOCKS() = 4;
 
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == THREADS_PER_BLOCK() && gridDim.x == BLOCKS();
   context_everywhere numElements == N();
@@ -27,7 +28,7 @@
   context \gtid < N() ==> Perm({:A[\gtid]:}, 1\2) ** Perm({:2:B[\gtid]:}, 1\2) ** Perm({:3:C[\gtid]:}, write);
   ensures \gtid < N() ==> {:3:C[\gtid]:} == A[\gtid] + B[\gtid];
 @*/
-__global__ void vectorAdd(const float *A, const float *B, float *C, int numElements) {
+__global__ void vectorAdd(/*@unique<1>*/ const float *A, /*@unique<2>*/ const float *B, /*@unique<3>*/ float *C, int numElements) {
   int i = blockDim.x * blockIdx.x + threadIdx.x;
   if (i < numElements) {
     C[i] = A[i] + B[i];
@@ -53,7 +54,9 @@ int main() {
     h_B[i] = 2 * i;
   }
 
-  float *d_A, *d_B, *d_C;
+  /*@unique<1>*/ float *d_A;
+  /*@unique<2>*/ float *d_B;
+  /*@unique<3>*/ float *d_C;
   cudaMalloc((void **)&d_A, N * sizeof(float));
   cudaMalloc((void **)&d_B, N * sizeof(float));
   cudaMalloc((void **)&d_C, N * sizeof(float));

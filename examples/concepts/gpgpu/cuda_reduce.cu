@@ -13,6 +13,7 @@
 // the barrier hands s[tid + stride / 2] to thread tid for the next step, and
 // s[0] to thread 0 after the last step.
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == BLOCK() && gridDim.x == 4;
   context_everywhere in != NULL && \pointer_length(in) == 4 * BLOCK();
@@ -21,7 +22,7 @@
   context threadIdx.x == 0 ==> Perm({:out[blockIdx.x]:}, write);
   requires Perm({:s[threadIdx.x]:}, write);
 @*/
-__global__ void reduceSum(const int *in, int *out) {
+__global__ void reduceSum(/*@unique<1>*/ const int *in, /*@unique<2>*/ int *out) {
   __shared__ int s[BLOCK];
   int tid = threadIdx.x;
   s[tid] = in[blockIdx.x * BLOCK + tid];

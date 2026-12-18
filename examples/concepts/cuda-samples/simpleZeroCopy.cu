@@ -63,6 +63,7 @@
 // nelem = 1048576 elements in blocks of 256 threads. The grid size is
 // computed with floats (ceil), so the contract holds for any grid size.
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 256;
   context_everywhere N == 1048576;
@@ -73,7 +74,7 @@
   context \gtid < N ==> Perm({:3:c[\gtid]:}, write);
   ensures \gtid < N ==> {:3:c[\gtid]:} == a[\gtid] + b[\gtid];
 @*/
-__global__ void vectorAddGPU(float *a, float *b, float *c, int N)
+__global__ void vectorAddGPU(/*@unique<1>*/ float *a, /*@unique<2>*/ float *b, /*@unique<3>*/ float *c, int N)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -101,9 +102,16 @@ int main(int argc, char **argv)
     char          *device = NULL;
     unsigned int   flags;
     size_t         bytes;
-    float         *a, *b, *c;          // Pinned memory allocated on the CPU
+    // Pinned memory allocated on the CPU (mapped to d_a, d_b and d_c, so with
+    // the same unique types)
+    /*@unique<1>*/ float *a;
+    /*@unique<2>*/ float *b;
+    /*@unique<3>*/ float *c;
     float         *a_UA, *b_UA, *c_UA; // Non-4K Aligned Pinned memory on the CPU
-    float         *d_a, *d_b, *d_c;    // Device pointers for mapped memory
+    // Device pointers for mapped memory
+    /*@unique<1>*/ float *d_a;
+    /*@unique<2>*/ float *d_b;
+    /*@unique<3>*/ float *d_c;
     float          errorNorm, refNorm, ref, diff;
     cudaDeviceProp deviceProp;
 

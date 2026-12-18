@@ -96,6 +96,9 @@ opaque pure seq<int> toSeqH(int* arr, int len, int j) = j == 0 ?
   [t: int] : toSeqH(arr, len, j-1) + [arr[j-1]];
 */
 
+// No extract_body: the atomics need the kernel invariant, which an extracted
+// kernel body cannot use. in has no unique type: it is passed to the
+// recursive toSeq, and its unique copies run out of memory.
 /*@
     kernel_dim 1;
     given int* contrib;
@@ -118,7 +121,7 @@ opaque pure seq<int> toSeqH(int* arr, int len, int j) = j == 0 ?
         sumContrib(in_seq, toSeq(contrib, len), len) == out[0]
         ;
 @*/
-__global__ void sum_kernel(int* in, int len, int* out) {
+__global__ void sum_kernel(int* in, int len, /*@unique<1>*/ int* out) {
     int tid = threadIdx.x + blockIdx.x * blockDim.x;
     if (tid < len){
       int tmp = in[tid];
@@ -147,7 +150,7 @@ void setArray(int* xs, int size, int value);
       ensures \result == sum(toSeq(in, size)); @*/
 int sum(int *in, int size) {
   int* d_in;
-  int* d_out;
+  /*@unique<1>*/ int* d_out;
   cudaMalloc((void**)&d_in, size * sizeof(int));
   cudaMalloc((void**)&d_out, sizeof(int));
 

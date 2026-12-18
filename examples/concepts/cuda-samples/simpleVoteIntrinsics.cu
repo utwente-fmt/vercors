@@ -288,9 +288,11 @@ int checkResultsVoteAnyKernel3(bool *hinfo, int size)
 int main(int argc, char **argv)
 {
     unsigned int *h_input, *h_result;
-    unsigned int *d_input, *d_result;
+    /*@unique<1>*/ unsigned int *d_input;
+    /*@unique<2>*/ unsigned int *d_result;
 
-    bool *dinfo = NULL, *hinfo = NULL;
+    /*@unique<3>*/ bool *dinfo = NULL;
+    bool *hinfo = NULL;
     int   error_count[3] = {0, 0, 0};
 
     cudaDeviceProp deviceProp;

@@ -13,6 +13,8 @@
 // atomic increment, as in the usual CUDA histogram sample. Verified: memory
 // safety and race freedom (the bins are in the kernel invariant, so only
 // atomics may access them), and that bins never become negative.
+// No extract_body: the atomics need the kernel invariant, which an extracted
+// kernel body cannot use.
 /*@
   kernel_dim 1;
   context blockDim.x == 256 && gridDim.x == N() / 256;
@@ -22,7 +24,7 @@
   kernel_invariant (\forall* int b; 0 <= b && b < BINS(); Perm({:bins[b]:}, write));
   kernel_invariant (\forall int b; 0 <= b && b < BINS(); {:bins[b]:} >= 0);
 @*/
-__global__ void histogram(const int *data, int *bins) {
+__global__ void histogram(/*@unique<1>*/ const int *data, /*@unique<2>*/ int *bins) {
   int i = blockIdx.x * blockDim.x + threadIdx.x;
   int v = data[i];
   int b = v % BINS;

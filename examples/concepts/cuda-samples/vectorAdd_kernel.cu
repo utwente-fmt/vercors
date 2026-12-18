@@ -46,6 +46,7 @@
 
 // Device code
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 256 && gridDim.x == 196;
   context_everywhere N == 50000;
@@ -57,7 +58,7 @@
   context \gtid < N ==> Perm({:3:C[\gtid]:}, write);
   ensures \gtid < N ==> {:3:C[\gtid]:} == A[\gtid] + B[\gtid];
 @*/
-extern "C" __global__ void VecAdd_kernel(const float *A, const float *B, float *C, int N)
+extern "C" __global__ void VecAdd_kernel(/*@unique<1>*/ const float *A, /*@unique<2>*/ const float *B, /*@unique<3>*/ float *C, int N)
 {
     int i = blockDim.x * blockIdx.x + threadIdx.x;
 

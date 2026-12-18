@@ -92,6 +92,7 @@
 
 template <int BLOCK_SIZE>
 /*@
+  extract_body
   kernel_dim 2;
   context blockDim.x == BLOCK_SIZE && blockDim.y == BLOCK_SIZE;
   context gridDim.x == WB() / BLOCK_SIZE && gridDim.y == HA() / BLOCK_SIZE;
@@ -104,7 +105,7 @@ template <int BLOCK_SIZE>
   context Perm({:C[(blockIdx.y * BLOCK_SIZE + threadIdx.y) * WB() + blockIdx.x * BLOCK_SIZE + threadIdx.x]:}, write);
   requires Perm({:As[threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[threadIdx.y][threadIdx.x]:}, write);
 @*/
-__global__ void MatrixMulCUDA(float *C, float *A, float *B, int wA, int wB)
+__global__ void MatrixMulCUDA(/*@unique<1>*/ float *C, /*@unique<2>*/ float *A, /*@unique<3>*/ float *B, int wA, int wB)
 {
     // Block index
     int bx = blockIdx.x;
@@ -243,7 +244,9 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
     ConstantInit(h_B, size_B, valB);
 
     // Allocate device memory
-    float *d_A, *d_B, *d_C;
+    /*@unique<2>*/ float *d_A;
+    /*@unique<3>*/ float *d_B;
+    /*@unique<1>*/ float *d_C;
 
     // Allocate host matrix C
     dim3         dimsC(dimsB.x, dimsA.y, 1);

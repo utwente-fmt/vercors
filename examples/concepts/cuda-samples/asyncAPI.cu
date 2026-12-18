@@ -63,13 +63,14 @@
 // n = 16 * 1024 * 1024 elements, 512 threads per block
 //@ inline pure int N() = 16777216;
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 512 && gridDim.x == N() / 512;
   context_everywhere g_data != NULL && \pointer_length(g_data) == N();
   context Perm({:g_data[\gtid]:}, write);
   ensures {:g_data[\gtid]:} == \old(g_data[\gtid]) + inc_value;
 @*/
-__global__ void increment_kernel(int *g_data, int inc_value)
+__global__ void increment_kernel(/*@unique<1>*/ int *g_data, int inc_value)
 {
     int idx     = blockIdx.x * blockDim.x + threadIdx.x;
     g_data[idx] = g_data[idx] + inc_value;
@@ -122,7 +123,7 @@ int main(int argc, char *argv[])
     memset(a, 0, nbytes);
 
     // allocate device memory
-    int *d_a = 0;
+    /*@unique<1>*/ int *d_a = 0;
     checkCudaErrors(cudaMalloc((void **)&d_a, nbytes));
     checkCudaErrors(cudaMemset(d_a, 255, nbytes));
 

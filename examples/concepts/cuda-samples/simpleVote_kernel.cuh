@@ -43,6 +43,7 @@
 // returns a non-zero value, then all threads within this warp will return a
 // non-zero value
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 128 && gridDim.x == 1;
   context_everywhere size == 128;
@@ -50,7 +51,7 @@
   context_everywhere result != NULL && \pointer_length(result) == size;
   context Perm({:input[threadIdx.x]:}, 1\2) ** Perm({:2:result[threadIdx.x]:}, write);
 @*/
-__global__ void VoteAnyKernel1(unsigned int *input, unsigned int *result, int size)
+__global__ void VoteAnyKernel1(/*@unique<1>*/ unsigned int *input, /*@unique<2>*/ unsigned int *result, int size)
 {
     int tx = threadIdx.x;
 
@@ -63,6 +64,7 @@ __global__ void VoteAnyKernel1(unsigned int *input, unsigned int *result, int si
 // a non-zero value, then all threads within this warp will return a non-zero
 // value
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 128 && gridDim.x == 1;
   context_everywhere size == 128;
@@ -70,7 +72,7 @@ __global__ void VoteAnyKernel1(unsigned int *input, unsigned int *result, int si
   context_everywhere result != NULL && \pointer_length(result) == size;
   context Perm({:input[threadIdx.x]:}, 1\2) ** Perm({:2:result[threadIdx.x]:}, write);
 @*/
-__global__ void VoteAllKernel2(unsigned int *input, unsigned int *result, int size)
+__global__ void VoteAllKernel2(/*@unique<1>*/ unsigned int *input, /*@unique<2>*/ unsigned int *result, int size)
 {
     int tx = threadIdx.x;
 
@@ -81,6 +83,7 @@ __global__ void VoteAllKernel2(unsigned int *input, unsigned int *result, int si
 // Kernel #3 is a directed test for the across-the-warp vote(all) intrinsic.
 // This kernel will test for conditions across warps, and within half warps
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 96 && gridDim.x == 1;
   context_everywhere warp_size == 32;
@@ -88,11 +91,11 @@ __global__ void VoteAllKernel2(unsigned int *input, unsigned int *result, int si
   context Perm({:info[3 * threadIdx.x]:}, write) ** Perm({:2:info[3 * threadIdx.x + 1]:}, write)
        ** Perm({:3:info[3 * threadIdx.x + 2]:}, write);
 @*/
-__global__ void VoteAnyKernel3(bool *info, int warp_size)
+__global__ void VoteAnyKernel3(/*@unique<3>*/ bool *info, int warp_size)
 {
     int          tx   = threadIdx.x;
     unsigned int mask = 0xffffffff;
-    bool        *offs = info + (tx * 3);
+    /*@unique<3>*/ bool *offs = info + (tx * 3);
 
     // The following should hold true for the second and third warp
     *offs = __any_sync(mask, (tx >= (warp_size * 3) / 2));

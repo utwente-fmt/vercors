@@ -53,6 +53,7 @@ bool testResult = true;
 // gtid >= N trip the assertion, which aborts the kernel and surfaces on the host
 // as cudaErrorAssert at the next synchronization point.
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 32 && gridDim.x == 2;
   requires N == 60;

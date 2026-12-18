@@ -19,13 +19,14 @@
 }
 
 /*@
+  extract_body
   kernel_dim 1;
   context get_local_size(0) == 32;
   context get_num_groups(0) > 0;
   context a != NULL && \pointer_length(a) >= 1;
   context (\gtid < 1 ==> Perm({:a[\gtid]:}, write));
 @*/
-__kernel void test_vectors(__global bool* a) {
+__kernel void test_vectors(/*@unique<1>*/ __global bool* a) {
   int2 v_iA = (int2)(7, -3);
   int4 v_iB = (int4)(v_iA, v_iA);
   bool res01 = check4(v_iB.xyzw == (int4)(7, -3, 7, -3));

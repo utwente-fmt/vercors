@@ -58,6 +58,7 @@
  */
 
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 256 && gridDim.x == 4;
   context_everywhere vectorLength == 1024;
@@ -65,10 +66,10 @@
   context_everywhere B != NULL && \pointer_length(B) == vectorLength;
   context_everywhere C != NULL && \pointer_length(C) == vectorLength;
   context \gtid < vectorLength ==> Perm({:A[\gtid]:}, 1\2) ** Perm({:2:B[\gtid]:}, 1\2);
-  context \gtid < vectorLength ==> Perm({:3:C[\gtid]:}, write);
-  ensures \gtid < vectorLength ==> {:3:C[\gtid]:} == A[\gtid] + B[\gtid];
+  context \gtid < vectorLength ==> Perm({:C[\gtid]:}, write);
+  ensures \gtid < vectorLength ==> {:C[\gtid]:} == A[\gtid] + B[\gtid];
 @*/
-__global__ void vecAdd(float* A, float* B, float* C, int vectorLength)
+__global__ void vecAdd(/*@unique<1>*/ float* A, /*@unique<2>*/ float* B, /*@unique<3>*/ float* C, int vectorLength)
 {
     int workIndex = threadIdx.x + blockIdx.x*blockDim.x;
     if(workIndex < vectorLength)
@@ -79,7 +80,7 @@ __global__ void vecAdd(float* A, float* B, float* C, int vectorLength)
 
 /*@
   context A != NULL && \pointer_length(A) == length;
-  context (\forall* int i; 0 <= i && i < length; Perm(A[i], write));
+  context (\forall* int i; 0 <= i && i < length; Perm({:A[i]:}, write));
 @*/
 void initArray(float* A, int length)
 {
@@ -87,7 +88,7 @@ void initArray(float* A, int length)
     /*@
       loop_invariant 0 <= i && i <= length;
       loop_invariant A != NULL && \pointer_length(A) == length;
-      loop_invariant (\forall* int j; 0 <= j && j < length; Perm(A[j], write));
+      loop_invariant (\forall* int j; 0 <= j && j < length; Perm({:A[j]:}, write));
     @*/
     for(int i=0; i<length; i++)
     {
@@ -144,7 +145,7 @@ bool vectorApproximatelyEqual(float* A, float* B, int length, float epsilon=0.00
 
 // argv holds argc arguments
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
-//@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ requires (\forall* int i; 0 <= i && i < argc; Perm({:argv[i]:}, 1\2));
 int main(int argc, char** argv)
 {
     int vectorLength = 1024;
@@ -163,9 +164,9 @@ int main(int argc, char** argv)
     {
         return 1;
     }
-    float* d_A = nullptr;
-    float* d_B = nullptr;
-    float* d_C = nullptr;
+    /*@unique<1>*/ float* d_A = nullptr;
+    /*@unique<2>*/ float* d_B = nullptr;
+    /*@unique<3>*/ float* d_C = nullptr;
     cudaMalloc(&d_A, vectorLength*sizeof(float));
     cudaMalloc(&d_B, vectorLength*sizeof(float));
     cudaMalloc(&d_C, vectorLength*sizeof(float));

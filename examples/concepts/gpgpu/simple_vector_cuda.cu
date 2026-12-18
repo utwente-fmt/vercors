@@ -3,6 +3,7 @@
 #include <vector_functions.h>
 
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 32;
   context gridDim.x > 0;
@@ -13,7 +14,7 @@
   ensures \gtid*2 < size ==> {:c[\gtid*2]:} == a[\gtid*2] + b[\gtid*2];
   ensures \gtid*2+1 < size ==> {:c[\gtid*2+1]:} == a[\gtid*2+1] + b[\gtid*2+1];
 @*/
-__global__ void addArrays(int* a, int* b, int* c, int size) {
+__global__ void addArrays(/*@unique<1>*/ int* a, /*@unique<2>*/ int* b, /*@unique<3>*/ int* c, int size) {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (2*tid+1 < size) {
         int2 a2 = make_int2(a[2*tid], a[2*tid+1]);

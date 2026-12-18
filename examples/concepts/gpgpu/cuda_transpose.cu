@@ -19,6 +19,7 @@
 // GPU and on the host (checked against the input). The specification uses a
 // ghost sequence _in with the input.
 /*@
+  extract_body
   kernel_dim 2;
   given seq<float> _in;
   context_everywhere |_in| == N() * N();
@@ -32,7 +33,7 @@
   ensures {:2:out[(blockIdx.x * TILE() + threadIdx.y) * N() + blockIdx.y * TILE() + threadIdx.x]:}
     == _in[(blockIdx.y * TILE() + threadIdx.x) * N() + blockIdx.x * TILE() + threadIdx.y];
 @*/
-__global__ void transpose(const float *in, float *out) {
+__global__ void transpose(/*@unique<1>*/ const float *in, /*@unique<2>*/ float *out) {
   __shared__ float tile[TILE][TILE + 1];
   int x = blockIdx.x * TILE + threadIdx.x;
   int y = blockIdx.y * TILE + threadIdx.y;
@@ -70,7 +71,8 @@ int main() {
     //@ ghost _in = _in + seq<float>{h_in[i]};
   }
 
-  float *d_in, *d_out;
+  /*@unique<1>*/ float *d_in;
+  /*@unique<2>*/ float *d_out;
   cudaMalloc((void **)&d_in, N * N * sizeof(float));
   cudaMalloc((void **)&d_out, N * N * sizeof(float));
   cudaMemcpy(d_in, h_in, N * N * sizeof(float), cudaMemcpyHostToDevice);

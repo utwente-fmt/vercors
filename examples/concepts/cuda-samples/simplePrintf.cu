@@ -49,6 +49,7 @@
 // linear thread index, and val. Output is flushed on host sync; line order is
 // not deterministic since blocks/threads run concurrently.
 /*@
+  extract_body
   kernel_dim 3;
   context blockDim.x == 2 && blockDim.y == 2 && blockDim.z == 2;
   context gridDim.x == 2 && gridDim.y == 2 && gridDim.z == 1;

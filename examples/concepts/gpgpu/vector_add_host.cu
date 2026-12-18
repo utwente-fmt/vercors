@@ -9,6 +9,7 @@
 #include <assert.h>
 
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 32 && gridDim.x == 4;
   context a != NULL && b != NULL && c != NULL;
@@ -16,7 +17,7 @@
   context \gtid < n ==> Perm({:a[\gtid]:}, 1\2) ** Perm({:2:b[\gtid]:}, 1\2) ** Perm({:3:c[\gtid]:}, write);
   ensures \gtid < n ==> {:c[\gtid]:} == a[\gtid] + b[\gtid];
 @*/
-__global__ void vecAdd(float* a, float* b, float* c, int n) {
+__global__ void vecAdd(/*@unique<1>*/ float* a, /*@unique<2>*/ float* b, /*@unique<3>*/ float* c, int n) {
   int i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i < n) {
     c[i] = a[i] + b[i];
@@ -37,9 +38,9 @@ int main() {
     h_a[i] = i;
     h_b[i] = 2 * i;
   }
-  float* d_a;
-  float* d_b;
-  float* d_c;
+  /*@unique<1>*/ float* d_a;
+  /*@unique<2>*/ float* d_b;
+  /*@unique<3>*/ float* d_c;
   cudaMalloc((void**)&d_a, n * sizeof(float));
   cudaMalloc((void**)&d_b, n * sizeof(float));
   cudaMalloc(&d_c, n * sizeof(float));
