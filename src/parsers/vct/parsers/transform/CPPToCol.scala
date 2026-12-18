@@ -66,6 +66,8 @@ case class CPPToCol[G](
     )
 
   private var prependNamespace: Boolean = true
+  // The contract written before `extern "C"`, for the function definition in it
+  private var linkageContract: Option[ValEmbedContractContext] = None
   private val currentNamespacePath: mutable.Stack[String] = mutable.Stack()
 
   private def getPrependedNameDeclarator(
@@ -117,11 +119,28 @@ case class CPPToCol[G](
       case Declaration3(explicitInst) => ??(explicitInst)
       case Declaration4(explicitSpec) => ??(explicitSpec)
       // extern "C" { ... }: the linkage does not matter for verification
-      case Declaration5(LinkageSpecification0(_, _, body)) =>
+      case Declaration5(LinkageSpecification0(None, _, _, body)) =>
         body match {
           case LinkageBody0(_, maybeDecls, _) =>
             maybeDecls.toSeq.flatMap(convert(_))
           case LinkageBody1(decl) => convert(decl)
+        }
+      // /*@ contract @*/ extern "C" __global__ void f(...) { ... }
+      case Declaration5(
+            spec @ LinkageSpecification0(Some(contract), _, _, body)
+          ) =>
+        body match {
+          case LinkageBody1(
+                decl @ Declaration0(FunctionDefinition0(None, _, _, _, _, _))
+              ) =>
+            linkageContract = Some(contract)
+            try { convert(decl) }
+            finally { linkageContract = None }
+          case _ =>
+            fail(
+              spec,
+              "A contract before `extern \"C\"` must be followed by one function definition.",
+            )
         }
       case Declaration6(namespaceDecl) => convert(namespaceDecl)
       case Declaration7(_) => Seq()
@@ -162,7 +181,7 @@ case class CPPToCol[G](
         )
         prependNamespace = false
         val converted = withContract(
-          maybeContract,
+          maybeContract.orElse(linkageContract),
           contract =>
             new CPPFunctionDefinition(
               contract.consumeApplicableContract(blame(funcDef)),

@@ -535,7 +535,8 @@ usingDirective:
 
 asmDefinition: Asm LeftParen StringLiteral RightParen Semi;
 
-linkageSpecification: Extern StringLiteral linkageBody;
+// A contract before `extern "C"` belongs to the function definition after it
+linkageSpecification: valEmbedContract? Extern StringLiteral linkageBody;
 
 linkageBody: LeftBrace declarationseq? RightBrace | declaration;
 

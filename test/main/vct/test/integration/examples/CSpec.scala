@@ -956,5 +956,13 @@ int foo(bool a) {
 }
   """
 
+
+  // Only a comment whose first non-blank character is @ is a specification
+  vercors should verify using silicon in "Doxygen comment with @param" c
+"""
+//! Doubles x
+//! @param x the value, see also me@example.com
+int twice(int x) { return 2 * x; }
+"""
 }
 

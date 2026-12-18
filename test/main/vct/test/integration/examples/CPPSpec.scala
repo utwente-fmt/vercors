@@ -525,4 +525,27 @@ int f() {
   """
   char d = 'é';
   """
+
+  // Only a comment whose first non-blank character is @ is a specification
+  vercors should verify using silicon in "Doxygen comment with @param" cpp
+"""
+//! Doubles x
+//! @param x the value, see also me@example.com
+int twice(int x) { return 2 * x; }
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "Line specification with a space before @" cpp
+"""
+void f() {
+  // @ assert false;
+}
+"""
+
+  vercors should error withCode "parseError" in "Contract before extern \"C\" with a block" cpp
+"""
+/*@ requires true; @*/
+extern "C" {
+  void f() {}
+}
+"""
 }

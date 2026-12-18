@@ -134,6 +134,13 @@ case class Parsing[G <: Generation](
                 readable.underlyingPath.map(_.toAbsolutePath.getParent).toSeq ++
                   cppOtherIncludes,
                 cppDefines,
+                // nvcc includes cuda_runtime.h in every .cu file, so kernels
+                // compiled at run time (e.g. with NVRTC) need not include it
+                implicitIncludes =
+                  if (readable.fileName.endsWith(".cu"))
+                    Seq("cuda_runtime.h")
+                  else
+                    Nil,
               )
             case Language.InterpretedCPP =>
               ColIPPParser(debugOptions, blameProvider, cppOrigin = None)

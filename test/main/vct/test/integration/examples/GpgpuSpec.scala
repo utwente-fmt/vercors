@@ -1031,6 +1031,47 @@ __device__ void inc(int* p) {
 }
 """
 
+  // cuda-samples (cpp/0_Introduction), with annotations
+  vercors should verify using silicon example "concepts/cuda-samples/vectorAdd_kernel.cu"
+
+  // A kernel file without #include: nvcc includes cuda_runtime.h implicitly
+  vercors should verify using silicon in "Kernel without includes, extern C and its contract before it" cuda
+"""
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == 1;
+@*/
+extern "C" __global__ void one(int* a) {
+  a[threadIdx.x] = 1;
+}
+"""
+
+  // Without labeled triggers Silicon cannot exhale these quantified
+  // permissions. The smoke checks exhale the precondition they just inhaled,
+  // and used to crash ("Exhaling just inhaled precondition should not fail").
+  vercors should fail withCode "ptrPerm" using silicon in "Kernel whose permissions share one trigger" cuda
+"""
+/*@
+  kernel_dim 1;
+  context blockDim.x == 256 && gridDim.x == 196;
+  context_everywhere N == 50000;
+  context_everywhere A != NULL && \pointer_length(A) == N;
+  context_everywhere B != NULL && \pointer_length(B) == N;
+  context_everywhere C != NULL && \pointer_length(C) == N;
+  context \gtid < N ==> Perm({:A[\gtid]:}, 1\2) ** Perm({:B[\gtid]:}, 1\2);
+  context \gtid < N ==> Perm({:C[\gtid]:}, write);
+  ensures \gtid < N ==> {:C[\gtid]:} == A[\gtid] + B[\gtid];
+@*/
+__global__ void add(const float *A, const float *B, float *C, int N) {
+  int i = blockDim.x * blockIdx.x + threadIdx.x;
+  if (i < N)
+    C[i] = A[i] + B[i];
+}
+"""
+
   // vercors should verify using silicon example "concepts/gpgpu/GPGPU-Example.cu"
   // vercors should verify using silicon example "concepts/gpgpu/opencl.c"
   // vercors should verify using silicon example "concepts/gpgpu/opencl_incr.c"

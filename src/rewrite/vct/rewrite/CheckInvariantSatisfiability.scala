@@ -125,8 +125,11 @@ case class CheckInvariantSatisfiability[Pre <: Generation](
             body = Some(Scope[Post](
               Nil,
               Block(Seq(
-                Exhale(dispatch(preExtract))(PanicBlame(
-                  "Exhaling just inhaled precondition should not fail"
+                // This can fail like the requires, e.g. when Silicon cannot
+                // prove a quantified permission injective; then the check is
+                // inconclusive and skipped.
+                Exhale(dispatch(preExtract))(IgnoreWellformednessInInvSat(
+                  blame
                 )),
                 Inhale(dispatch(invExtract)),
                 Refute(ff)(blame),

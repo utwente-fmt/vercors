@@ -426,6 +426,11 @@ LineCommentStartInSpec: '//' {inLineSpec}? {inLineSpec=false;} -> mode(LINE_COMM
 
 BlockStartSpecImmediate: '/*' [ \t\u000C]* '@' {inBlockSpec = true;};
 BlockCommentStart: '/*' -> mode(COMMENT), skip;
+// A line comment is a specification when its first non-blank character is
+// '@' (`//@ ...` or `// @ ...`). An '@' later in a comment, as in a doxygen
+// `//! @param`, is not.
+LineStartSpec: '//' [ \t\u000C]* '@' {inLineSpec = true;};
+
 LineCommentStart: '//' -> mode(LINE_COMMENT), skip;
 
 EmbeddedLatex
@@ -458,5 +463,4 @@ BlockCommentContent: .+? -> skip;
 
 mode LINE_COMMENT;
 LineCommentStop: ('\n'|'\r\n') -> mode(DEFAULT_MODE), skip;
-LineStartSpec: '@' {inLineSpec = true;} -> mode(DEFAULT_MODE);
 LineCommentContent: .+? -> skip;
