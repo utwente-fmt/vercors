@@ -45,6 +45,7 @@ trait CoercionImpl[G] extends CoercionFamilyOps[G] {
       case CoerceNullJavaClass(_) => true
       case CoerceNullAnyClass() => true
       case CoerceNullPointer(_) => true
+      case CoerceStringPointer(_) => true
       case CoerceNullEnum(_) => true
       case CoerceFracZFrac() => true
       case CoerceZFracRat() => true

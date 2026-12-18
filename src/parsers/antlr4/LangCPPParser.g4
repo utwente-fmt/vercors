@@ -915,7 +915,8 @@ literal:
 	IntegerLiteral
 	| CharacterLiteral
 	| FloatingLiteral
-	| StringLiteral
+	// Adjacent string literals are one string: "a" "b" is "ab"
+	| StringLiteral+
 	| BooleanLiteral
 	| PointerLiteral
 	| UserDefinedLiteral;

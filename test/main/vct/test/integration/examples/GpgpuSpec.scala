@@ -1045,6 +1045,9 @@ __device__ void inc(int* p) {
 
   // cuda-samples (cpp/0_Introduction), with annotations
   vercors should verify using silicon example "concepts/cuda-samples/vectorAdd_kernel.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/simplePrintf.cu"
+  // The sample makes the assert in the kernel fail on purpose
+  vercors should fail withCode "preFailed:false" using silicon example "concepts/cuda-samples/simpleAssert.cu"
 
   // A kernel file without #include: nvcc includes cuda_runtime.h implicitly
   vercors should verify using silicon in "Kernel without includes, extern C and its contract before it" cuda

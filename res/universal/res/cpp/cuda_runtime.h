@@ -4,8 +4,10 @@
 // CUDA runtime API for the C++ frontend of VerCors.
 // Host and device memory are modelled as one heap.
 
+// The real cuda_runtime.h also makes these available
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <vector_types.h>
 #include <vector_functions.h>
 
@@ -40,6 +42,12 @@
 
 #define cudaError_t int
 #define cudaSuccess 0
+// Some error codes, with their values in CUDA. VerCors does not model when
+// they occur: a status is an unknown value.
+#define cudaErrorInvalidValue 1
+#define cudaErrorMemoryAllocation 2
+#define cudaErrorNotReady 600
+#define cudaErrorAssert 710
 
 #define cudaMemcpyKind int
 #define cudaMemcpyHostToHost 0
@@ -68,6 +76,28 @@ cudaError_t cudaPeekAtLastError();
 
 // The message of an error; VerCors does not model its contents.
 const char* cudaGetErrorString(cudaError_t error);
+
+// Devices. VerCors models one device whose properties are unknown: a query
+// gives an unknown value (and status).
+cudaError_t cudaSetDevice(int dev);
+
+//@ context dev != NULL ** \pointer_length(dev) >= 1 ** Perm(dev[0], write);
+cudaError_t cudaGetDevice(int* dev);
+
+//@ context count != NULL ** \pointer_length(count) >= 1 ** Perm(count[0], write);
+//@ ensures count[0] >= 1;
+cudaError_t cudaGetDeviceCount(int* count);
+
+#define cudaDeviceAttr int
+#define cudaDevAttrMaxThreadsPerBlock 1
+#define cudaDevAttrMultiProcessorCount 16
+#define cudaDevAttrComputeMode 20
+#define cudaDevAttrConcurrentManagedAccess 89
+#define cudaDevAttrComputeCapabilityMajor 75
+#define cudaDevAttrComputeCapabilityMinor 76
+
+//@ context value != NULL ** \pointer_length(value) >= 1 ** Perm(value[0], write);
+cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttr attr, int dev);
 
 // cudaMemset(p, value, n * sizeof(T)) sets the bytes of n elements of T to
 // value; with value 0, every element is 0.

@@ -17,7 +17,10 @@ import vct.col.rewrite.{
   Rewritten,
 }
 import vct.col.typerules.TypeSize
+import vct.col.util.AstBuildHelpers._
 import vct.result.VerificationError.UserError
+
+import scala.collection.mutable
 
 case object LangSpecificToCol extends RewriterBuilderArg[Boolean] {
   override def key: String = "langSpecific"
@@ -363,6 +366,45 @@ case class LangSpecificToCol[Pre <: Generation](
       case other => other.rewriteDefault()
     }
 
+  private val stringPointerFunctions: mutable.Map[Type[Post], Function[Post]] =
+    mutable.Map()
+  private var stringPointerCount: Int = 0
+
+  /** A string literal used as a `char *`: `__vercors_string_literal(id)`, a
+    * function without body that gives a non-null pointer. Nobody has permission
+    * for its memory, so the characters cannot be read in verified code; that is
+    * sound, as nothing is known about them. Each literal gets its own id, so
+    * different literals need not be the same pointer.
+    */
+  private def stringPointer(sp: StringPointer[Pre]): Expr[Post] =
+    stringPointer(dispatch(sp.t))(sp.o)
+
+  def stringPointer(t: Type[Post])(implicit o: Origin): Expr[Post] = {
+    val f = stringPointerFunctions.getOrElseUpdate(
+      t, {
+        val id = new Variable[Post](TInt())(o.where(name = "id"))
+        globalDeclarations.declare(withResult((result: Result[Post]) =>
+          function[Post](
+            blame = PanicBlame("A string literal has no body."),
+            contractBlame = UnsafeDontCare
+              .Satisfiability("a non-null pointer exists"),
+            returnType = t,
+            args = Seq(id),
+            ensures = UnitAccountedPredicate(result !== Null[Post]()),
+          )(o.where(name = "__vercors_string_literal"))
+        ))
+      },
+    )
+    stringPointerCount += 1
+    FunctionInvocation[Post](
+      f.ref,
+      Seq(const[Post](stringPointerCount)),
+      Nil,
+      Nil,
+      Nil,
+    )(PanicBlame("A string literal has no precondition."))
+  }
+
   override def dispatch(e: Expr[Pre]): Expr[Post] =
     e match {
       case stmt
@@ -399,6 +441,7 @@ case class LangSpecificToCol[Pre <: Generation](
       case arr: JavaNewLiteralArray[Pre] => java.newLiteralArray(arr)
       case arr: JavaNewDefaultArray[Pre] => java.newDefaultArray(arr)
       case str: JavaStringValue[Pre] => java.stringValue(str)
+      case sp: StringPointer[Pre] => stringPointer(sp)
       case arr: JavaLiteralArray[Pre] => java.literalArray(arr)
 
       case Cast(inner, TypeValue(t))

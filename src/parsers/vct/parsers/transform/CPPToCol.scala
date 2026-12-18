@@ -234,7 +234,11 @@ case class CPPToCol[G](
     stmnt match {
       case Statement0(None, stmnt2) => convert(stmnt2)
       case Statement1(blockDecl) =>
-        CPPDeclarationStatement(new CPPLocalDeclaration(convert(blockDecl)))
+        val oldLocal = inLocalDeclaration
+        inLocalDeclaration = true
+        try {
+          CPPDeclarationStatement(new CPPLocalDeclaration(convert(blockDecl)))
+        } finally { inLocalDeclaration = oldLocal }
       case Statement2(labeledStmnt) => ??(labeledStmnt)
     }
 
@@ -717,8 +721,30 @@ case class CPPToCol[G](
       case InitDeclaratorList1(init, _, last) => convert(init) :+ convert(last)
     }
 
+  // `T x(a, b);` with only names as arguments is also the declaration of a
+  // function x with parameters of types a and b (the "most vexing parse").
+  // In a function body, VerCors reads it as a call of the constructor of T.
+  private val vexingParse =
+    "^([A-Za-z_][A-Za-z_0-9]*)\\(([A-Za-z_][A-Za-z_0-9]*(,[A-Za-z_][A-Za-z_0-9]*)*)\\)$"
+      .r
+
   def convert(implicit decl: InitDeclaratorContext): CPPInit[G] =
     decl match {
+      case InitDeclarator0(inner, None)
+          if inLocalDeclaration && declarationTypeName.isDefined &&
+            vexingParse.matches(inner.getText) =>
+        val vexingParse(name, args, _) = inner.getText
+        CPPInit(
+          CPPName(name),
+          Some(
+            CPPInvocation(
+              CPPLocal(declarationTypeName.get, Nil)(blame(decl)),
+              args.split(",").toSeq.map(a => CPPLocal[G](a, Nil)(blame(decl))),
+              Nil,
+              Nil,
+            )(blame(decl))
+          ),
+        )
       case InitDeclarator0(inner, None) => CPPInit(convert(inner), None)
       case InitDeclarator0(inner, Some(init)) =>
         CPPInit(convert(inner), Some(convert(init)))
@@ -879,7 +905,9 @@ case class CPPToCol[G](
       case Literal0(intLit) => parseInt(intLit).getOrElse(??(literal))
       case Literal1(charLit) => parseChar(charLit).getOrElse(??(literal))
       case Literal2(floatLit) => parseFloat(floatLit).getOrElse(??(literal))
-      case Literal3(strLit) => parseString(strLit).getOrElse(??(literal))
+      case Literal3(strLits) =>
+        val parts = strLits.map(parseString(_).getOrElse(??(literal)))
+        StringValue(parts.map { case StringValue(s) => s }.mkString)
       case Literal4(value) => BooleanValue(value == "true")
       case Literal5(_) => Null()
       case Literal6(_) => ??(literal)
@@ -1259,6 +1287,8 @@ case class CPPToCol[G](
   // The type of the declaration whose initializers are being converted, for
   // `P p(args)`, which calls the constructor of P
   private var declarationTypeName: Option[String] = None
+  // Whether the declaration being converted is in a function body
+  private var inLocalDeclaration: Boolean = false
 
   // Member functions declared (but not defined) in a class, by qualified name
   // `Class::member`, with their access and whether they are a constructor.

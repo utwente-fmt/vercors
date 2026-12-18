@@ -1416,6 +1416,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           result = Block(Seq(LocalDecl(v), assignLocal(v.get, newValue)))
         case (SYCLTRange(_), _) | (SYCLTNDRange(_), _) =>
           syclRangeVariableToInitializer(v) = rw.dispatch(preValue)
+        // const char *s = "..."; (the type checker does not coerce the
+        // initializer of a local declaration)
+        case (pt: PointerType[Post], _: StringValue[Pre]) =>
+          result = Block(
+            Seq(LocalDecl(v), assignLocal(v.get, rw.stringPointer(t)))
+          )
         case _ =>
           result = Block(
             Seq(LocalDecl(v), assignLocal(v.get, rw.dispatch(preValue)))

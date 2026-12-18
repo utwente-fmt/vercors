@@ -548,4 +548,60 @@ extern "C" {
   void f() {}
 }
 """
+
+  // Adjacent string literals are one string
+  vercors should verify using silicon in "Adjacent string literals" cpp
+"""
+#include <stdio.h>
+void f() {
+  printf("a, " "b\n");
+}
+"""
+
+  // A string literal as a char *: a non-null pointer whose characters cannot
+  // be read in verified code
+  vercors should verify using silicon in "String literal as a char pointer" cpp
+"""
+const char *name = "sample";
+void f() {
+  const char *s = "abc";
+  //@ assert s != NULL;
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "Reading a character of a string literal" cpp
+"""
+void f() {
+  const char *s = "abc";
+  char c = s[0];
+}
+"""
+
+  // `T x(a, b);` in a function body calls the constructor of T
+  vercors should verify using silicon in "Constructor call with variables as arguments" cpp
+"""
+class P {
+public:
+  int x;
+  int y;
+  P(int a, int b) { x = a; y = b; }
+};
+
+void f() {
+  int a = 1;
+  int b = 2;
+  P p(a, b);
+}
+"""
+
+  // Spec keywords are names outside specifications
+  vercors should verify using silicon in "Variables named like spec keywords" cpp
+"""
+int f() {
+  int vector = 1;
+  int unique = 2;
+  int reveal = 3;
+  return vector + unique + reveal;
+}
+"""
 }

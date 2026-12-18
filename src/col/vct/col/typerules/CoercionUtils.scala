@@ -14,6 +14,16 @@ case object CoercionUtils extends TypeCoercionVisitor {
   private implicit val o: Origin = DiagnosticOrigin
 
   // We only want Coercions that are promoting in C
+  // The element type of a `char *`
+  private def isChar[G](t: Type[G]): Boolean =
+    t match {
+      case TChar() => true
+      case TConst(inner) => isChar(inner)
+      case CPPPrimitiveType(specs) => specs.exists(_.isInstanceOf[CPPChar[G]])
+      case CPrimitiveType(specs) => specs.exists(_.isInstanceOf[CChar[G]])
+      case _ => false
+    }
+
   def getCoercion[G](source: Type[G], target: Type[G]): Option[Coercion[G]] =
     getAnyCoercion(source, target).filter(_.isCPromoting)
 
@@ -905,7 +915,13 @@ case object CoercionUtils extends TypeCoercionVisitor {
       source: TString[G],
       target: Type[G],
       otherwise: => Option[Coercion[G]],
-  ): Option[Coercion[G]] = otherwise
+  ): Option[Coercion[G]] =
+    target match {
+      // const char *s = "...";
+      case target: PointerType[G] if isChar(target.element) =>
+        Some(CoerceStringPointer(target))
+      case _ => otherwise
+    }
 
   override def anyCoercionFromTRef[G](
       source: TRef[G],

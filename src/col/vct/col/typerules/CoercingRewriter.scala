@@ -313,6 +313,11 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case CoerceNullJavaClass(_) => e
       case CoerceNullAnyClass() => e
       case CoerceNullPointer(_) => e
+      case CoerceStringPointer(t) =>
+        e match {
+          case s: StringValue[Post] => StringPointer[Post](s.value, dispatch(t))
+          case other => other
+        }
       case CoerceNullPointerArray(_) => e
       case CoerceNonNullPointer(_) => e
       case CoercePointerNonNull(_) => e
@@ -4567,6 +4572,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
         )(u.blame)
     }
   }
+
+  override def coerceStringPointer(e: StringPointer[Pre]): Expr[Pre] = e
 
   override def coerceWith(e: With[Pre]): Expr[Pre] = {
     implicit val o: Origin = e.o

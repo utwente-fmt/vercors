@@ -1145,6 +1145,10 @@ final case class CoerceNullAnyClass[G]()(implicit val o: Origin)
     extends Coercion[G] with CoerceNullAnyClassImpl[G]
 final case class CoerceNullPointer[G](target: Type[G])(implicit val o: Origin)
     extends Coercion[G] with CoerceNullPointerImpl[G]
+
+/** A string literal used as a `char *`, see [[StringPointer]]. */
+final case class CoerceStringPointer[G](target: Type[G])(implicit val o: Origin)
+    extends Coercion[G] with CoerceStringPointerImpl[G]
 final case class CoerceNonNullPointer[G](target: Type[G])(
     implicit val o: Origin
 ) extends Coercion[G] with CoerceNonNullPointerImpl[G]
@@ -1391,6 +1395,14 @@ final case class FloatInf[G](t: Type[G] /* TFloat */ )(implicit val o: Origin)
     extends ConstantFloat[G] with FloatInfImpl[G]
 final case class StringValue[G](value: String)(implicit val o: Origin)
     extends Constant[G] with StringValueImpl[G]
+
+/** A string literal `value` used as a `char *` `t` (C, C++): a non-null pointer
+  * to memory that no one has permission for, so its characters cannot be read
+  * in verified code. Different literals are different pointers.
+  */
+final case class StringPointer[G](value: String, t: Type[G])(
+    implicit val o: Origin
+) extends Expr[G] with StringPointerImpl[G]
 final case class CharValue[G](value: Int)(implicit val o: Origin)
     extends Constant[G] with CharValueImpl[G]
 final case class LiteralSeq[G](element: Type[G], values: Seq[Expr[G]])(
