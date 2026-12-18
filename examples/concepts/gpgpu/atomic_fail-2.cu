@@ -6,9 +6,8 @@
 
 //missing kernel_invariant for atomic operation
 
-// No extract_body: the atomics need the kernel invariant, which an extracted
-// kernel body cannot use.
 /*@
+    extract_body
     kernel_dim 1;
     context_everywhere blockDim.x > 0;
     context_everywhere gridDim.x == 1;

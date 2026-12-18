@@ -3,7 +3,7 @@ package vct.col.rewrite
 import hre.util.ScopedStack
 import vct.col.ast.RewriteHelpers.RewriteVariable
 import vct.col.ast._
-import vct.col.rewrite.util.Extract
+import vct.col.rewrite.util.{Extract, FreeVariables}
 import vct.col.origin._
 import vct.col.ref.Ref
 import vct.col.rewrite.{Generation, Rewriter, RewriterBuilder, Rewritten}
@@ -388,8 +388,30 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
       case inv @ ParInvariant(decl, dependentInvariant, body) =>
         implicit val o: Origin = stat.o
         // PB: this usage is dubious: dependentInvariant can probably contain type variables?
-        val (Seq(frozenInvariant), mappings) = Extract
+        val (Seq(extractedInvariant), allMappings) = Extract
           .extract(dependentInvariant)
+
+        // A local that the body does not assign keeps its value during the
+        // whole block, so the invariant can use the local itself instead of a
+        // frozen copy. This keeps the invariant meaningful in parts of the body
+        // that are extracted into a separate method (e.g. the body of a GPU
+        // kernel with extract_body, where atomics use the invariant): a frozen
+        // copy is not related to the local there.
+        val assigned: Set[Variable[Pre]] =
+          FreeVariables.freeVariables(body).collect {
+            case FreeVariables.WriteFreeVar(Local(Ref(v))) => v
+          } ++ body.collect { case Havoc(Local(Ref(v))) => v }
+        val (unfrozen, mappings) = allMappings.partition {
+          case (_, Local(Ref(v))) => !assigned.contains(v)
+          case _ => false
+        }
+        val frozenInvariant =
+          if (unfrozen.isEmpty)
+            extractedInvariant
+          else
+            Substitute[Pre](unfrozen.map { case (fresh, original) =>
+              (Local[Pre](fresh.ref)(fresh.o): Expr[Pre]) -> original
+            }.toMap).dispatch(extractedInvariant)
 
         decl.drop()
         invDecl(decl) = frozenInvariant

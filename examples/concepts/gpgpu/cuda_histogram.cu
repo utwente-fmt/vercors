@@ -13,9 +13,8 @@
 // atomic increment, as in the usual CUDA histogram sample. Verified: memory
 // safety and race freedom (the bins are in the kernel invariant, so only
 // atomics may access them), and that bins never become negative.
-// No extract_body: the atomics need the kernel invariant, which an extracted
-// kernel body cannot use.
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 256 && gridDim.x == N() / 256;
   context_everywhere data != NULL && \pointer_length(data) == N();

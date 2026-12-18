@@ -1032,6 +1032,42 @@ __global__ void k(int* count) {
 }
 """
 
+  // An extracted kernel body (extract_body) can use the kernel invariant in
+  // its atomics. The invariant only knows from context_everywhere that count
+  // is not NULL.
+  vercors should verify using silicon in "Atomic in a kernel with extract_body" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere count != NULL && \pointer_length(count) == 1;
+  kernel_invariant Perm(count[0], write) ** count[0] >= 0;
+@*/
+__global__ void k(/*@unique<1>*/ int* count) {
+  int old = atomicAdd(count, 1);
+  //@ assert old >= 0;
+}
+"""
+
+  vercors should fail withCode "notMaintained:false" using silicon in "atomicSub that breaks the kernel invariant, with extract_body" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere count != NULL && \pointer_length(count) == 1;
+  kernel_invariant Perm(count[0], write) ** count[0] >= 0;
+@*/
+__global__ void k(int* count) {
+  atomicSub(count, 1);
+}
+"""
+
   vercors should error withCode "gpuAtomicOutsideKernel" in "Atomic outside a kernel" cuda
 """
 // vercors-only: nvcc accepts an atomic in a device function

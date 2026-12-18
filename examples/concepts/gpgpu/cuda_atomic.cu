@@ -96,10 +96,10 @@ opaque pure seq<int> toSeqH(int* arr, int len, int j) = j == 0 ?
   [t: int] : toSeqH(arr, len, j-1) + [arr[j-1]];
 */
 
-// No extract_body: the atomics need the kernel invariant, which an extracted
-// kernel body cannot use. in has no unique type: it is passed to the
-// recursive toSeq, and its unique copies run out of memory.
+// in has no unique type: it is passed to the recursive toSeq, and its unique
+// copies run out of memory.
 /*@
+    extract_body
     kernel_dim 1;
     given int* contrib;
     given seq<int> in_seq;

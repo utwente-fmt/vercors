@@ -107,9 +107,8 @@ __global__ void increment(/*@unique<1>*/ int *g)
 }
 
 // Increment with atomicAdd: read-modify-write is one indivisible operation
-// (no extract_body: the atomics need the kernel invariant, which an
-// extracted kernel body cannot use)
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 1000 && gridDim.x == 1000;
   context_everywhere g != NULL && \pointer_length(g) == 10;
@@ -145,9 +144,8 @@ __global__ void max(/*@unique<1>*/ int *g)
 }
 
 // Max with atomicMax: the compare and the store happen as one operation
-// (no extract_body: the atomics need the kernel invariant, which an
-// extracted kernel body cannot use)
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 1000 && gridDim.x == 1000;
   context_everywhere g != NULL && \pointer_length(g) == 10;
@@ -186,9 +184,8 @@ __global__ void cas(/*@unique<1>*/ int *g)
 // Increment with an atomicCAS retry loop: the classic pattern for building
 // any atomic operation out of compare-and-swap. atomicCAS returns the value
 // it found: if another thread interfered, the swap did not happen and we retry
-// (no extract_body: the atomics need the kernel invariant, which an
-// extracted kernel body cannot use)
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 1000 && gridDim.x == 1000;
   context_everywhere g != NULL && \pointer_length(g) == 10;

@@ -5,9 +5,9 @@
 #include <cuda.h>
 
 
-// No extract_body: the atomics need the kernel invariant, which an extracted
-// kernel body cannot use. No unique types either: in and out alias here.
+// No unique types: in and out alias here.
 /*@
+    extract_body
     kernel_dim 1;
     context_everywhere blockDim.x > 0;
     context_everywhere gridDim.x == 1;

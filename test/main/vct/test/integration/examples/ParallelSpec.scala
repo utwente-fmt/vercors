@@ -37,4 +37,21 @@ class ParallelSpec extends VercorsSpec {
   // https://github.com/utwente-fmt/vercors/issues/791
   // vercors should verify using silicon example "concepts/parallel/zero_matrix_ic.pvl"
   vercors should verify using silicon example "concepts/parallel/ZeroArrayIC.java"
+
+  // The invariant is about the value of a when the invariant block starts: an
+  // atomic after a is assigned has no permission for the new a.
+  vercors should fail withCode "assignFieldFailed" using silicon in "Invariant block that assigns a variable of its invariant" pvl """
+class C {
+  context a != null && b != null && a.length == 1 && b.length == 1;
+  context Perm(a[0], write);
+  void m(int[] a, int[] b) {
+    invariant inv(Perm(a[0], write)) {
+      a = b;
+      atomic(inv) {
+        a[0] = 1;
+      }
+    }
+  }
+}
+"""
 }
