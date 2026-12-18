@@ -239,7 +239,10 @@ case class CheckContractSatisfiability[Pre <: Generation](
               extractObj.finish(),
             )
           } catch { case _: GenericsNotSupported => return }
-        if (hasUnsupportedExpression(precond))
+        if (
+          hasUnsupportedExpression(precond) ||
+          precond.collectFirst { case _: Old[Pre] => () }.isDefined
+        )
           return
 
         val err = ExpectedError(
@@ -263,7 +266,10 @@ case class CheckContractSatisfiability[Pre <: Generation](
       case BooleanValue(false) =>
       // Assume the contract is not intended to be satisfiable
       case pred =>
-        if (hasUnsupportedExpression(pred))
+        if (
+          hasUnsupportedExpression(pred) ||
+          pred.collectFirst { case _: Old[Pre] => () }.isDefined
+        )
           return
         val err = ExpectedError(
           "assertFailed:false",
@@ -281,11 +287,11 @@ case class CheckContractSatisfiability[Pre <: Generation](
       PanicBlame("A boolean assert can only report assertFailed:false"),
       err,
     )
-    expectedErrors.top += err
     val extractObj = Extract[Pre]()
     val (result, extractObj.Data(ts, in, inForOut, _, _, _)) =
       try { (extractObj.extract(pred), extractObj.finish()) }
       catch { case _: GenericsNotSupported => return }
+    expectedErrors.top += err
     variables.scope {
       localHeapVariables.scope {
         globalDeclarations.declare(procedure(
