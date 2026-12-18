@@ -282,7 +282,10 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
   override def dispatch(loc: Location[Pre]): Location[Post] = {
     implicit val o: Origin = loc.o
     loc match {
-      case PointerLocation(AddrOf(local @ Local(_))) =>
+      // *&x for a local x whose address is taken is the pointer x becomes
+      // (Perm(x, write) in a loop invariant, see DisambiguateLocation)
+      case PointerLocation(AddrOf(local @ Local(Ref(v))))
+          if !addressedSet.contains(v) =>
         throw UnsupportedAddrOf(local)
       case other => other.rewriteDefault()
     }

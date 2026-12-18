@@ -1051,6 +1051,7 @@ __device__ void inc(int* p) {
   // The non-atomic kernels race, as the sample intends (and so does the
   // first, non-atomic read in cas_atomic)
   vercors should fail withCode "ptrPerm" using silicon example "concepts/cuda-samples/simpleAtomicIntrinsics.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/asyncAPI.cu"
   // The NULL check after checkCudaErrors(cudaMallocHost(...)) is dead
   vercors should verify using silicon flag "--no-dead-code-check" example "concepts/cuda-samples/matrixMul.cu"
 

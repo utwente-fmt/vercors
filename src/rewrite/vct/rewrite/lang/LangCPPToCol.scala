@@ -1423,6 +1423,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           syclRangeVariableToInitializer(v) = rw.dispatch(preValue)
         // const char *s = "..."; (the type checker does not coerce the
         // initializer of a local declaration)
+        // int *p = 0; the literal 0 is the null pointer
+        case (_: PointerType[Post], CIntegerValue(zero, _)) if zero == 0 =>
+          result = Block(Seq(LocalDecl(v), assignLocal(v.get, Null[Post]())))
         case (pt: PointerType[Post], s: StringValue[Pre]) =>
           result = Block(Seq(
             LocalDecl(v),
@@ -1596,6 +1599,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           Eval(FreePointer[Post](rw.dispatch(stripCasts(ptr)))(inv.blame)),
           cudaStatus(),
         )
+      // memset on the host is modelled as cudaMemset (one heap); its result
+      // (the pointer) is not modelled, so it can only be used as a statement
+      case (CPPLocal("memset", Seq()), Seq(ptr, value, bytes)) =>
+        return cudaMemset(inv, ptr, value, bytes)
       case (CPPLocal("cudaMemset", Seq()), Seq(ptr, value, bytes)) =>
         return cudaMemset(inv, ptr, value, bytes)
       case (CPPLocal("cudaFree", Seq()), Seq(ptr)) =>
@@ -1663,9 +1670,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       e: RefCPPGlobalDeclaration[Pre],
       inv: CPPInvocation[Pre],
   ): Expr[Post] = {
-    val CPPInvocation(applicable, args, givenMap, yields) = inv
+    val CPPInvocation(applicable, givenArgs, givenMap, yields) = inv
     val RefCPPGlobalDeclaration(decls, initIdx) = e
     implicit val o: Origin = inv.o
+    // Parameters that the call leaves out get their default argument
+    val args = {
+      val params = CPP.getDeclaratorInfo(decls.decl.inits(initIdx).decl).params
+        .getOrElse(Nil)
+      givenArgs ++ params.drop(givenArgs.size).flatMap(_.default)
+    }
 
     val classInstance: Option[Expr[Post]] =
       applicable match {

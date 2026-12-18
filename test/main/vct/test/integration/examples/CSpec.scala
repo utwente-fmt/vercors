@@ -964,5 +964,25 @@ int foo(bool a) {
 //! @param x the value, see also me@example.com
 int twice(int x) { return 2 * x; }
 """
+
+  // A local whose address is taken is on the heap: a loop invariant can keep
+  // its permission with Perm(x, write)
+  vercors should verify using silicon in "Loop with a local whose address is taken" c
+"""
+//@ context p != NULL ** \pointer_length(p) >= 1 ** Perm(p[0], write);
+void set(int *p) { p[0] = 1; }
+
+void f() {
+  int x = 0;
+  set(&x);
+  int i = 0;
+  //@ loop_invariant 0 <= i && i <= 3;
+  //@ loop_invariant Perm(x, write);
+  while (i < 3) {
+    x = x + i;
+    i++;
+  }
+}
+"""
 }
 

@@ -100,6 +100,8 @@ cudaError_t cudaGetDeviceCount(int* count);
 
 // The properties of the device; their values are unknown.
 struct cudaDeviceProp {
+  // The name is only printed; its characters are not modelled
+  char *name;
   int major;
   int minor;
   int multiProcessorCount;
@@ -110,7 +112,8 @@ struct cudaDeviceProp {
   int computeMode;
 };
 
-//@ context prop != NULL ** Perm(prop->major, write) ** Perm(prop->minor, write);
+//@ context prop != NULL ** Perm(prop->name, write);
+//@ context Perm(prop->major, write) ** Perm(prop->minor, write);
 //@ context Perm(prop->multiProcessorCount, write) ** Perm(prop->warpSize, write);
 //@ context Perm(prop->maxThreadsPerBlock, write) ** Perm(prop->canMapHostMemory, write);
 //@ context Perm(prop->concurrentKernels, write) ** Perm(prop->computeMode, write);
@@ -118,12 +121,15 @@ cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);
 
 // Events only measure time, which VerCors does not model: recording and
 // waiting do nothing, and the elapsed time is unknown.
+// Streams: VerCors does not model streams; a program that uses them must be
+// changed to synchronous calls. The default stream is 0.
+#define cudaStream_t int
 #define cudaEvent_t int
 //@ context event != NULL ** \pointer_length(event) >= 1 ** Perm(event[0], write);
 cudaError_t cudaEventCreate(cudaEvent_t* event);
 //@ context event != NULL ** \pointer_length(event) >= 1 ** Perm(event[0], write);
 cudaError_t cudaEventCreateWithFlags(cudaEvent_t* event, unsigned int flags);
-cudaError_t cudaEventRecord(cudaEvent_t event);
+cudaError_t cudaEventRecord(cudaEvent_t event, cudaStream_t stream = 0);
 cudaError_t cudaEventSynchronize(cudaEvent_t event);
 cudaError_t cudaEventQuery(cudaEvent_t event);
 cudaError_t cudaEventDestroy(cudaEvent_t event);

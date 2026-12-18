@@ -807,4 +807,47 @@ int f() {
   return b;
 }
 """
+
+  // A local whose address is taken is on the heap: a loop invariant can keep
+  // its permission with Perm(x, write)
+  vercors should verify using silicon in "Loop with a local whose address is taken" cpp
+"""
+//@ context p != NULL ** \pointer_length(p) >= 1 ** Perm(p[0], write);
+void set(int *p) { p[0] = 1; }
+
+void f() {
+  int x = 0;
+  set(&x);
+  int i = 0;
+  //@ loop_invariant 0 <= i && i <= 3;
+  //@ loop_invariant Perm(x, write);
+  while (i < 3) {
+    x = x + i;
+    i++;
+  }
+}
+"""
+
+  // The literal 0 is the null pointer
+  vercors should verify using silicon in "Pointer initialized with 0" cpp
+"""
+void f() {
+  int *p = 0;
+  //@ assert p == NULL;
+}
+"""
+
+  vercors should verify using silicon in "memset to zero" cpp
+"""
+#include <string.h>
+#include <stdlib.h>
+void f() {
+  int *p = (int *) malloc(4 * sizeof(int));
+  if (p != NULL) {
+    memset(p, 0, 4 * sizeof(int));
+    //@ assert p[3] == 0;
+    free(p);
+  }
+}
+"""
 }
