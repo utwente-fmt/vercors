@@ -604,4 +604,32 @@ int f() {
   return vector + unique + reveal;
 }
 """
+
+  // A call may leave out parameters with a default argument
+  vercors should verify using silicon in "Default argument" cpp
+"""
+//@ ensures \result == x + y;
+int add(int x, int y = 2) { return x + y; }
+
+void f() {
+  int a = add(1);
+  int b = add(1, 3);
+  //@ assert a == 3 && b == 4;
+}
+"""
+
+  vercors should error withCode "notApplicable" in "Too few arguments without a default" cpp
+"""
+int add(int x, int y) { return x + y; }
+void f() { int a = add(1); }
+"""
+
+  // `{}` as an argument for a pointer parameter is null
+  vercors should verify using silicon in "Empty braces for a pointer argument" cpp
+"""
+#include <ctime>
+void f() {
+  std::time({});
+}
+"""
 }

@@ -657,6 +657,8 @@ parameterDeclarationList:
 
 parameterDeclaration:
   declSpecifierSeq declarator
+	// A parameter with a default argument: `float epsilon = 0.00001`
+	| declSpecifierSeq declarator Assign initializerClause
 	| attributeSpecifierSeq? declSpecifierSeq (
 		(declarator | abstractDeclarator?) (
 			Assign initializerClause

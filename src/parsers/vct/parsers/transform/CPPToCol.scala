@@ -666,7 +666,10 @@ case class CPPToCol[G](
 
   def convert(implicit bracedInitList: BracedInitListContext): Expr[G] =
     bracedInitList match {
-      case BracedInitList0(_, _) => ??(bracedInitList)
+      // `{}` value-initializes. The type is not known here; VerCors supports
+      // it where a pointer is expected (`std::time({})`), as null. Elsewhere
+      // the type checker reports that null does not fit.
+      case BracedInitList0(_, _) => Null()(origin(bracedInitList))
       case BracedInitList1(_, initList, _) => CPPLiteralArray(convert(initList))
       case BracedInitList2(_, initList, _, _) =>
         CPPLiteralArray(convert(initList))
@@ -1613,7 +1616,13 @@ case class CPPToCol[G](
     paramDecl match {
       case ParameterDeclaration0(declSpecs, declarator) =>
         new CPPParam[G](convert(declSpecs), convert(declarator))
-      case _: ParameterDeclaration1Context => ??(paramDecl)
+      case ParameterDeclaration1(declSpecs, declarator, _, default) =>
+        new CPPParam[G](
+          convert(declSpecs),
+          convert(declarator),
+          Some(convert(default)),
+        )
+      case _: ParameterDeclaration2Context => ??(paramDecl)
     }
 
   // Do not support if spread operator '...' is used

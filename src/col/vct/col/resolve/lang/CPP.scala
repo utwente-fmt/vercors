@@ -439,12 +439,28 @@ case object CPP {
   /** Argument compatibility for C++ calls: as for other languages, but any
     * pointer may be passed for a `void*` parameter.
     */
+  /** The number of trailing parameters with a default argument. */
+  def defaultCount[G](ref: CPPInvocationTarget[G]): Int = {
+    val params =
+      ref match {
+        case globalDeclRef: RefCPPGlobalDeclaration[G]
+            if globalDeclRef.decls.decl.inits.size == 1 =>
+          paramsFromDeclarator(globalDeclRef.decls.decl.inits.head.decl)
+        case functionDeclRef: RefCPPFunctionDefinition[G] =>
+          paramsFromDeclarator(functionDeclRef.decl.declarator)
+        case _ => Nil
+      }
+    params.reverse.takeWhile(_.default.isDefined).size
+  }
+
   def compatTypes[G](
       args: Seq[Expr[G]],
       types: Seq[Type[G]],
       varargs: Boolean = false,
+      defaults: Int = 0,
   ): Boolean =
-    (args.size == types.size || (varargs && args.size > types.size)) &&
+    (args.size == types.size || (varargs && args.size > types.size) ||
+      (args.size < types.size && args.size >= types.size - defaults)) &&
       types.zip(args).forall { case (t, e) =>
         (unwrappedType(t), unwrappedType(e.t)) match {
           case (TPointer(TVoid(), _), other) if other.asPointer.isDefined =>
@@ -474,7 +490,12 @@ case object CPP {
             }
           // The previously found method is already the correct one
           case (target: CPPInvocationTarget[G], _)
-              if compatTypes(args, getParamTypes(target), isVarargs(target)) =>
+              if compatTypes(
+                args,
+                getParamTypes(target),
+                isVarargs(target),
+                defaultCount(target),
+              ) =>
             target
           case (_, local @ CPPLocal(name, genericArgs)) =>
             // Currently linked method does not have correct params
@@ -510,8 +531,13 @@ case object CPP {
       args: Seq[Expr[G]],
       decls: Seq[CPPInvocationTarget[G]],
   ): CPPInvocationTarget[G] = {
-    decls
-      .find(value => compatTypes(args, getParamTypes(value), isVarargs(value)))
-      .getOrElse(throw NotApplicable(applicable))
+    decls.find(value =>
+      compatTypes(
+        args,
+        getParamTypes(value),
+        isVarargs(value),
+        defaultCount(value),
+      )
+    ).getOrElse(throw NotApplicable(applicable))
   }
 }

@@ -3510,6 +3510,8 @@ final case class CPPReference[G]()(implicit val o: Origin)
 final class CPPParam[G](
     val specifiers: Seq[CPPDeclarationSpecifier[G]],
     val declarator: CPPDeclarator[G],
+    /** The default argument, used when a call leaves this parameter out. */
+    val default: Option[Expr[G]] = None,
 )(implicit val o: Origin)
     extends Declaration[G] with CPPParamImpl[G]
 

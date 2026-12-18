@@ -475,7 +475,9 @@ case class LangTypesToCol[Pre <: Generation](platformContext: PlatformContext)
             param.declarator,
             context = Some(param),
           )(param.o)
-        cPPParams.declare(new CPPParam(specs, decl)(param.o))
+        cPPParams.declare(
+          new CPPParam(specs, decl, param.default.map(dispatch))(param.o)
+        )
       case declaration: CPPLocalDeclaration[Pre] =>
         declaration.decl.inits.foreach(init => {
           implicit val o: Origin = init.o

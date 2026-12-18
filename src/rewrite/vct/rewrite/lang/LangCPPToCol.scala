@@ -1616,7 +1616,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               case _ if cppCurrentThis.nonEmpty => Seq(cppCurrentThis.top.get)
               case _ => throw CPP.CPPTypeNotSupported(Some(inv))
             }
-        withVarargs(ref, args) { dispatchedArgs =>
+        // Parameters that the call leaves out get their default argument
+        val params = CPP.paramsFromDeclarator(ref.decl.declarator)
+        val allArgs = args ++ params.drop(args.size).flatMap(_.default)
+        withVarargs(ref, allArgs) { dispatchedArgs =>
           ProcedureInvocation[Post](
             cppFunctionSuccessor.ref(ref.decl),
             thisArg ++ dispatchedArgs,

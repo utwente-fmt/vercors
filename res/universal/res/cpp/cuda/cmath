@@ -1,0 +1,9 @@
+#ifndef CUDA_CMATH_H
+#define CUDA_CMATH_H
+// From CCCL: cuda::ceil_div(a, b), the smallest n with n * b >= a.
+namespace cuda {
+  //@ requires a >= 0 && b > 0;
+  //@ ensures \result == (a + b - 1) / b;
+  int ceil_div(int a, int b);
+}
+#endif
