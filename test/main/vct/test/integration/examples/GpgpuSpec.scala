@@ -394,6 +394,18 @@ int main() {
 }
 """
 
+  // `device` is only a keyword in specifications
+  vercors should verify using silicon in "A variable named device" cuda
+"""
+#include <cuda_runtime.h>
+
+int main() {
+  int device = 0;
+  device = device + 1;
+  return device - 1;
+}
+"""
+
   vercors should verify using silicon in "Device pointer passed to a host function" cuda
 """
 #include <cuda_runtime.h>
