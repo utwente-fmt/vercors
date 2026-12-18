@@ -3265,6 +3265,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         Some(rw.dispatch(l))
       case AmbiguousMult(SizeOf(t), r) if sameType(t, element) =>
         Some(rw.dispatch(r))
+      // const int BYTES = 10 * sizeof(int); with an initializer that does not
+      // use variables, so it still has the same value
+      case CPPLocal(_, _) =>
+        bytes.asInstanceOf[CPPLocal[Pre]].ref match {
+          case Some(RefCPPLocalDeclaration(decls, idx))
+              if decls.decl.specs.exists(_.isInstanceOf[CPPConst[Pre]]) =>
+            decls.decl.inits(idx).init match {
+              case Some(init) if !init.exists { case _: CPPLocal[Pre] =>
+                    true
+                  } =>
+                elementCountOpt(init, element)
+              case _ => None
+            }
+          case _ => None
+        }
       case _ => None
     }
 

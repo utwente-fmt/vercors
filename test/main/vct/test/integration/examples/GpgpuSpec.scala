@@ -1048,6 +1048,45 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/simplePrintf.cu"
   vercors should verify using silicon example "concepts/cuda-samples/vectorAdd.cu"
   vercors should verify using silicon example "concepts/cuda-samples/simpleVoteIntrinsics.cu"
+  // The non-atomic kernels race, as the sample intends (and so does the
+  // first, non-atomic read in cas_atomic)
+  vercors should fail withCode "ptrPerm" using silicon example "concepts/cuda-samples/simpleAtomicIntrinsics.cu"
+
+  // A kernel with the name of a runtime function (max), a size in a const
+  // local, and events
+  vercors should verify using silicon in "Kernel named max, const size and events" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 10 && gridDim.x == 1;
+  context_everywhere g != NULL && \pointer_length(g) == 10;
+  context Perm({:g[threadIdx.x]:}, write);
+@*/
+__global__ void max(int *g) {
+  g[threadIdx.x] = 0;
+}
+
+int main() {
+  const int BYTES = 10 * sizeof(int);
+  int *d;
+  cudaMalloc((void **)&d, BYTES);
+  cudaEvent_t start, stop;
+  cudaEventCreate(&start);
+  cudaEventCreate(&stop);
+  cudaEventRecord(start);
+  max<<<1, 10>>>(d);
+  cudaEventRecord(stop);
+  cudaEventSynchronize(stop);
+  float ms;
+  cudaEventElapsedTime(&ms, start, stop);
+  cudaEventDestroy(start);
+  cudaEventDestroy(stop);
+  cudaFree(d);
+  return 0;
+}
+"""
 
   // Warp votes: VerCors knows the vote for the thread's own predicate only
   vercors should verify using silicon in "Warp votes" cuda

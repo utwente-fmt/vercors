@@ -755,6 +755,13 @@ case object ResolveReferences extends LazyLogging {
             givenMap,
             yields,
           ) =>
+        // Only a kernel can be launched: prefer it over other functions with
+        // the same name (a kernel named max, and the max of the runtime)
+        CPP.findCPPName(kernel.name, ctx).collectFirst {
+          case r @ RefCPPFunctionDefinition(f)
+              if f.specs.exists(_.isInstanceOf[CPPCudaKernel[G]]) =>
+            r
+        }.foreach(r => kernel.ref = Some(r))
         Spec.resolveGiven(givenMap, kernel.ref.get, launch)
         Spec.resolveYields(ctx, yields, kernel.ref.get, launch)
       case deref @ CPPClassMethodOrFieldAccess(obj, methodOrFieldName) =>

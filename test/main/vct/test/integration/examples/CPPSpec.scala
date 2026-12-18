@@ -711,4 +711,29 @@ void f() { counter = counter + 1; }
 """
 void f() { static int counter = 0; }
 """
+
+  // do ... while: the body runs at least once; continue checks the condition
+  vercors should verify using silicon in "do-while loop" cpp
+"""
+//@ ensures \result == 1;
+int f() {
+  int i = 0;
+  //@ loop_invariant i >= 0 && i <= 1;
+  do {
+    i = i + 1;
+  } while (i < 1);
+  return i;
+}
+"""
+
+  vercors should error withCode "parseError" in "continue in a do-while loop" cpp
+"""
+void f() {
+  int i = 0;
+  do {
+    i = i + 1;
+    continue;
+  } while (i < 3);
+}
+"""
 }

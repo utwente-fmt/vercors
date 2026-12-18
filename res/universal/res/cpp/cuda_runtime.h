@@ -107,6 +107,23 @@ struct cudaDeviceProp {
 //@ context Perm(prop->concurrentKernels, write) ** Perm(prop->computeMode, write);
 cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);
 
+// Events only measure time, which VerCors does not model: recording and
+// waiting do nothing, and the elapsed time is unknown.
+#define cudaEvent_t int
+//@ context event != NULL ** \pointer_length(event) >= 1 ** Perm(event[0], write);
+cudaError_t cudaEventCreate(cudaEvent_t* event);
+//@ context event != NULL ** \pointer_length(event) >= 1 ** Perm(event[0], write);
+cudaError_t cudaEventCreateWithFlags(cudaEvent_t* event, unsigned int flags);
+cudaError_t cudaEventRecord(cudaEvent_t event);
+cudaError_t cudaEventSynchronize(cudaEvent_t event);
+cudaError_t cudaEventQuery(cudaEvent_t event);
+cudaError_t cudaEventDestroy(cudaEvent_t event);
+//@ context ms != NULL ** \pointer_length(ms) >= 1 ** Perm(ms[0], write);
+cudaError_t cudaEventElapsedTime(float* ms, cudaEvent_t start, cudaEvent_t end);
+#define cudaEventDefault 0
+#define cudaEventBlockingSync 1
+#define cudaEventDisableTiming 2
+
 #define cudaDeviceAttr int
 #define cudaDevAttrMaxThreadsPerBlock 1
 #define cudaDevAttrMultiProcessorCount 16

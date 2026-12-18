@@ -413,7 +413,38 @@ case class CPPToCol[G](
             )
           },
         )
-      case IterationStatement1(_, _, _, _, _, _, _) => ??(iterStmnt)
+      // do body while (cond); is body; while (cond) body. The loop
+      // invariant holds whenever cond is evaluated. A continue in body is
+      // not supported (in the first copy it would not be in a loop).
+      case IterationStatement1(contract, _, body, _, _, cond, _, _) =>
+        val c =
+          convert(cond) match {
+            case Seq(e) => e
+            case _ => ??(iterStmnt)
+          }
+        val first = convert(body)
+        if (first.exists { case _: col.Continue[G] => true })
+          fail(
+            iterStmnt,
+            "VerCors cannot yet handle a continue in a do-while loop.",
+          )
+        withContract(
+          contract,
+          contract =>
+            Block(Seq(
+              CPPLifetimeScope(first),
+              Scope(
+                Nil,
+                Loop[G](
+                  Block(Nil),
+                  c,
+                  Block(Nil),
+                  contract.consumeLoopContract(iterStmnt),
+                  CPPLifetimeScope(convert(body)),
+                ),
+              ),
+            )),
+        )
       case IterationStatement2(
             contract1,
             _,

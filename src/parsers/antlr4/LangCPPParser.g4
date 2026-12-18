@@ -353,7 +353,7 @@ condition:
 
 iterationStatement:
 	valEmbedContract? While LeftParen condition RightParen valEmbedContract? statement
-	| Do statement While LeftParen oneOrMoreExpressions RightParen Semi
+	| valEmbedContract? Do statement While LeftParen oneOrMoreExpressions RightParen Semi
 	| valEmbedContract? For LeftParen forInitStatement condition? Semi oneOrMoreExpressions? RightParen valEmbedContract? statement
 	| valEmbedContract? For LeftParen forRangeDeclaration Colon forRangeInitializer RightParen valEmbedContract? statement;
 
