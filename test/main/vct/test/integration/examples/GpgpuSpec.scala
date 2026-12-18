@@ -1668,6 +1668,45 @@ int main() {
 }
 """
 
+  // The arguments of printf must match its format
+  vercors should error withCode "printfFormat" in "printf with a missing argument" cuda
+"""
+// vercors-only: nvcc only warns
+#include <cuda_runtime.h>
+#include <stdio.h>
+int main() {
+  int x = 3;
+  printf("%d %d\n", x);
+  return 0;
+}
+"""
+
+  vercors should error withCode "printfFormat" in "printf with too few arguments for a string conversion" cuda
+"""
+// vercors-only: nvcc only warns
+#include <cuda_runtime.h>
+#include <stdio.h>
+int main() {
+  int x = 3;
+  printf("%s %d\n", x); // wrong format and missing argument
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "printf and fprintf whose arguments match the format" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdio.h>
+int main() {
+  int x = 3;
+  float f = 1.5;
+  const char* s = "hi";
+  printf("%d %5.2f %s %% %x\n", x, f, s, x);
+  fprintf(stderr, "%u\n", x);
+  return 0;
+}
+"""
+
   vercors should error withCode "gpuAtomicOutsideKernel" in "Atomic outside a kernel" cuda
 """
 // vercors-only: nvcc accepts an atomic in a device function

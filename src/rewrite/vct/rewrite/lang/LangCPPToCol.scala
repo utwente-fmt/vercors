@@ -87,6 +87,11 @@ case object LangCPPToCol {
       )
   }
 
+  case class PrintfFormatMismatch(n: Node[_], text0: String) extends UserError {
+    override def code: String = "printfFormat"
+    override def text: String = n.o.messageInContext(text0)
+  }
+
   case class CudaDeviceMemoryOnHost(e: Expr[_]) extends UserError {
     override def code: String = "deviceMemoryOnHost"
     override def text: String =
@@ -1648,6 +1653,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val CPPInvocation(_, args, givenMap, yields) = inv
     implicit val o: Origin = inv.o
     (inv.applicable, args) match {
+      case (CPPLocal("printf", Seq()), (fmt: StringValue[Pre]) +: rest) =>
+        checkPrintfFormat(fmt, rest)
+      case (CPPLocal("fprintf", Seq()), _ +: (fmt: StringValue[Pre]) +: rest) =>
+        checkPrintfFormat(fmt, rest)
       case (CPPLocal("__vercors_free", Seq()), Seq(ptr))
           if CPP.unwrappedType(ptr.t).asPointer.isDefined =>
         return FreePointer[Post](rw.dispatch(ptr))(inv.blame)
@@ -4128,6 +4137,81 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case other => other.subnodes.foreach(walk)
       }
     walk(func.body)
+  }
+
+  /** The arguments of printf (and fprintf) must match the conversions of a
+    * literal format: there must be one for every conversion, of a fitting kind
+    * (an integer for %d, a floating point number for %f, a string for %s, a
+    * pointer for %p). Decision: extra arguments are allowed (C ignores them),
+    * and the length modifiers (l, ll, h, z) are not checked.
+    */
+  private def checkPrintfFormat(
+      fmt: StringValue[Pre],
+      args: Seq[Expr[Pre]],
+  ): Unit = {
+    val conversion =
+      "%[-+ #0]*(\\*|[0-9]+)?(\\.(\\*|[0-9]+))?(hh|h|ll|l|L|z|j|t)?([diouxXeEfFgGaAcspn%])"
+        .r
+    val convs =
+      conversion.findAllMatchIn(fmt.value).flatMap { m =>
+        val stars = Seq(m.group(1), m.group(3)).count(_ == "*")
+        Seq.fill(stars)('*') ++
+          (if (m.group(5) == "%")
+             Nil
+           else
+             Seq(m.group(5).head))
+      }.toSeq
+    if (convs.size > args.size)
+      throw PrintfFormatMismatch(
+        fmt,
+        s"This format has ${convs.size} conversions, but there are only ${args.size} arguments after it.",
+      )
+    convs.zip(args).foreach { case (c, arg) =>
+      val t = CPP.unwrappedType(arg.t)
+      val isInt =
+        t match {
+          case _: TCInt[Pre] | _: TInt[Pre] | _: TChar[Pre] | _: TBool[Pre] =>
+            true
+          case TUnique(_: TCInt[Pre], _) => true
+          case _ => false
+        }
+      val isFloat =
+        t match {
+          case _: TCFloat[Pre] | _: TFloat[Pre] => true
+          case _ => false
+        }
+      val isPointer = t.asPointer.isDefined || t.isInstanceOf[CPPTArray[Pre]]
+      def stringLike(e: Expr[Pre]): Boolean =
+        e match {
+          case _: StringValue[Pre] => true
+          case Select(_, a, b) => stringLike(a) && stringLike(b)
+          case _ => CPP.unwrappedType(e.t).isInstanceOf[TString[Pre]]
+        }
+      val isString =
+        stringLike(arg) ||
+          (t.asPointer.map(_.element) match {
+            case Some(e) => CPP.unwrappedType(e).isInstanceOf[TChar[Pre]]
+            case None => false
+          }) ||
+          (t match {
+            case CPPTArray(_, e) =>
+              CPP.unwrappedType(e).isInstanceOf[TChar[Pre]]
+            case _ => false
+          })
+      val ok =
+        c match {
+          case 'd' | 'i' | 'o' | 'u' | 'x' | 'X' | 'c' | '*' => isInt
+          case 'e' | 'E' | 'f' | 'F' | 'g' | 'G' | 'a' | 'A' => isFloat
+          case 's' => isString
+          case 'p' | 'n' => isPointer
+          case _ => true
+        }
+      if (!ok)
+        throw PrintfFormatMismatch(
+          arg,
+          s"This argument is printed with %$c in the format, but it does not have a fitting type.",
+        )
+    }
   }
 
   private def checkHostMemory(func: CPPFunctionDefinition[Pre]): Unit = {
