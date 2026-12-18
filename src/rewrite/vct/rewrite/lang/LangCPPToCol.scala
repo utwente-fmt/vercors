@@ -1418,10 +1418,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           syclRangeVariableToInitializer(v) = rw.dispatch(preValue)
         // const char *s = "..."; (the type checker does not coerce the
         // initializer of a local declaration)
-        case (pt: PointerType[Post], _: StringValue[Pre]) =>
-          result = Block(
-            Seq(LocalDecl(v), assignLocal(v.get, rw.stringPointer(t)))
-          )
+        case (pt: PointerType[Post], s: StringValue[Pre]) =>
+          result = Block(Seq(
+            LocalDecl(v),
+            assignLocal(v.get, StringPointer[Post](s.value, t)),
+          ))
         case _ =>
           result = Block(
             Seq(LocalDecl(v), assignLocal(v.get, rw.dispatch(preValue)))

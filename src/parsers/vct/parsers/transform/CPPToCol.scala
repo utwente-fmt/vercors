@@ -6,6 +6,7 @@ import vct.antlr4.generated.CPPParserPatterns._
 import vct.antlr4.generated.LangCPPLexer
 import vct.col.ast._
 import vct.col.ast.`type`.typeclass.TFloats
+import vct.col.typerules.TypeSize
 import vct.col.origin._
 import vct.col.ref.{Ref, UnresolvedRef}
 import vct.col.resolve.lang.CPP
@@ -229,6 +230,17 @@ case class CPPToCol[G](
   def convert(implicit stmntSeq: StatementSeqContext): Seq[Statement[G]] =
     stmntSeq match { case StatementSeq0(stmnts) => stmnts.map(convert(_)) }
 
+  // `case e: s` and `default: s` in a switch. Labels for goto are not
+  // supported.
+  def convert(implicit labeled: LabeledStatementContext): Statement[G] =
+    labeled match {
+      case LabeledStatement1(None, _, value, _, stmnt) =>
+        Block(Seq(col.Case(convert(value)), convert(stmnt)))
+      case LabeledStatement2(None, _, _, stmnt) =>
+        Block(Seq(col.DefaultCase(), convert(stmnt)))
+      case _ => ??(labeled)
+    }
+
   // Do not support labeled statements and attribute specifiers before them
   def convert(implicit stmnt: StatementContext): Statement[G] =
     stmnt match {
@@ -239,7 +251,7 @@ case class CPPToCol[G](
         try {
           CPPDeclarationStatement(new CPPLocalDeclaration(convert(blockDecl)))
         } finally { inLocalDeclaration = oldLocal }
-      case Statement2(labeledStmnt) => ??(labeledStmnt)
+      case Statement2(labeledStmnt) => convert(labeledStmnt)
     }
 
   // Do not support try blocks
@@ -367,7 +379,8 @@ case class CPPToCol[G](
   ): Statement[G] =
     selectionStmnt match {
       case SelectionStatement0(ifStmnt) => convert(ifStmnt)
-      case SelectionStatement1(_) => ??(selectionStmnt)
+      case SelectionStatement1(SwitchStatement0(_, _, cond, _, body)) =>
+        col.Switch(convert(cond), convert(body))
     }
 
   def convert(implicit ifStmnt: IfStatementContext): Statement[G] =
@@ -688,26 +701,26 @@ case class CPPToCol[G](
   // Do not support sizeof, alignof, noexcept, and delete expressions
   def convert(implicit expr: UnaryExpressionContext): Expr[G] =
     expr match {
-      case UnaryExpression0(inner) => convert(inner)
-      case UnaryExpression1(_, arg) =>
+      case UnaryExpression1(inner) => convert(inner)
+      case UnaryExpression2(_, arg) =>
         val target = convert(arg)
         PreAssignExpression(
           target,
           col.AmbiguousPlus(target, c_const(1))(blame(expr)),
         )(blame(expr))
-      case UnaryExpression2(_, arg) =>
+      case UnaryExpression3(_, arg) =>
         val target = convert(arg)
         PreAssignExpression(
           target,
           col.AmbiguousMinus(target, c_const(1))(blame(expr)),
         )(blame(expr))
-      case UnaryExpression3(UnaryOperator0(_), arg) => AddrOf(convert(arg))
-      case UnaryExpression3(UnaryOperator1(_), arg) =>
+      case UnaryExpression0(UnaryOperator0(_), arg) => AddrOf(convert(arg))
+      case UnaryExpression0(UnaryOperator1(_), arg) =>
         DerefPointer(convert(arg))(blame(expr))
-      case UnaryExpression3(UnaryOperator2(_), arg) => convert(arg)
-      case UnaryExpression3(UnaryOperator3(_), arg) => UMinus(convert(arg))
-      case UnaryExpression3(UnaryOperator5(_), arg) => col.Not(convert(arg))
-      case UnaryExpression3(UnaryOperator6(_), arg) => col.Not(convert(arg))
+      case UnaryExpression0(UnaryOperator2(_), arg) => convert(arg)
+      case UnaryExpression0(UnaryOperator3(_), arg) => UMinus(convert(arg))
+      case UnaryExpression0(UnaryOperator5(_), arg) => col.Not(convert(arg))
+      case UnaryExpression0(UnaryOperator6(_), arg) => col.Not(convert(arg))
       case UnaryExpression4(_, _) => ??(expr)
       case UnaryExpression5(_, _, typeId, _) => SizeOf(convertType(typeId))
       case UnaryExpression6(_, _, _, _) => ??(expr)
@@ -829,6 +842,15 @@ case class CPPToCol[G](
       case PostfixExpression12(_, _) => ??(expr)
       case PostfixExpression13(_, _, _, _, _, _) => ??(expr)
       case PostfixExpression14(_, _) => ??(expr)
+      // static_cast, reinterpret_cast and const_cast are C-style casts in
+      // VerCors; dynamic_cast checks the type at run time, which is not
+      // modelled
+      case PostfixExpression15(kind, _, typeId, _, _, inner, _)
+          if kind != "dynamic_cast" =>
+        convert(inner) match {
+          case Seq(e) => CPPCast(e, convertType(typeId))
+          case _ => ??(expr)
+        }
       case PostfixExpression15(_, _, _, _, _, _, _) => ??(expr)
       case _: PostfixExpression16Context => ??(expr)
       case PostfixExpression17(
@@ -935,9 +957,42 @@ case class CPPToCol[G](
   }
 
   def parseInt(i: String)(implicit o: Origin): Option[Expr[G]] = {
-    // TODO: Proper integer parsing and typing
-    try { Some(CIntegerValue(BigInt(i), CPrimitiveType(Seq(CInt())))) }
-    catch { case _: NumberFormatException => None }
+    // Digit separators (1'000) and suffixes (u, l, ul, ll, ...) do not change
+    // the value
+    val suffix = "[uUlL]+$".r.findFirstIn(i).getOrElse("").toLowerCase
+    val digits = i.replace("'", "").replaceAll("[uUlL]+$", "")
+    val value =
+      try {
+        if (digits.startsWith("0x") || digits.startsWith("0X"))
+          BigInt(digits.substring(2), 16)
+        else if (digits.startsWith("0b") || digits.startsWith("0B"))
+          BigInt(digits.substring(2), 2)
+        else if (digits.length > 1 && digits.startsWith("0"))
+          BigInt(digits.substring(1), 8)
+        else
+          BigInt(digits)
+      } catch { case _: NumberFormatException => return None }
+    // The type (LP64): int if the value fits; otherwise unsigned int (only
+    // for hexadecimal, octal and binary literals), then long. A u suffix
+    // makes it unsigned, l or ll makes it at least long.
+    val decimal = !digits.startsWith("0") || digits == "0"
+    val unsignedSuffix = suffix.contains("u")
+    val longSuffix = suffix.contains("l")
+    val (bits, signed) =
+      if (!longSuffix && !unsignedSuffix && value.bitLength <= 31)
+        (32, true)
+      else if (
+        !longSuffix && (unsignedSuffix || !decimal) && value.bitLength <= 32
+      )
+        (32, false)
+      else if (!unsignedSuffix && value.bitLength <= 63)
+        (64, true)
+      else
+        (64, false)
+    val t = TCInt[G]()
+    t.storedBits = TypeSize.Exact(bits)
+    t.signed = signed
+    Some(CIntegerValue(value, t))
   }
 
   private def parseChar(value: String)(implicit o: Origin): Option[Expr[G]] = {
@@ -1015,6 +1070,11 @@ case class CPPToCol[G](
   ): Seq[CPPDeclarationSpecifier[G]] =
     declSpec match {
       case DeclSpecifier0(StorageClassSpecifier3(_)) => Seq(CPPExtern[G]())
+      // `static` on a global or a function only gives it internal linkage. A
+      // static local variable keeps its value between calls, which VerCors
+      // does not model.
+      case DeclSpecifier0(StorageClassSpecifier1(_)) if !inLocalDeclaration =>
+        Seq()
       case DeclSpecifier0(StorageClassSpecifier5(_)) => Seq(CPPGpuShared[G]())
       case DeclSpecifier0(_) => ??(declSpec)
       case DeclSpecifier7(_) => Seq(CPPCudaKernel[G]()(blame(declSpec)))

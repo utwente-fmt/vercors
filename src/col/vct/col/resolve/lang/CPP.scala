@@ -6,7 +6,7 @@ import vct.col.origin._
 import vct.col.ref.Ref
 import vct.col.resolve._
 import vct.col.resolve.ctx._
-import vct.col.typerules.Types
+import vct.col.typerules.{TypeSize, Types}
 import vct.result.VerificationError.UserError
 
 import scala.annotation.tailrec
@@ -189,6 +189,17 @@ case object CPP {
       case t if CPP.NUMBER_LIKE_SPECIFIERS.contains(t) => {
         val cint = TCInt[G]()
         cint.signed = isSigned(specs);
+        // The sizes of the usual 64-bit Linux target (LP64), as nvcc uses;
+        // needed for bitwise operations
+        val longs = t.count(_.isInstanceOf[CPPLong[_]])
+        cint.storedBits = TypeSize.Exact(
+          if (t.exists(_.isInstanceOf[CPPShort[_]]))
+            16
+          else if (longs > 0)
+            64
+          else
+            32
+        )
         cint
       }
       case Seq(CPPSpecificationType(t @ TCFloat(_, _))) => t

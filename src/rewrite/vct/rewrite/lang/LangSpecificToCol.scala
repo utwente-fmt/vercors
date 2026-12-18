@@ -8,7 +8,7 @@ import vct.col.ast.expr.op.BinOperatorTypes
 import vct.col.origin._
 import vct.col.ref.Ref
 import vct.col.resolve.ctx._
-import vct.col.resolve.lang.Java
+import vct.col.resolve.lang.{CPP, Java}
 import vct.col.rewrite.{
   Generation,
   Rewriter,
@@ -366,45 +366,6 @@ case class LangSpecificToCol[Pre <: Generation](
       case other => other.rewriteDefault()
     }
 
-  private val stringPointerFunctions: mutable.Map[Type[Post], Function[Post]] =
-    mutable.Map()
-  private var stringPointerCount: Int = 0
-
-  /** A string literal used as a `char *`: `__vercors_string_literal(id)`, a
-    * function without body that gives a non-null pointer. Nobody has permission
-    * for its memory, so the characters cannot be read in verified code; that is
-    * sound, as nothing is known about them. Each literal gets its own id, so
-    * different literals need not be the same pointer.
-    */
-  private def stringPointer(sp: StringPointer[Pre]): Expr[Post] =
-    stringPointer(dispatch(sp.t))(sp.o)
-
-  def stringPointer(t: Type[Post])(implicit o: Origin): Expr[Post] = {
-    val f = stringPointerFunctions.getOrElseUpdate(
-      t, {
-        val id = new Variable[Post](TInt())(o.where(name = "id"))
-        globalDeclarations.declare(withResult((result: Result[Post]) =>
-          function[Post](
-            blame = PanicBlame("A string literal has no body."),
-            contractBlame = UnsafeDontCare
-              .Satisfiability("a non-null pointer exists"),
-            returnType = t,
-            args = Seq(id),
-            ensures = UnitAccountedPredicate(result !== Null[Post]()),
-          )(o.where(name = "__vercors_string_literal"))
-        ))
-      },
-    )
-    stringPointerCount += 1
-    FunctionInvocation[Post](
-      f.ref,
-      Seq(const[Post](stringPointerCount)),
-      Nil,
-      Nil,
-      Nil,
-    )(PanicBlame("A string literal has no precondition."))
-  }
-
   override def dispatch(e: Expr[Pre]): Expr[Post] =
     e match {
       case stmt
@@ -441,7 +402,6 @@ case class LangSpecificToCol[Pre <: Generation](
       case arr: JavaNewLiteralArray[Pre] => java.newLiteralArray(arr)
       case arr: JavaNewDefaultArray[Pre] => java.newDefaultArray(arr)
       case str: JavaStringValue[Pre] => java.stringValue(str)
-      case sp: StringPointer[Pre] => stringPointer(sp)
       case arr: JavaLiteralArray[Pre] => java.literalArray(arr)
 
       case Cast(inner, TypeValue(t))
@@ -691,14 +651,22 @@ case class LangSpecificToCol[Pre <: Generation](
     )
   }
 
+  // The type of a C++ local or global is CPPPrimitiveType(specifiers); its
+  // size and signedness are those of the type the specifiers stand for
+  private def cppBaseType(t: Type[Pre]): Type[Pre] =
+    t match {
+      case CPPPrimitiveType(specs) => CPP.getBaseTypeFromSpecs(specs)
+      case other => other
+    }
+
   private def determineBitVectorSize(
       op: Expr[Pre],
       left: Expr[Pre],
       right: Expr[Pre],
   ): Int = {
     (
-      BinOperatorTypes.getBits(left.t),
-      BinOperatorTypes.getBits(right.t),
+      BinOperatorTypes.getBits(cppBaseType(left.t)),
+      BinOperatorTypes.getBits(cppBaseType(right.t)),
     ) match {
       case (0, _) | (_, 0) => throw IndeterminableBitVectorSize(op)
       case (l, r) if l > r => l
@@ -711,7 +679,7 @@ case class LangSpecificToCol[Pre <: Generation](
       left: Expr[Pre],
       right: Expr[Pre],
   ): Boolean = {
-    (left.t, right.t) match {
+    (cppBaseType(left.t), cppBaseType(right.t)) match {
       case (l: BitwiseType[Pre], r: BitwiseType[Pre]) =>
         if (l.signed == r.signed) { l.signed }
         else { throw IncompatibleBitVectorSign(op, l.signed, r.signed) }

@@ -89,6 +89,24 @@ cudaError_t cudaGetDevice(int* dev);
 //@ ensures count[0] >= 1;
 cudaError_t cudaGetDeviceCount(int* count);
 
+// The properties of the device; their values are unknown.
+struct cudaDeviceProp {
+  int major;
+  int minor;
+  int multiProcessorCount;
+  int warpSize;
+  int maxThreadsPerBlock;
+  int canMapHostMemory;
+  int concurrentKernels;
+  int computeMode;
+};
+
+//@ context prop != NULL ** Perm(prop->major, write) ** Perm(prop->minor, write);
+//@ context Perm(prop->multiProcessorCount, write) ** Perm(prop->warpSize, write);
+//@ context Perm(prop->maxThreadsPerBlock, write) ** Perm(prop->canMapHostMemory, write);
+//@ context Perm(prop->concurrentKernels, write) ** Perm(prop->computeMode, write);
+cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);
+
 #define cudaDeviceAttr int
 #define cudaDevAttrMaxThreadsPerBlock 1
 #define cudaDevAttrMultiProcessorCount 16
@@ -186,6 +204,25 @@ void __vercors_cuda_memcpy(char* dst, char* src, int n, int kind);
   context (\forall* int i; 0 <= i && i < n; Perm({:src[i]:}, 1\2));
   ensures (\forall int i; 0 <= i && i < n; {:dst[i]:} == src[i]);
 @*/
+void __vercors_cuda_memcpy(bool* dst, bool* src, int n, int kind);
+
+/*@
+  requires n >= 0;
+  requires 0 <= kind && kind <= 4;
+  context n > 0 ==> dst != NULL ** src != NULL;
+  context n > 0 ==> \pointer_length(dst) >= n ** \pointer_length(src) >= n;
+  context (\forall* int i; 0 <= i && i < n; Perm({:dst[i]:}, write));
+  context (\forall* int i; 0 <= i && i < n; Perm({:src[i]:}, 1\2));
+  ensures (\forall int i; 0 <= i && i < n; {:dst[i]:} == src[i]);
+@*/
 void __vercors_cuda_memcpy(long* dst, long* src, int n, int kind);
+
+// Warp votes. VerCors does not model the other threads of the warp, so the
+// result is only partly known: __any_sync is non-zero when the predicate of
+// this thread holds, __all_sync is zero when it does not.
+//@ ensures predicate != 0 ==> \result != 0;
+unsigned int __any_sync(unsigned int mask, int predicate);
+//@ ensures predicate == 0 ==> \result == 0;
+unsigned int __all_sync(unsigned int mask, int predicate);
 
 #endif

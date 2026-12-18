@@ -1,0 +1,18 @@
+#ifndef HELPER_CUDA_H
+#define HELPER_CUDA_H
+// The helpers of the CUDA samples (cuda-samples/Common/helper_cuda.h), as
+// VerCors models them. They stop the program when a CUDA call fails, so
+// after them the call succeeded.
+#include <cuda_runtime.h>
+
+//@ ensures status == 0;
+void __vercors_check_cuda(int status);
+
+#define checkCudaErrors(val) __vercors_check_cuda(val)
+#define getLastCudaError(msg) __vercors_check_cuda(cudaGetLastError())
+
+// Selects a device (the -device=n argument, or the best one); there is one
+// device in VerCors.
+//@ ensures \result == 0;
+int findCudaDevice(int argc, const char **argv);
+#endif

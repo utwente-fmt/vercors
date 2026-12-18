@@ -10,6 +10,9 @@ void *__vercors_malloc(size_t size);
 
 // Contract is generated: free removes all permission to the freed memory.
 void __vercors_free(void *ptr);
+// calloc(n, size): as malloc(n * size). VerCors does not model that the
+// memory is zero, so its values are unknown.
+#define calloc(n, size) __vercors_malloc((n) * (size))
 
 // Random numbers are unknown values in [0, RAND_MAX].
 #define RAND_MAX 2147483647

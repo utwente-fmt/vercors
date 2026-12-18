@@ -133,11 +133,14 @@ pseudoDestructorName:
 	| nestedNameSpecifier Template simpleTemplateId Doublecolon Tilde theTypeName
 	| Tilde decltypeSpecifier;
 
+// unaryOperator comes first: `*(p + 1)` is ambiguous with a call of the
+// specification value `*` (see valPrimary), and ANTLR picks the first
+// alternative.
 unaryExpression:
-	postfixExpression
+	unaryOperator unaryExpression
+	| postfixExpression
 	| PlusPlus unaryExpression
 	| MinusMinus unaryExpression
-	| unaryOperator unaryExpression
 	| Sizeof unaryExpression
 	| Sizeof LeftParen theTypeId RightParen
 	| Alignof LeftParen theTypeId RightParen
@@ -321,11 +324,9 @@ gpgpuMemFence: GPGPU_LOCAL_MEMORY_FENCE | GPGPU_GLOBAL_MEMORY_FENCE | IntegerLit
 gpgpuAtomicBlock: valEmbedWith? GPGPU_ATOMIC compoundStatement valEmbedThen?;
 
 labeledStatement:
-	attributeSpecifierSeq? (
-		clangppIdentifier
-		| Case constantExpression
-		| Default
-	) Colon statement;
+	attributeSpecifierSeq? clangppIdentifier Colon statement
+	| attributeSpecifierSeq? Case constantExpression Colon statement
+	| attributeSpecifierSeq? Default Colon statement;
 
 expressionStatement: oneOrMoreExpressions? Semi;
 

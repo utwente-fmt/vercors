@@ -632,4 +632,83 @@ void f() {
   std::time({});
 }
 """
+
+  // Integer literals: hexadecimal, octal, binary, digit separators, suffixes
+  vercors should verify using silicon in "Integer literals in other bases" cpp
+"""
+void f() {
+  int a = 0x1F;
+  int b = 017;
+  int c = 0b101;
+  long d = 1'000'000L;
+  unsigned int e = 10u;
+  //@ assert a == 31 && b == 15 && c == 5 && d == 1000000 && e == 10;
+}
+"""
+
+  // Bitwise operations on local variables (int is 32 bits)
+  vercors should verify using silicon in "Bitwise and on a local variable" cpp
+"""
+void f() {
+  int a = 6;
+  int b = a & 3;
+  //@ assert b == 2;
+}
+"""
+
+  // *(p + 1) is a dereference (it used to be read as a call of the
+  // specification value *)
+  vercors should verify using silicon in "Dereference of pointer arithmetic" cpp
+"""
+//@ context p != NULL ** \pointer_length(p) >= 2 ** Perm(p[1], write);
+//@ ensures p[1] == 3;
+void g(int *p) {
+  *(p + 1) = 3;
+}
+"""
+
+  vercors should verify using silicon in "switch with case and default" cpp
+"""
+//@ ensures \result == (x == 0 ? 10 : x == 1 ? 20 : 30);
+int f(int x) {
+  int r;
+  switch (x) {
+  case 0:
+    r = 10;
+    break;
+  case 1:
+    r = 20;
+    break;
+  default:
+    r = 30;
+  }
+  return r;
+}
+"""
+
+  vercors should verify using silicon in "static_cast and reinterpret_cast" cpp
+"""
+#include <stdlib.h>
+void f() {
+  int x = static_cast<int>(3);
+  int *p = reinterpret_cast<int *>(calloc(4, sizeof(int)));
+  if (p != NULL) {
+    p[3] = x;
+    free(p);
+  }
+}
+"""
+
+  // static on a global only gives it internal linkage
+  vercors should verify using silicon in "Static global variable" cpp
+"""
+static int counter = 0;
+//@ context Perm(counter, write);
+void f() { counter = counter + 1; }
+"""
+
+  vercors should error withCode "parseError" in "Static local variable" cpp
+"""
+void f() { static int counter = 0; }
+"""
 }

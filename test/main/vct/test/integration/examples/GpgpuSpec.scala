@@ -1047,6 +1047,39 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/vectorAdd_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/simplePrintf.cu"
   vercors should verify using silicon example "concepts/cuda-samples/vectorAdd.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/simpleVoteIntrinsics.cu"
+
+  // Warp votes: VerCors knows the vote for the thread's own predicate only
+  vercors should verify using silicon in "Warp votes" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere r != NULL && \pointer_length(r) == 32;
+  context Perm({:r[threadIdx.x]:}, write);
+  ensures {:r[threadIdx.x]:} != 0;
+@*/
+__global__ void votes(unsigned int *r) {
+  unsigned int any = __any_sync(0xffffffff, 1);
+  unsigned int all = __all_sync(0xffffffff, 0);
+  //@ assert all == 0;
+  r[threadIdx.x] = any;
+}
+"""
+
+  vercors should verify using silicon in "Device properties" cuda
+"""
+#include <cuda_runtime.h>
+
+int main() {
+  cudaDeviceProp prop;
+  cudaGetDeviceProperties(&prop, 0);
+  int n = prop.multiProcessorCount;
+  return 0;
+}
+"""
   // The sample makes the assert in the kernel fail on purpose
   vercors should fail withCode "preFailed:false" using silicon example "concepts/cuda-samples/simpleAssert.cu"
 
