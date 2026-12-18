@@ -18,6 +18,7 @@ import vct.col.ref.{LazyRef, Ref}
 import vct.col.resolve.NotApplicable
 import vct.col.resolve.ctx._
 import vct.col.resolve.lang.CPP
+import vct.col.typerules.TypeSize
 import vct.col.rewrite.ParBlockEncoder.ParBlockNotInjective
 import vct.col.rewrite.{Generation, ParBlockEncoder, Rewritten}
 import vct.col.util.AstBuildHelpers.{assignLocal, _}
@@ -1334,6 +1335,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   def rewriteLocalDecl(decl: CPPLocalDeclaration[Pre]): Statement[Post] = {
     decl.drop()
+    // A __shared__ array inside the kernel body (e.g. in a loop) is shared
+    // memory of the kernel, collected by collectSharedMemory
+    if (cudaSharedMem.contains(RefCPPLocalDeclaration(decl, 0)))
+      return Block(Nil)(decl.o)
 
     decl.decl.specs.collectFirst { case CPPSpecificationType(t) =>
       CPP.unwrappedType(t)
@@ -1579,6 +1584,18 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         return FreePointer[Post](rw.dispatch(ptr))(inv.blame)
       case (CPPLocal("cudaMalloc", Seq()), Seq(ptr, bytes)) =>
         return cudaMalloc(inv, ptr, bytes)
+      // Pinned host memory: allocated as with cudaMalloc (one heap); the
+      // flags do not matter for verification
+      case (
+            CPPLocal("cudaMallocHost" | "cudaHostAlloc", Seq()),
+            Seq(ptr, bytes, _*),
+          ) =>
+        return cudaMalloc(inv, ptr, bytes)
+      case (CPPLocal("cudaFreeHost", Seq()), Seq(ptr)) =>
+        return With(
+          Eval(FreePointer[Post](rw.dispatch(stripCasts(ptr)))(inv.blame)),
+          cudaStatus(),
+        )
       case (CPPLocal("cudaMemset", Seq()), Seq(ptr, value, bytes)) =>
         return cudaMemset(inv, ptr, value, bytes)
       case (CPPLocal("cudaFree", Seq()), Seq(ptr)) =>
@@ -3258,29 +3275,53 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private def elementCountOpt(
       bytes: Expr[Pre],
       element: Type[Pre],
-  ): Option[Expr[Post]] =
-    bytes match {
-      case SizeOf(t) if sameType(t, element) => Some(c_const[Post](1)(bytes.o))
-      case AmbiguousMult(l, SizeOf(t)) if sameType(t, element) =>
-        Some(rw.dispatch(l))
-      case AmbiguousMult(SizeOf(t), r) if sameType(t, element) =>
-        Some(rw.dispatch(r))
-      // const int BYTES = 10 * sizeof(int); with an initializer that does not
-      // use variables, so it still has the same value
-      case CPPLocal(_, _) =>
-        bytes.asInstanceOf[CPPLocal[Pre]].ref match {
-          case Some(RefCPPLocalDeclaration(decls, idx))
-              if decls.decl.specs.exists(_.isInstanceOf[CPPConst[Pre]]) =>
-            decls.decl.inits(idx).init match {
-              case Some(init) if !init.exists { case _: CPPLocal[Pre] =>
-                    true
-                  } =>
-                elementCountOpt(init, element)
-              case _ => None
-            }
-          case _ => None
-        }
-      case _ => None
+  ): Option[Expr[Post]] = {
+    val exact: Option[Expr[Post]] =
+      bytes match {
+        case SizeOf(t) if sameType(t, element) =>
+          Some(c_const[Post](1)(bytes.o))
+        case AmbiguousMult(l, SizeOf(t)) if sameType(t, element) =>
+          Some(rw.dispatch(l))
+        case AmbiguousMult(SizeOf(t), r) if sameType(t, element) =>
+          Some(rw.dispatch(r))
+        // const int BYTES = 10 * sizeof(int); with an initializer that does
+        // not use variables, so it still has the same value
+        case local: CPPLocal[Pre] =>
+          local.ref match {
+            case Some(RefCPPLocalDeclaration(decls, idx))
+                if decls.decl.specs.exists(_.isInstanceOf[CPPConst[Pre]]) =>
+              decls.decl.inits(idx).init match {
+                case Some(init) if !init.exists { case _: CPPLocal[Pre] =>
+                      true
+                    } =>
+                  elementCountOpt(init, element)
+                case _ => None
+              }
+            case _ => None
+          }
+        case _ => None
+      }
+    // Any other number of bytes, e.g. in a variable: as many elements as fit
+    // (rounded down), so the program never gets more memory than it asked for
+    exact.orElse(
+      if (baseType(element).bits.isInstanceOf[TypeSize.Exact])
+        // The C division, as bytes / sizeof(T) in the program
+        Some(
+          AmbiguousTruncDiv[Post](
+            rw.dispatch(bytes),
+            rw.c.sizeOf(baseType(element), bytes.o),
+          )(PanicBlame("The size of a type is positive."))(bytes.o)
+        )
+      else
+        None
+    )
+  }
+
+  // The type that C++ specifiers stand for (with its size)
+  private def baseType(t: Type[Pre]): Type[Pre] =
+    CPP.unwrappedType(t) match {
+      case CPPPrimitiveType(specs) => CPP.getBaseTypeFromSpecs(specs)
+      case other => other
     }
 
   private def elementCount(
@@ -4007,7 +4048,17 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
 
     val stats = topLevelStatements(body)
-    val shared = stats.flatMap(sharedDecl).map(sharedMemory)
+    // Shared memory is per block, wherever it is declared in the body: the
+    // declarations nested deeper (e.g. in a loop body, as in the CUDA samples'
+    // matrixMul) are shared memory too, and their declaration statements
+    // become empty (rewriteLocalDecl)
+    val nested = body.collect {
+      case CPPDeclarationStatement(decl)
+          if decl.decl.specs.exists(_.isInstanceOf[CPPGpuShared[Pre]]) &&
+            !stats.exists(sharedDecl(_).contains(decl)) =>
+        decl
+    }
+    val shared = (stats.flatMap(sharedDecl) ++ nested).map(sharedMemory)
     def filter(s: Statement[Pre]): Statement[Pre] =
       s match {
         case scope @ Scope(locals, inner) =>

@@ -6,7 +6,7 @@ import vct.col.origin._
 import vct.col.ref.Ref
 import vct.col.resolve._
 import vct.col.resolve.ctx._
-import vct.col.typerules.{TypeSize, Types}
+import vct.col.typerules.{CoercionUtils, TypeSize, Types}
 import vct.result.VerificationError.UserError
 
 import scala.annotation.tailrec
@@ -478,6 +478,10 @@ case object CPP {
             true
           case (TPointer(TPointer(TVoid(), _), _), TPointer(inner, _))
               if unwrappedType(inner).asPointer.isDefined =>
+            true
+          // float is promoted to double (fabs(f))
+          case (tf: FloatType[G], ef: FloatType[G])
+              if CoercionUtils.getCoercion(ef, tf).isDefined =>
             true
           case _ => t.superTypeOf(e.t)
         }

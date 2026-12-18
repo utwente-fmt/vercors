@@ -927,9 +927,9 @@ void host() {
 }
 """
 
-  vercors should error withCode "unsupportedCudaRuntimeCall" in "cudaMalloc size must be a multiple of the element size" cuda
+  // A size in bytes: n / sizeof(float) whole elements, which may be negative
+  vercors should fail withCode "mallocNegativeSize" using silicon in "cudaMalloc with a size in bytes that may be negative" cuda
 """
-// vercors-only: valid CUDA; VerCors only supports whole elements
 #include <cuda_runtime.h>
 
 void host(int n) {
@@ -1051,6 +1051,25 @@ __device__ void inc(int* p) {
   // The non-atomic kernels race, as the sample intends (and so does the
   // first, non-atomic read in cas_atomic)
   vercors should fail withCode "ptrPerm" using silicon example "concepts/cuda-samples/simpleAtomicIntrinsics.cu"
+  // The NULL check after checkCudaErrors(cudaMallocHost(...)) is dead
+  vercors should verify using silicon flag "--no-dead-code-check" example "concepts/cuda-samples/matrixMul.cu"
+
+  // Pinned host memory, with the size in a variable
+  vercors should verify using silicon in "cudaMallocHost with the size in a variable" cuda
+"""
+#include <cuda_runtime.h>
+
+int main() {
+  unsigned int n = 16;
+  unsigned int bytes = sizeof(float) * n;
+  float *h;
+  cudaMallocHost(&h, bytes);
+  //@ assert h != NULL && \pointer_length(h) == 16;
+  h[15] = 1.0f;
+  cudaFreeHost(h);
+  return 0;
+}
+"""
 
   // A kernel template, launched with its argument (MatrixMulCUDA<32><<<...>>>)
   vercors should verify using silicon in "Kernel template" cuda

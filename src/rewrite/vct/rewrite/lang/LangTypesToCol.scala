@@ -351,10 +351,13 @@ case class LangTypesToCol[Pre <: Generation](platformContext: PlatformContext)
       context.getOrElse(false).isInstanceOf[CPPParam[Pre]],
     )
     val baseType = CPP.getBaseTypeFromSpecs(specifiers, context)
-    if (info.isReference && !baseType.isInstanceOf[SYCLTHandler[Pre]]) {
-      // Only accept reference parameters for type sycl::handler, as we only need & support for a lambda method with that parameter
-      throw CPP.CPPTypeNotSupported(Some(declarator))
-    }
+    // Reference parameters: for sycl::handler (a lambda method has that
+    // parameter), and const references (const dim3 &dims), which cannot be
+    // used to change the argument, so they are passed like a value
+    if (
+      info.isReference && !baseType.isInstanceOf[SYCLTHandler[Pre]] &&
+      !specifiers.exists(_.isInstanceOf[CPPConst[Pre]])
+    ) { throw CPP.CPPTypeNotSupported(Some(declarator)) }
     // `device` does not change the type, but is kept for LangCPPToCol
     val otherSpecifiers = specifiers.filter {
       case _: CPPDevice[Pre] => true

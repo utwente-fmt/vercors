@@ -762,4 +762,49 @@ void f(int n) {
   int a = scale<n>(3);
 }
 """
+
+  // A const reference parameter is passed like a value
+  vercors should verify using silicon in "const reference parameter" cpp
+"""
+struct P {
+  int x;
+};
+
+//@ context Perm(p.x, 1\2);
+//@ ensures \result == p.x + 1;
+int next(const P &p) {
+  return p.x + 1;
+}
+"""
+
+  vercors should error withCode "cppTypeNotSupported" in "Non-const reference parameter" cpp
+"""
+void inc(int &x) { x = x + 1; }
+"""
+
+  // float arithmetic has a float type, which is promoted to double
+  vercors should verify using silicon in "float arithmetic passed to a double parameter" cpp
+"""
+#include <math.h>
+void f() {
+  float a = 1.0f;
+  float b = 2.0f;
+  double d = fabs(a - b);
+  //@ assert d >= 0;
+}
+"""
+
+  // A for loop with two variables
+  vercors should verify using silicon in "for loop with two variables" cpp
+"""
+//@ ensures \result == 10;
+int f() {
+  int b = 0;
+  //@ loop_invariant 0 <= a && a <= 5 && b == 2 * a;
+  for (int a = 0, c = 0; a < 5; a++, c++) {
+    b = b + 2;
+  }
+  return b;
+}
+"""
 }

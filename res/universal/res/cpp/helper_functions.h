@@ -6,4 +6,10 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+// Command-line arguments (helper_string.h) are not modelled: a flag may or
+// may not be given, and its value is unknown.
+bool checkCmdLineFlag(const int argc, const char **argv, const char *string_ref);
+int getCmdLineArgumentInt(const int argc, const char **argv, const char *string_ref);
+float getCmdLineArgumentFloat(const int argc, const char **argv, const char *string_ref);
 #endif

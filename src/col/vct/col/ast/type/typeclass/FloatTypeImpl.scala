@@ -3,6 +3,7 @@ package vct.col.ast.`type`.typeclass
 import vct.col.ast.`type`.TCFloats.fromTCFloat
 import vct.col.ast.lang.llvm.LLVMTFloats.fromLLVMTFloat
 import vct.col.ast.{
+  CPPPrimitiveType,
   CPrimitiveType,
   CSpecificationType,
   FloatType,
@@ -14,7 +15,7 @@ import vct.col.ast.{
 import vct.col.origin.{DiagnosticOrigin, Origin}
 import vct.col.print.{Ctx, Doc, Text}
 import vct.col.typerules.{CoercionUtils, PlatformContext}
-import vct.col.resolve.lang.C
+import vct.col.resolve.lang.{C, CPP}
 
 // https://en.wikipedia.org/wiki/Single-precision_floating-point_format#IEEE_754_standard:_binary32
 // https://en.wikipedia.org/wiki/Double-precision_floating-point_format#IEEE_754_double-precision_binary_floating-point_format:_binary64
@@ -32,8 +33,15 @@ object TFloats {
   // Only returns a float, when one of the types is floating itself
   // Returns to biggest float, e.g. (float32, float64) should return float64
   def getFloatMax[G](ll: Type[G], rr: Type[G]): Option[FloatType[G]] = {
-    val l = C.stripCPrimitiveType(ll)
-    val r = C.stripCPrimitiveType(rr)
+    // The C++ type of a local (CPPPrimitiveType) is the type its specifiers
+    // stand for
+    def strip(t: Type[G]): Type[G] =
+      C.stripCPrimitiveType(t) match {
+        case CPPPrimitiveType(specs) => CPP.getBaseTypeFromSpecs(specs)
+        case other => other
+      }
+    val l = strip(ll)
+    val r = strip(rr)
     val promote =
       (l, r) match {
         case (_: TFloat[G], _) => true

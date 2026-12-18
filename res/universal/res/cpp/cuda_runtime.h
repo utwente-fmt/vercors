@@ -63,6 +63,15 @@ cudaError_t cudaMalloc(void** devPtr, size_t size);
 // cudaFree(p) frees p, like free.
 cudaError_t cudaFree(void* devPtr);
 
+// Pinned host memory: cudaMallocHost(&p, n * sizeof(T)) allocates n elements
+// of T in p, as cudaMalloc; the flags do not matter for verification.
+#define cudaHostAllocDefault 0
+#define cudaHostAllocPortable 1
+#define cudaHostAllocMapped 2
+cudaError_t cudaMallocHost(void** ptr, size_t size, unsigned int flags = 0);
+cudaError_t cudaHostAlloc(void** ptr, size_t size, unsigned int flags);
+cudaError_t cudaFreeHost(void* ptr);
+
 // cudaMemcpy(dst, src, n * sizeof(T), kind) copies n elements of T, see __vercors_cuda_memcpy.
 cudaError_t cudaMemcpy(void* dst, void* src, size_t count, int kind);
 
