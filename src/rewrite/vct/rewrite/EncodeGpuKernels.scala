@@ -279,7 +279,8 @@ case class EncodeGpuKernels[Pre <: Generation](
 ) extends Rewriter[Pre] with LazyLogging {
   import EncodeGpuKernels._
 
-  private val limits: CudaLimits =
+  // Lazy: only a kernel needs the limits (and the warning)
+  private lazy val limits: CudaLimits =
     computeCapability match {
       case None =>
         if (!warnedNoComputeCapability) {
