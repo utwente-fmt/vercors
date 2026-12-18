@@ -133,8 +133,18 @@ cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);
 // Events only measure time, which VerCors does not model: recording and
 // waiting do nothing, and the elapsed time is unknown.
 // Streams: VerCors does not model streams; a program that uses them must be
-// changed to synchronous calls. The default stream is 0.
+// changed to synchronous calls (cudaMemcpyAsync to cudaMemcpy, launches
+// without a stream). Creating, waiting for and destroying a stream do
+// nothing. The default stream is 0.
 #define cudaStream_t int
+#define cudaStreamDefault 0
+#define cudaStreamNonBlocking 1
+//@ context stream != NULL ** \pointer_length(stream) >= 1 ** Perm(stream[0], write);
+cudaError_t cudaStreamCreate(cudaStream_t* stream);
+//@ context stream != NULL ** \pointer_length(stream) >= 1 ** Perm(stream[0], write);
+cudaError_t cudaStreamCreateWithFlags(cudaStream_t* stream, unsigned int flags);
+cudaError_t cudaStreamSynchronize(cudaStream_t stream);
+cudaError_t cudaStreamDestroy(cudaStream_t stream);
 #define cudaEvent_t int
 //@ context event != NULL ** \pointer_length(event) >= 1 ** Perm(event[0], write);
 cudaError_t cudaEventCreate(cudaEvent_t* event);

@@ -1054,6 +1054,21 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/asyncAPI.cu"
   vercors should verify using silicon example "concepts/cuda-samples/simpleZeroCopy.cu"
 
+  // Streams are not modelled: creating, waiting for and destroying one do
+  // nothing (asynchronous copies must be written as cudaMemcpy)
+  vercors should verify using silicon in "Stream calls" cuda
+"""
+#include <cuda_runtime.h>
+
+int main() {
+  cudaStream_t s;
+  cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking);
+  cudaStreamSynchronize(s);
+  cudaStreamDestroy(s);
+  return 0;
+}
+"""
+
   // Mapped host memory: the device pointer is the host pointer (one heap),
   // and a kernel may use it
   vercors should verify using silicon in "Kernel on mapped host memory" cuda
