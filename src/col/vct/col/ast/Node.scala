@@ -3184,7 +3184,7 @@ final case class GpgpuAtomic[G](
     impl: Statement[G],
     before: Statement[G],
     after: Statement[G],
-)(implicit val o: Origin)
+)(val blame: Blame[ParInvariantNotMaintained])(implicit val o: Origin)
     extends CStatement[G] with GpgpuAtomicImpl[G]
 
 sealed trait CExpr[G] extends Expr[G] with CExprImpl[G]

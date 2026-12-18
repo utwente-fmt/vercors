@@ -5050,7 +5050,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case proof @ FramedProof(pre, body, post) =>
         FramedProof(res(pre), body, res(post))(proof.blame)
       case Goto(lbl) => Goto(lbl)
-      case GpgpuAtomic(impl, before, after) => GpgpuAtomic(impl, before, after)
+      case a @ GpgpuAtomic(impl, before, after) =>
+        GpgpuAtomic(impl, before, after)(a.blame)
       case b @ GpgpuBarrier(requires, ensures, specifier) =>
         GpgpuBarrier(res(requires), res(ensures), specifier)(b.blame)
       case Havoc(loc) => Havoc(loc)

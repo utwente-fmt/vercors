@@ -1974,7 +1974,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   def gpuAtomic(atomic: GpgpuAtomic[Pre]): Statement[Post] = {
     implicit val o: Origin = atomic.o
     ParAtomic[Post](List(cudaKernelInvBlock.top.ref), rw.dispatch(atomic.impl))(
-      o
+      atomic.blame
     )
   }
 

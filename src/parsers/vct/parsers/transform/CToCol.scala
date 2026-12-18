@@ -461,7 +461,7 @@ case class CToCol[G](
           convert(impl),
           whiff.map(convert(_)).getOrElse(Block(Nil)),
           den.map(convert(_)).getOrElse(Block(Nil)),
-        )
+        )(blame(stat))
     }
 
   def convert(implicit block: CompoundStatementContext): Statement[G] =

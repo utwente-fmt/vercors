@@ -24,6 +24,8 @@ class GpgpuSpec extends VercorsSpec {
 
   vercors should fail withCode "preFailed:perm" using silicon example "concepts/gpgpu/atomic_fail-1.cu"
   vercors should fail withCode "ptrPerm" using silicon example "concepts/gpgpu/atomic_fail-2.cu"
+  // An atomic that breaks the kernel invariant used to be only logged
+  vercors should fail withCode "notMaintained:false" using silicon example "concepts/gpgpu/atomic_fail-3.cu"
 
   vercors should verify using silicon example "concepts/gpgpu/xswap.cl"
   vercors should verify using silicon example "concepts/gpgpu/xtrsv.cl"
