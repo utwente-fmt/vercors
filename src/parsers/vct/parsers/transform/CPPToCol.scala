@@ -67,6 +67,108 @@ case class CPPToCol[G](
     )
 
   private var prependNamespace: Boolean = true
+
+  // Function templates. A template is not converted where it is declared:
+  // each use with arguments (f<8, int>) converts it again, with the template
+  // parameters replaced by the arguments, as a separate function. Supported:
+  // function templates with type parameters and integer value parameters,
+  // used with explicit arguments.
+  private case class Template(
+      params: Seq[(String, Boolean)], // name, is a type parameter
+      decl: DeclarationContext,
+  )
+  private val templates: mutable.Map[String, Template] = mutable.Map()
+  // instance name -> (template name, type arguments, value arguments)
+  private val instances: mutable.LinkedHashMap[
+    String,
+    (String, Map[String, Seq[CPPTypeSpecifier[G]]], Map[String, BigInt]),
+  ] = mutable.LinkedHashMap()
+  private var typeSubstitution: Map[String, Seq[CPPTypeSpecifier[G]]] = Map()
+  private var valueSubstitution: Map[String, BigInt] = Map()
+  // While converting an instance: (template name, instance name)
+  private var instanceName: Option[(String, String)] = None
+
+  private def registerTemplate(
+      implicit templateDecl: TemplateDeclarationContext
+  ): Seq[GlobalDeclaration[G]] =
+    templateDecl match {
+      case TemplateDeclaration0(_, _, params, _, decl) =>
+        val ps = params.getRuleContexts(classOf[TemplateParameterContext])
+          .asScala.toSeq.map { p =>
+            (
+              p.getStop.getText,
+              p.getRuleContext(classOf[TypeParameterContext], 0) != null,
+            )
+          }
+        val name =
+          decl match {
+            case Declaration0(FunctionDefinition0(_, _, _, declarator, _, _)) =>
+              CPP.getDeclaratorInfo(convert(declarator)).name
+            case _ => ??(templateDecl)
+          }
+        templates(name) = Template(ps, decl)
+        Nil
+    }
+
+  private def instantiate(
+      name: String,
+      args: Seq[CPPExprOrTypeSpecifier[G]],
+      use: ParserRuleContext,
+  ): String = {
+    val template = templates(name)
+    if (template.params.size != args.size)
+      fail(use, s"The template $name has ${template.params.size} parameters.")
+    val types = mutable.Map[String, Seq[CPPTypeSpecifier[G]]]()
+    val values = mutable.Map[String, BigInt]()
+    template.params.zip(args).foreach {
+      case (
+            (p, true),
+            CPPExprOrTypeSpecifier(None, Some(t: CPPTypeSpecifier[G])),
+          ) =>
+        types(p) = Seq(t)
+      case (
+            (p, false),
+            CPPExprOrTypeSpecifier(Some(CIntegerValue(v, _)), None),
+          ) =>
+        values(p) = v
+      case ((p, _), _) =>
+        fail(
+          use,
+          s"The argument for the template parameter $p must be a type or an integer literal.",
+        )
+    }
+    val instance =
+      name + "__" + template.params.map {
+        case (p, true) => types(p).map(_.toString).mkString("_")
+        case (p, false) => values(p).toString
+      }.mkString("__").replaceAll("[^A-Za-z0-9_]", "_")
+    if (!instances.contains(instance))
+      instances(instance) = (name, types.toMap, values.toMap)
+    instance
+  }
+
+  /** Converts the instances of templates, also those that the instances use. */
+  private def convertInstantiations(): Seq[GlobalDeclaration[G]] = {
+    val done = mutable.Set[String]()
+    val result = mutable.ArrayBuffer[GlobalDeclaration[G]]()
+    while (instances.keys.exists(!done.contains(_))) {
+      val instance = instances.keys.find(!done.contains(_)).get
+      done += instance
+      val (name, types, values) = instances(instance)
+      val (oldTypes, oldValues, oldName) =
+        (typeSubstitution, valueSubstitution, instanceName)
+      typeSubstitution = types
+      valueSubstitution = values
+      instanceName = Some((name, instance))
+      try { result ++= convert(templates(name).decl) }
+      finally {
+        typeSubstitution = oldTypes
+        valueSubstitution = oldValues
+        instanceName = oldName
+      }
+    }
+    result.toSeq
+  }
   // The contract written before `extern "C"`, for the function definition in it
   private var linkageContract: Option[ValEmbedContractContext] = None
   private val currentNamespacePath: mutable.Stack[String] = mutable.Stack()
@@ -94,7 +196,8 @@ case class CPPToCol[G](
   ): Seq[GlobalDeclaration[G]] =
     unit match {
       case TranslationUnit0(maybeDeclSeq, _) =>
-        Seq(new CPPTranslationUnit(maybeDeclSeq.toSeq.flatMap(convert(_))))
+        val decls = maybeDeclSeq.toSeq.flatMap(convert(_))
+        Seq(new CPPTranslationUnit(decls ++ convertInstantiations()))
     }
 
   def convert(
@@ -116,7 +219,7 @@ case class CPPToCol[G](
         val methods = pendingMemberFunctions.toSeq
         pendingMemberFunctions.clear()
         global +: methods
-      case Declaration2(templateDecl) => ??(templateDecl)
+      case Declaration2(templateDecl) => registerTemplate(templateDecl)
       case Declaration3(explicitInst) => ??(explicitInst)
       case Declaration4(explicitSpec) => ??(explicitSpec)
       // extern "C" { ... }: the linkage does not matter for verification
@@ -939,6 +1042,16 @@ case class CPPToCol[G](
         }
       case PrimaryExpression4(inner) =>
         convert(inner) match {
+          // A value parameter of the template being instantiated
+          case CPPTypedefName(name, Seq())
+              if valueSubstitution.contains(name) =>
+            c_const[G](valueSubstitution(name))(origin(expr))
+          // f<8, int>: a call of an instance of the function template f
+          case CPPTypedefName(name, args)
+              if args.nonEmpty && templates.contains(name) =>
+            CPPLocal(instantiate(name, args, inner), Nil)(blame(expr))(origin(
+              expr
+            ))
           case CPPTypedefName(name, arg) =>
             CPPLocal(name, arg)(blame(expr))(origin(expr))
           case SYCLClassDefName(name, arg) =>
@@ -1175,7 +1288,13 @@ case class CPPToCol[G](
       implicit typeSpec: SimpleTypeSpecifierContext
   ): Seq[CPPTypeSpecifier[G]] =
     typeSpec match {
-      case SimpleTypeSpecifier0(None, typeName) => Seq(convert(typeName))
+      case SimpleTypeSpecifier0(None, typeName) =>
+        convert(typeName) match {
+          // A type parameter of the template being instantiated
+          case CPPTypedefName(name, Seq()) if typeSubstitution.contains(name) =>
+            typeSubstitution(name)
+          case other => Seq(other)
+        }
       case SimpleTypeSpecifier0(Some(nestedNameSpec), typeName) =>
         convert(typeName) match {
           case CPPTypedefName(name, genericArgs) =>
@@ -1721,7 +1840,10 @@ case class CPPToCol[G](
     declaratorId match {
       case Declaratorid0(None, idExpr) =>
         convert(idExpr) match {
-          case CPPTypedefName(name, Nil) => CPPName(name)
+          case CPPTypedefName(name, Nil) =>
+            CPPName(
+              instanceName.collect { case (`name`, n) => n }.getOrElse(name)
+            )
           case _ => ??(declaratorId)
         }
       case Declaratorid0(_, _) => ??(declaratorId)

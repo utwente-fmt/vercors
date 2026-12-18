@@ -1052,6 +1052,32 @@ __device__ void inc(int* p) {
   // first, non-atomic read in cas_atomic)
   vercors should fail withCode "ptrPerm" using silicon example "concepts/cuda-samples/simpleAtomicIntrinsics.cu"
 
+  // A kernel template, launched with its argument (MatrixMulCUDA<32><<<...>>>)
+  vercors should verify using silicon in "Kernel template" cuda
+"""
+#include <cuda_runtime.h>
+
+template <int BLOCK>
+/*@
+  kernel_dim 1;
+  context blockDim.x == BLOCK && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == BLOCK;
+  context Perm({:a[threadIdx.x]:}, write);
+  ensures {:a[threadIdx.x]:} == BLOCK;
+@*/
+__global__ void fill(int *a) {
+  a[threadIdx.x] = BLOCK;
+}
+
+int main() {
+  int *d;
+  cudaMalloc((void **)&d, 16 * sizeof(int));
+  fill<16><<<1, 16>>>(d);
+  cudaFree(d);
+  return 0;
+}
+"""
+
   // A kernel with the name of a runtime function (max), a size in a const
   // local, and events
   vercors should verify using silicon in "Kernel named max, const size and events" cuda

@@ -736,4 +736,30 @@ void f() {
   } while (i < 3);
 }
 """
+
+  // Function templates: each use with arguments is an instance
+  vercors should verify using silicon in "Function template with a value and a type parameter" cpp
+"""
+template <int N, typename T>
+//@ ensures \result == x * N;
+T scale(T x) {
+  return x * N;
+}
+
+void f() {
+  int a = scale<2, int>(3);
+  int b = scale<3, int>(3);
+  //@ assert a == 6 && b == 9;
+}
+"""
+
+  vercors should error withCode "parseError" in "Template argument that is not a literal" cpp
+"""
+template <int N>
+int scale(int x) { return x * N; }
+
+void f(int n) {
+  int a = scale<n>(3);
+}
+"""
 }
