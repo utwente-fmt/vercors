@@ -40,6 +40,8 @@ abstract class ToCol[G](
       mutable.ArrayBuffer()
     val kernel_invariant: mutable.ArrayBuffer[(ParserRuleContext, Expr[G1])] =
       mutable.ArrayBuffer()
+    val kernel_dim: mutable.ArrayBuffer[(ParserRuleContext, BigInt)] = mutable
+      .ArrayBuffer()
     val lock_invariant: mutable.ArrayBuffer[(ParserRuleContext, Expr[G1])] =
       mutable.ArrayBuffer()
 
@@ -120,6 +122,7 @@ abstract class ToCol[G](
         ensures,
         context_everywhere,
         kernel_invariant,
+        kernel_dim,
         given,
         yields,
         loop_invariant,
