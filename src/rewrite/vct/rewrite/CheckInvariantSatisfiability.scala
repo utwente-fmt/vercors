@@ -118,7 +118,9 @@ case class CheckInvariantSatisfiability[Pre <: Generation](
         wellFormednessBlame.having(IgnoreWellformednessInInvSat(blame)) {
           globalDeclarations.declare(procedure(
             blame = AbstractApplicable,
-            contractBlame = TrueSatisfiable,
+            contractBlame = UnsafeDontCare.Satisfiability(
+              "This precondition is already checked separately"
+            ),
             requires = UnitAccountedPredicate(dispatch(preExtract)),
             typeArgs = variables.dispatch(ts.keys),
             args = variables.dispatch(in.keys ++ inForOut.keys.map(_._1).toSeq),

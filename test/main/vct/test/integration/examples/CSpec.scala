@@ -356,7 +356,6 @@ struct d {
     int x;
 };
 
-
 int test(struct d t){
     return 1;
 }
@@ -373,7 +372,6 @@ int main(){
 struct d {
     int x;
 };
-
 
 int test(struct d t){
     return 1;

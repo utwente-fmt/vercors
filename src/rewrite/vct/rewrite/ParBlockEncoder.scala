@@ -45,6 +45,8 @@ case object ParBlockEncoder extends RewriterBuilder {
           ).blame(preFailed)
         case FramedProofPostFailed(failure, _) =>
           region.blame.blame(ParPreconditionFailed(failure, region))
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          region.blame.blame(ParPreconditionUnsatisfiable(region))
       }
   }
 
@@ -57,6 +59,10 @@ case object ParBlockEncoder extends RewriterBuilder {
           block.blame.blame(ParPreconditionFailed(failure, block))
         case FramedProofPostFailed(failure, _) =>
           block.blame.blame(ParBlockPostconditionFailed(failure, block))
+        case NontrivialPreconditionUnsatisfiable(_) =>
+          block.blame.blame(ParPreconditionUnsatisfiable(block))
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          block.blame.blame(ParBlockPostconditionUnsatisfiable(block))
       }
   }
 
@@ -89,10 +95,13 @@ case object ParBlockEncoder extends RewriterBuilder {
       extends Blame[FramedProofFailure] {
     override def blame(error: FramedProofFailure): Unit =
       error match {
-        case FramedProofPreFailed(_, _) =>
+        case FramedProofPreFailed(_, _) |
+            NontrivialPreconditionUnsatisfiable(_) =>
           PanicBlame("Barrier consistency proof requires true").blame(error)
         case FramedProofPostFailed(failure, _) =>
           barrier.blame.blame(ParBarrierInconsistent(failure, barrier))
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          barrier.blame.blame(ParBarrierUnsatisfiable(barrier))
       }
   }
 }

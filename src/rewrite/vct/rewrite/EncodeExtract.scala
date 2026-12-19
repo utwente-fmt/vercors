@@ -4,6 +4,7 @@ import vct.col.origin._
 import vct.col.ref.Ref
 import vct.col.rewrite.EncodeExtract.{
   ExtractMayNotJumpOut,
+  ExtractUsesOld,
   ExtractMayNotReturn,
   ExtractedOnlyPost,
   FramedProofPostconditionFailed,
@@ -13,7 +14,6 @@ import vct.col.rewrite.EncodeExtract.{
   WrongExtractNode,
 }
 import vct.col.util.AstBuildHelpers.{ExprBuildHelpers, contract}
-import vct.col.util.Substitute
 import vct.result.Message
 import vct.result.VerificationError.UserError
 
@@ -26,6 +26,14 @@ case object EncodeExtract extends RewriterBuilder {
     override def text: String =
       node.o.messageInContext(
         "This kind of node cannot be extracted into a separate method"
+      )
+  }
+
+  case class ExtractUsesOld(old: Expr[_]) extends UserError {
+    override def code: String = "extractUsesOld"
+    override def text: String =
+      old.o.messageInContext(
+        "The precondition of an extracted part (e.g. the invariant of an extracted loop) cannot use \\old: the extracted part only knows its own contract. Store the old value in a ghost variable before the extracted part instead."
       )
   }
 
@@ -113,10 +121,19 @@ case class EncodeExtract[Pre <: Generation]() extends Rewriter[Pre] {
       ensures: Expr[Pre],
       postBlame: Blame[PostconditionFailed],
       decreases: Option[DecreasesClause[Pre]],
+      satBlame: Blame[ContractUnsatisfiable] = UnsafeDontCare.Satisfiability(
+        "It is acceptable that paths are not reachable in a program."
+      ),
   )(implicit o: Origin): InvokeProcedure[Post] = {
 
     body.collectFirst { case ret: Return[Pre] => ret }
       .foreach(ret => throw ExtractMayNotReturn(region, ret))
+
+    // \old in the precondition of the extracted part (e.g. in the invariant of
+    // an extracted loop) cannot refer to anything. In its postcondition it
+    // refers to the state at the start of the extracted part.
+    requires.collectFirst { case old: Old[Pre] => old }
+      .foreach(old => throw ExtractUsesOld(old))
 
     val jumps = body.collect {
       case s @ Goto(Ref(label)) => label -> s
@@ -142,9 +159,10 @@ case class EncodeExtract[Pre <: Generation]() extends Rewriter[Pre] {
       .Data(typeMap, inMap, inForOutMap, outMap, outHeap, inForOutAssign) =
       extract.finish()
 
-    val fixMap = Substitute[Pre](inForOutMap.keys.map { case (in, out) =>
-      Local[Pre](out.ref) -> Local[Pre](in.ref)
-    }.toMap)
+    val fixMap = vct.col.rewrite.util.Extract
+      .substituteLocals[Pre](inForOutMap.keys.map { case (in, out) =>
+        Local[Pre](out.ref) -> Local[Pre](in.ref)
+      }.toMap)
     val fixedRequires = fixMap.dispatch(newRequires)
     val fixedDecreases = newDecreases.map(fixMap.dispatch)
 
@@ -157,9 +175,7 @@ case class EncodeExtract[Pre <: Generation]() extends Rewriter[Pre] {
         typeArgs = variables.dispatch(typeMap.keys.toSeq),
         body = Some(Block(Seq(dispatch(inForOutAssign), dispatch(newBody)))),
         contract = contract(
-          UnsafeDontCare.Satisfiability(
-            "It is acceptable that paths are not reachable in a program."
-          ),
+          satBlame,
           requires = UnitAccountedPredicate(dispatch(fixedRequires)),
           ensures = UnitAccountedPredicate(dispatch(newEnsures)),
           decreases = fixedDecreases.map(dispatch),
@@ -245,6 +261,7 @@ case class EncodeExtract[Pre <: Generation]() extends Rewriter[Pre] {
               post,
               FramedProofPostconditionFailed(proof),
               decreases,
+              proof.blame,
             )(extract.o)
 
           case other => throw WrongExtractNode(other)

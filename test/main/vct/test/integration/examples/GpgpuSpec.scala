@@ -55,6 +55,21 @@ __kernel void addArrays(__global int* a, int size) {
 }
       """
 
+  vercors should fail withCode "postExtractedKernelFailed:false,postExtractedKernelUnsatisfiable" using silicon in "Extracted kernel with an unsatisfiable postcondition" opencl
+    """
+/*@ extract_body
+  kernel_dim 1;
+  context get_local_size(0) == 32 && get_num_groups(0) == 10;
+  context a != NULL && \pointer_length(a) >= get_local_size(0)*get_num_groups(0);
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} > 0 && {:a[\gtid]:} < 0;
+@*/
+__kernel void f(__global int* a) {
+    int tid = get_global_id(0);
+    a[tid] = tid;
+}
+      """
+
   vercors should fail withCode "callDecreasesFailed" using silicon in "Nondecreasing kernel with extracted body" opencl
     """
 // vercors-only: host code that calls the kernel directly is not valid OpenCL
@@ -102,7 +117,7 @@ __global__ void count(int* out) {
 
   // A barrier in a 2D kernel that hands out more permission than the threads of
   // the block have: TILE threads each get 1\8 of a column element of Bs
-  vercors should fail withCode "inconsistent:perm" using silicon in "Barrier that hands out too much permission in 2D" cuda
+  vercors should fail withCode "inconsistent:perm,kernelBarrierUnsatisfiable" using silicon in "Barrier that hands out too much permission in 2D" cuda
 """
 #include <cuda.h>
 
@@ -185,7 +200,7 @@ __global__ void k() {
 }
 """
 
-  vercors should fail withCode "inconsistent:perm" using silicon in "Barrier permission too large once scaled over all threads in 2D" cuda
+  vercors should fail withCode "inconsistent:perm,kernelBarrierUnsatisfiable" using silicon in "Barrier permission too large once scaled over all threads in 2D" cuda
 """
 #include <cuda.h>
 /*@

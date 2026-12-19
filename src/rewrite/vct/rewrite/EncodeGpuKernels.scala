@@ -120,8 +120,13 @@ case object EncodeGpuKernels extends RewriterBuilder {
           PanicBlame(
             "Kernel parallel block precondition cannot fail, since an identical predicate is required before."
           ).blame(error)
+        case ParPreconditionUnsatisfiable(
+              _
+            ) => // Should already be checked previously
         case ParBlockPostconditionFailed(failure, _) =>
           kernel.blame.blame(KernelPostconditionFailed(failure, kernel))
+        case ParBlockPostconditionUnsatisfiable(_) =>
+          kernel.blame.blame(KernelPostconditionUnsatisfiable(kernel))
         case ParBlockMayNotThrow(_) =>
           PanicBlame(
             "Please don't throw exceptions from a gpgpu kernel, it's not polite."
@@ -137,9 +142,25 @@ case object EncodeGpuKernels extends RewriterBuilder {
           PanicBlame(
             "The precondition of an extracted gpu body should only fail in the complete kernel"
           ).blame(preFailed)
+        case NontrivialPreconditionUnsatisfiable(
+              _
+            ) => // Ignored since this should already be checked elsewhere
         case FramedProofPostFailed(failure, _) =>
           kernel.blame
             .blame(ExtractedKernelPostconditionFailed(failure, kernel))
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          kernel.blame.blame(ExtractedKernelPostconditionUnsatisfiable(kernel))
+      }
+  }
+
+  private case class ExtractedGPUBodyFail(kernel: GpuKernel[_])
+      extends Blame[ExtractFailure] {
+    override def blame(error: ExtractFailure): Unit =
+      error match {
+        case failure: ExtractTerminationMeasureFailed =>
+          PanicBlame(
+            "The decrease clause should fail on the kernel, not the extracted body"
+          ).blame(failure)
       }
   }
 
@@ -157,6 +178,8 @@ case object EncodeGpuKernels extends RewriterBuilder {
           barrier.blame.blame(KernelBarrierNotEstablished(failure, barrier))
         case ParBarrierInconsistent(failure, _) =>
           barrier.blame.blame(KernelBarrierInconsistent(failure, barrier))
+        case ParBarrierUnsatisfiable(_) =>
+          barrier.blame.blame(KernelBarrierUnsatisfiable(barrier))
         case ParBarrierMayNotThrow(_) =>
           PanicBlame(
             "Please don't throw exceptions from a gpgpu barrier, it's not polite."
@@ -727,9 +750,7 @@ case class EncodeGpuKernels[Pre <: Generation]()
                     ExtractedGPUBodyContractFail(kernel)
                   ),
                   contract.decreases.map(dispatch),
-                )(PanicBlame(
-                  "The decrease clause should fail on the kernel, not the extracted body"
-                ))
+                )(ExtractedGPUBodyFail(kernel))
               } else { dispatch(impl) }
 
             val innerContent = ParStatement(

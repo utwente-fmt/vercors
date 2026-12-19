@@ -331,6 +331,9 @@ case object LangCPPToCol {
           PanicBlame(
             "Please don't throw exceptions from a gpgpu kernel, it's not polite."
           ).blame(error)
+        case ParPreconditionUnsatisfiable(_) |
+            ParBlockPostconditionUnsatisfiable(_) =>
+        // Ignored for now, should update when the rewritten SYCL support is merged in
       }
   }
 
@@ -484,8 +487,8 @@ case object LangCPPToCol {
 
   private case class SYCLKernelRunMethodContractUnsatisfiableBlame(
       preCondition: UnitAccountedPredicate[_]
-  ) extends Blame[NontrivialUnsatisfiable] {
-    override def blame(error: NontrivialUnsatisfiable): Unit =
+  ) extends Blame[ContractUnsatisfiable] {
+    override def blame(error: ContractUnsatisfiable): Unit =
       error.node.o match {
         case o if o.find[SYCLGeneratedAccessorPermissions.type].isDefined =>
           PanicBlame(o.messageInContext(
@@ -532,7 +535,7 @@ case object LangCPPToCol {
 
   private case class SYCLKernelConstructorNontrivialUnsatisfiableBlame(
       commandGroupO: Origin
-  ) extends Blame[NontrivialUnsatisfiable] {
+  ) extends Blame[ContractUnsatisfiable] {
     private case class SYCLKernelConstructorNontrivialUnsatisfiableError()
         extends UserError {
       override def code: String = "syclKernelConstructorNontrivialUnsatisfiable"
@@ -542,7 +545,7 @@ case object LangCPPToCol {
         )
     }
 
-    override def blame(error: NontrivialUnsatisfiable): Unit =
+    override def blame(error: ContractUnsatisfiable): Unit =
       throw SYCLKernelConstructorNontrivialUnsatisfiableError()
   }
 

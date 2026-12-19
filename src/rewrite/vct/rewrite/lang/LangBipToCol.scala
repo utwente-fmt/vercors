@@ -3,16 +3,14 @@ package vct.rewrite.lang
 import com.typesafe.scalalogging.LazyLogging
 import vct.col.ast._
 import vct.rewrite.lang.LangBipToCol._
-import vct.col.origin.{DiagnosticOrigin, Origin}
 import vct.col.origin.{
   BipComponentInvariantNotEstablished,
   BipConstructorFailure,
   BipStateInvariantNotEstablished,
   Blame,
+  ContractUnsatisfiable,
   DiagnosticOrigin,
-  NontrivialUnsatisfiable,
   Origin,
-  PanicBlame,
 }
 import vct.col.ref.Ref
 import vct.col.resolve.ctx.{
@@ -119,8 +117,7 @@ case object LangBipToCol {
       extends Blame[BipConstructorFailure] {
     override def blame(error: BipConstructorFailure): Unit =
       error match {
-        case err: NontrivialUnsatisfiable =>
-          constructor.contract.blame.blame(err)
+        case err: ContractUnsatisfiable => constructor.contract.blame.blame(err)
         case err: BipComponentInvariantNotEstablished =>
           constructor.blame.blame(err)
         case err: BipStateInvariantNotEstablished =>
