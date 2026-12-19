@@ -1,4 +1,5 @@
 /*@
+  extract_body
   kernel_dim 1;
   context get_local_size(0) == 32;
   context a != NULL && b != NULL && c != NULL;
@@ -8,7 +9,7 @@
   context \gtid<size ==> Perm({:a[\gtid]:}, 1\2) ** Perm({:1:b[\gtid]:}, 1\2) ** Perm({:2:c[\gtid]:}, write);
   ensures \gtid<size ==> {:c[\gtid]:} == a[\gtid] + b[\gtid];
 @*/
-__kernel void addArrays(__global int* a, __global int* b, __global int* c, int size) {
+__kernel void addArrays(/*@unique<1>*/ __global int* a, /*@unique<2>*/ __global int* b, __global int* c, int size) {
     int tid = get_global_id(0);
     if (tid < size) {
       c[tid] = a[tid] + b[tid];

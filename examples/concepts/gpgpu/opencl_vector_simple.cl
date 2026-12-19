@@ -19,6 +19,7 @@
 }
 
 /*@
+  extract_body
   kernel_dim 1;
   context get_local_size(0) == 32;
   context a != NULL && \pointer_length(a) >= 1;

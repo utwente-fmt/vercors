@@ -1,4 +1,5 @@
 /*@
+  extract_body
   kernel_dim 1;
   context get_local_size(0) == 32;
   context a != NULL && b != NULL && c != NULL;
@@ -9,7 +10,7 @@
   ensures (\forall int i; 0<=i && i<4 && \gtid*4+i < size;
     {:c[\gtid*4+i]:} == a[\gtid*4+i] + b[\gtid*4+i]);
 @*/
-__kernel void addArrays(__global int* a, __global int* b, __global int* c, int size) {
+__kernel void addArrays(/*@unique<1>*/ __global int* a, /*@unique<2>*/ __global int* b, __global int* c, int size) {
     int tid = get_global_id(0);
     if (4*tid+3 < size) {
         int4 a2 = vload4(tid, a);

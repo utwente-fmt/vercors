@@ -110,8 +110,9 @@ pure real xsolh(seq<real> b, seq<seq<real> > l, seq<real> x, int i, int j, bool 
   _l * xsol(b, l, x, j-1, transposed) + xsolh(b, l, x, i, j-1, transposed)
   );@*/
 
-/*@ extract_body */
 /*@
+  extract_body
+  kernel_dim 1;
   given seq<real> _x;
   given seq<real> _b;
   given seq<seq<real > > _A;
@@ -143,7 +144,6 @@ pure real xsolh(seq<real> b, seq<seq<real> > l, seq<real> x, int i, int j, bool 
   context (\forall* int i; 0 <= i && i<TRSV_BLOCK_SIZE(); Perm({:alm[i][\ltid]:}, write));
   context Perm({:xlm[\ltid]:}, write);
   ensures \ltid < n ==> {:x[acc1d(\ltid, x_offset, n, x_inc)]:} == xsol(_b, _A, _x, \ltid, is_transposed!=0); */
-/*@ kernel_dim 1; @*/
 __kernel void trsv_forward(int n,
                   READ_ONLY __global real *A, const int a_offset, int a_ld,
                   READ_ONLY __global real *b, const int b_offset, int b_inc,

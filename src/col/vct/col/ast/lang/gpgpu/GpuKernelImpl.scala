@@ -13,14 +13,15 @@ trait GpuKernelImpl[G] extends GpuKernelOps[G] with Declarator[G] {
 
   override def layout(implicit ctx: Ctx): Doc =
     Doc.stack(Seq(
+      if (extractBody)
+        Doc.inlineSpec(Text("extract_body"))
+      else
+        Empty,
       Doc.inlineSpec(Text("kernel_dim") <+> kernelDim.toString <> ";"),
       contract,
       Group(
-        (if (extractBody)
-           Text("/*@ extract_body @*/ ")
-         else
-           Empty) <> Text("__global__ void") <+> ctx.name(this) <> "(" <>
-          Doc.args(params) <> ")"
+        Text("__global__ void") <+> ctx.name(this) <> "(" <> Doc.args(params) <>
+          ")"
       ) <>
         body.map(b => Text(" ") <> Doc.stack(sharedMemory) <> b.layoutAsBlock)
           .getOrElse(Text(";")),

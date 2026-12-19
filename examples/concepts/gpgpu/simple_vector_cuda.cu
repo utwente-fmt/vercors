@@ -3,16 +3,19 @@
 #include <vector_functions.h>
 
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 32;
   context a != NULL && b != NULL && c != NULL;
   context \pointer_length(a) >= size && \pointer_length(b) >= size && \pointer_length(c) >= size;
-  context \gtid*2 < size ==> (Perm({:a[\gtid*2]:}, 1\2) ** Perm({:2:b[\gtid*2]:}, 1\2) ** Perm({:3:c[\gtid*2]:}, 1\1));
-  context \gtid*2+1 < size ==> (Perm({:a[\gtid*2+1]:}, 1\2) ** Perm({:2:b[\gtid*2+1]:}, 1\2) ** Perm({:3:c[\gtid*2+1]:}, 1\1));
-  ensures \gtid*2 < size ==> {:c[\gtid*2]:} == a[\gtid*2] + b[\gtid*2];
-  ensures \gtid*2+1 < size ==> {:c[\gtid*2+1]:} == a[\gtid*2+1] + b[\gtid*2+1];
+
+  context (\forall* int i; 0<=i && i<2 && \gtid*2+i < size;
+    Perm({:a[\gtid*2+i]:}, 1\2) ** Perm({:1:b[\gtid*2+i]:}, 1\2) ** Perm({:2:c[\gtid*2+i]:}, 1\1));
+
+  ensures (\forall int i; 0<=i && i<2 && \gtid*2+i < size;
+    {:c[\gtid*2+i]:} == a[\gtid*2+i] + b[\gtid*2+i]);
 @*/
-__global__ void addArrays(int* a, int* b, int* c, int size) {
+__global__ void addArrays(/*@unique<1>*/ int* a, /*@unique<2>*/ int* b, int* c, int size) {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (2*tid+1 < size) {
         int2 a2 = make_int2(a[2*tid], a[2*tid+1]);

@@ -5,6 +5,7 @@
 #include <cuda.h>
 
 /*@
+    extract_body
     kernel_dim 1;
     context_everywhere a != NULL && \pointer_length(a) >= blockDim.x;
     context gridDim.x == 1;
