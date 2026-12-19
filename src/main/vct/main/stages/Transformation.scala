@@ -512,6 +512,8 @@ case class SilverTransformation(
 
         // Resolve scale before encoding proof helpers, for easier access to annotation info.
         ResolveScale,
+        // Before encode proof helpers to check framed proofs
+        CheckContractSatisfiability.withArg(checkContract),
         // Encode proof helpers
         EncodeProofHelpers.withArg(inferHeapContextIntoFrame),
         ImportSetCompat.withArg(adtImporter),
@@ -530,7 +532,6 @@ case class SilverTransformation(
         // No more classes
         ClassToRef,
         HeapVariableToRef,
-        CheckContractSatisfiability.withArg(checkContract),
         DesugarCollectionOperators,
         EncodeNdIndex,
         EncodeBitVectors.withArg(opaqueBitwiseOperators),

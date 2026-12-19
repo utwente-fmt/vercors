@@ -56,6 +56,23 @@ __kernel void addArrays(__global int* a, int size) {
 }
       """
 
+  vercors should fail withCode "postExtractedKernelFailed:false,postExtractedKernelUnsatisfiable" using silicon in "Extracted kernel with an unsatisfiable postcondition" c
+    """
+#include <opencl.h>
+
+/*@ extract_body
+  context get_local_size(0) == 32 && get_local_size(1) == 1 && get_local_size(2) == 1;
+  context get_num_groups(0) == 10 && get_num_groups(1) == 1 && get_num_groups(2) == 1;
+  context a != NULL && \pointer_length(a) >= get_local_size(0)*get_num_groups(0);
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} > 0 && {:a[\gtid]:} < 0;
+@*/
+__kernel void f(__global int* a) {
+    int tid = get_global_id(0);
+    a[tid] = tid;
+}
+      """
+
 
   vercors should fail withCode "callDecreasesFailed" using silicon in "Nondecreasing kernel with extracted body" c
     """

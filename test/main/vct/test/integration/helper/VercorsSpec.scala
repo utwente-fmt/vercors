@@ -152,12 +152,19 @@ abstract class VercorsSpec extends AnyFlatSpec {
           fail(s"Expected the test to fail with code $code, but it crashed with the above error instead.")
         case Right((Nil, _)) =>
           fail(s"Expected the test to fail with code $code, but it passed instead.")
-        case Right((fails, _)) => fails.filterNot(_.code == code) match {
-          case Nil => // success
-          case fails =>
-            fails.foreach(f => println(f.toString))
-            fail(f"Expected the test to fail with error code $code, but got ${fails.map(_.code).mkString(", ")} instead.")
-        }
+        // Several expected codes are separated by commas: each must occur, and
+        // there may be no others
+        case Right((fails, _)) =>
+          val codes = code.split(",").map(_.trim).toSet
+          fails.filterNot(f => codes.contains(f.code)) match {
+            case Nil =>
+              val missing = codes.filterNot(c => fails.exists(_.code == c))
+              if (missing.nonEmpty)
+                fail(f"Expected the test to also fail with error code ${missing.mkString(", ")}, but it did not.")
+            case fails =>
+              fails.foreach(f => println(f.toString))
+              fail(f"Expected the test to fail with error code $code, but got ${fails.map(_.code).mkString(", ")} instead.")
+          }
       }
       case Error(code) => value match {
         case Left(err: UserError) if err.code == code => // success
