@@ -7,7 +7,6 @@
 /*@
   kernel_dim 1;
   context blockDim.x == 32;
-  context gridDim.x > 0;
   context in != NULL && out != NULL;
   context \pointer_length(in) == n;
   context \pointer_length(out) == n-2;

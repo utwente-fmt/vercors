@@ -8,7 +8,6 @@
 
 /*@
     kernel_dim 1;
-    context_everywhere blockDim.x > 0;
     context_everywhere gridDim.x == 1;
     context_everywhere in != NULL && out != NULL;
     context_everywhere blockDim.x <= len;

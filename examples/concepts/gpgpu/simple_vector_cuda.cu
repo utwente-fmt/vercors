@@ -5,7 +5,6 @@
 /*@
   kernel_dim 1;
   context blockDim.x == 32;
-  context gridDim.x > 0;
   context a != NULL && b != NULL && c != NULL;
   context \pointer_length(a) >= size && \pointer_length(b) >= size && \pointer_length(c) >= size;
   context \gtid*2 < size ==> (Perm({:a[\gtid*2]:}, 1\2) ** Perm({:2:b[\gtid*2]:}, 1\2) ** Perm({:3:c[\gtid*2]:}, 1\1));

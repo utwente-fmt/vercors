@@ -101,7 +101,6 @@ opaque pure seq<int> toSeqH(int* arr, int len, int j) = j == 0 ?
     given int* contrib;
     given seq<int> in_seq;
     context blockDim.x == 32;
-    context gridDim.x > 0;
     context_everywhere contrib != NULL && \pointer_length(contrib) >= len;
     context_everywhere in != NULL && \pointer_length(in) >= len;
     context_everywhere out != NULL && \pointer_length(out) >= 1;

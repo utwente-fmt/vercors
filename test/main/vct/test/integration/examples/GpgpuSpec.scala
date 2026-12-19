@@ -258,7 +258,6 @@ __global__ void count(int* out) {
 /*@
   kernel_dim 1;
   context get_local_size(0) == 32;
-  context get_num_groups(0) > 0;
 
   context in != NULL && out != NULL;
   context \pointer_length(in) == 1;
