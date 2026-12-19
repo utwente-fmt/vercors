@@ -164,6 +164,14 @@ case object EncodeGpuKernels extends RewriterBuilderArg[Option[(Int, Int)]] {
       )
   }
 
+  case class KernelBarrierConditionBlame(
+      read: Node[_],
+      barrier: Blame[vct.col.origin.KernelBarrierFailure],
+  ) extends Blame[VerificationFailure] {
+    override def blame(error: VerificationFailure): Unit =
+      barrier.blame(KernelBarrierConditionWritable(read))
+  }
+
   case class DivergentBarrier(barrier: Node[_], cause: Node[_])
       extends UserError {
     override def code: String = "divergentBarrier"
@@ -468,6 +476,44 @@ case class EncodeGpuKernels[Pre <: Generation](
     * such values (in such places). Memory reads and calls are taken to differ
     * between threads.
     */
+  // Memory reads in conditions around barriers that must be read-only for the
+  // thread that evaluates them (see checkBarrierUniformity), by the
+  // statement whose condition reads them
+  private val readOnlyObligations
+      : mutable.Map[Statement[Pre], (Seq[Expr[Pre]], GpgpuBarrier[Pre])] =
+    mutable.Map()
+
+  /** `assert perm(read) < write` for each read: the thread holds at most read
+    * permission, so no thread can write the location.
+    */
+  private def readOnly(reads: Seq[Expr[Pre]], barrier: GpgpuBarrier[Pre])(
+      implicit o: Origin
+  ): Seq[Statement[Post]] =
+    reads.flatMap { read =>
+      val blame = KernelBarrierConditionBlame(read, barrier.blame)
+      val loc: Option[Location[Post]] =
+        read match {
+          case PointerSubscript(p, i) =>
+            Some(
+              PointerLocation[Post](
+                PointerAdd[Post](dispatch(p), dispatch(i))(blame)
+              )(blame)
+            )
+          case DerefPointer(p) =>
+            Some(PointerLocation[Post](dispatch(p))(blame))
+          case ArraySubscript(a, i) =>
+            Some(ArrayLocation[Post](dispatch(a), dispatch(i))(blame))
+          case Deref(obj, Ref(f)) =>
+            Some(FieldLocation[Post](dispatch(obj), succ(f)))
+          case _ => None
+        }
+      loc.map(l =>
+        Assert[Post](CurPerm[Post](l) < WritePerm[Post]())(blame): Statement[
+          Post
+        ]
+      )
+    }
+
   private def checkBarrierUniformity(body: Statement[Pre]): Unit = {
     // Warp votes with the full mask must be reached by all threads of the
     // warp; as for barriers, all threads of the block is checked
@@ -502,26 +548,66 @@ case class EncodeGpuKernels[Pre <: Generation](
     )
       return
     val nonUniform = mutable.Set[Variable[Pre]]()
-    // The first part of e that may differ between threads
-    def varying(e: Node[Pre]): Option[Node[Pre]] =
-      e.collectFirst {
-        case n: GpuThreadIdx[Pre] => n
-        case n @ GpuLinearId(_, _) => n
-        case n @ Local(Ref(v)) if nonUniform.contains(v) => n
-        case n: Deref[Pre] => n
-        case n: DerefPointer[Pre] => n
-        case n: PointerSubscript[Pre] => n
-        case n: ArraySubscript[Pre] => n
-        case n: AmbiguousSubscript[Pre] => n
-        case n: ProcedureInvocation[Pre] => n
-        case n: MethodInvocation[Pre] => n
-        case n: GpgpuAtomicUpdate[Pre] => n
+    def isRead(n: Node[Pre]): Boolean =
+      n match {
+        case _: Deref[Pre] | _: DerefPointer[Pre] | _: PointerSubscript[Pre] |
+            _: ArraySubscript[Pre] =>
+          true
+        case _ => false
       }
+    // The first part of e that may differ between threads. A memory read at
+    // a place that is the same for all threads is the same for all threads
+    // too, if no thread can write it: that is a proof obligation (see
+    // readOnlyObligations).
+    def varying(e: Node[Pre]): Option[Node[Pre]] =
+      e match {
+        case n: GpuThreadIdx[Pre] => Some(n)
+        case n @ GpuLinearId(_, _) => Some(n)
+        case n @ Local(Ref(v)) if nonUniform.contains(v) => Some(n)
+        case n: AmbiguousSubscript[Pre] => Some(n)
+        case n: ProcedureInvocation[Pre] => Some(n)
+        case n: MethodInvocation[Pre] => Some(n)
+        case n: GpgpuAtomicUpdate[Pre] => Some(n)
+        case other =>
+          other.subnodes.iterator.map(varying).collectFirst { case Some(n) =>
+            n
+          }
+      }
+    // The memory reads that e depends on (also through locals)
+    val readDeps = mutable.Map[Variable[Pre], Set[Expr[Pre]]]()
+    def reads(e: Node[Pre]): Set[Expr[Pre]] =
+      e match {
+        case r: Expr[Pre] if isRead(r) => Set(r) ++ r.subnodes.flatMap(reads)
+        case Local(Ref(v)) => readDeps.getOrElse(v, Set.empty)
+        case other => other.subnodes.flatMap(reads).toSet
+      }
+    def guardsBarrier(n: Node[Pre]): Boolean =
+      n.collectFirst { case b: GpgpuBarrier[Pre] => b }.isDefined ||
+        fullMaskVotes(n).nonEmpty
     var changed = true
     var check = false
     // A return that only some threads take: the barriers after it are not
     // reached by those threads
     var divergentReturn: Option[Node[Pre]] = None
+    // A condition that guards a barrier, and is the same for all threads:
+    // the reads in it must be read-only for every thread that evaluates it
+    def obligation(
+        at: Statement[Pre],
+        cond: Expr[Pre],
+        guarded: Node[Pre],
+    ): Unit =
+      if (check && varying(cond).isEmpty && guardsBarrier(guarded)) {
+        val rs = reads(cond)
+        if (rs.nonEmpty)
+          guarded.collectFirst { case b: GpgpuBarrier[Pre] => b } match {
+            case Some(barrier) =>
+              val old = readOnlyObligations.get(at).map(_._1).getOrElse(Nil)
+              readOnlyObligations(at) = (old ++ rs.toSeq, barrier)
+            // Only warp votes: memory reads are taken to differ
+            case None =>
+              throw DivergentBarrier(fullMaskVotes(guarded).head, rs.head)
+          }
+      }
     def assigned(
         v: Variable[Pre],
         value: Expr[Pre],
@@ -532,6 +618,12 @@ case class EncodeGpuKernels[Pre <: Generation](
       ) {
         nonUniform += v
         changed = true
+      } else if (!nonUniform.contains(v)) {
+        val rs = readDeps.getOrElse(v, Set.empty) ++ reads(value)
+        if (rs != readDeps.getOrElse(v, Set.empty)) {
+          readDeps(v) = rs
+          changed = true
+        }
       }
     // ctx: the reason the current place may differ between threads, if any
     def walk(s: Statement[Pre], ctx: Option[Node[Pre]]): Unit = {
@@ -561,16 +653,20 @@ case class EncodeGpuKernels[Pre <: Generation](
           if (check && ctx.isDefined && divergentReturn.isEmpty)
             divergentReturn = Some(r)
         case Assign(Local(Ref(v)), value) => assigned(v, value, ctx)
-        case Branch(branches) =>
+        case b @ Branch(branches) =>
           var c = ctx
           branches.foreach { case (cond, stat) =>
+            obligation(b, cond, b)
             c = c.orElse(varying(cond))
             walk(stat, c)
           }
         case IndetBranch(branches) =>
           branches.foreach(b => walk(b, ctx.orElse(Some(s))))
-        case Switch(expr, body) => walk(body, ctx.orElse(varying(expr)))
-        case Loop(init, cond, update, _, body) =>
+        case sw @ Switch(expr, body) =>
+          obligation(sw, expr, body)
+          walk(body, ctx.orElse(varying(expr)))
+        case loop @ Loop(init, cond, update, _, body) =>
+          obligation(loop, cond, body)
           walk(init, ctx)
           val inner = ctx.orElse(varying(cond))
           // A break or continue that only some threads take makes the
@@ -1302,6 +1398,30 @@ case class EncodeGpuKernels[Pre <: Generation](
       throw GpuIndexOutsideKernel(e)
 
   override def dispatch(stat: Statement[Pre]): Statement[Post] =
+    readOnlyObligations.get(stat) match {
+      case Some((reads, barrier)) =>
+        implicit val o: Origin = stat.o
+        val asserts = readOnly(reads, barrier)
+        val rewritten =
+          stat match {
+            // The condition of a loop is evaluated again after every
+            // iteration (whose barriers may move permissions)
+            case loop: Loop[Pre] =>
+              val l = dispatchStatement(loop).asInstanceOf[Loop[Post]]
+              Loop[Post](
+                l.init,
+                l.cond,
+                l.update,
+                l.contract,
+                Block(l.body +: asserts),
+              )(l.o)
+            case other => dispatchStatement(other)
+          }
+        Block(asserts :+ rewritten)
+      case None => dispatchStatement(stat)
+    }
+
+  private def dispatchStatement(stat: Statement[Pre]): Statement[Post] =
     stat match {
       case barrier: GpgpuBarrier[Pre] =>
         implicit val o: Origin = barrier.o

@@ -989,6 +989,16 @@ case class KernelCallableFailure(failure: CallableFailure)
 }
 
 sealed trait KernelBarrierFailure extends VerificationFailure
+// A memory read decides whether threads reach a barrier: it is the same for
+// all threads of the block only if no thread can write the location
+case class KernelBarrierConditionWritable(node: Node[_])
+    extends KernelBarrierFailure with NodeVerificationFailure {
+  override def code: String = "barrierConditionWritable"
+  override def descInContext: String =
+    "Whether the threads reach a barrier depends on this memory read. It is the same for all threads only if no thread can write it, but this thread may hold write permission to it."
+  override def inlineDescWithSource(source: String): String =
+    s"The read `$source` decides whether the threads reach a barrier, but it may be written."
+}
 case class KernelBarrierNotEstablished(
     failure: ContractFailure,
     node: GpgpuBarrier[_],

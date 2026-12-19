@@ -1332,6 +1332,56 @@ __global__ void k() {
 }
 """
 
+  vercors should verify using silicon in "Barrier under a condition on memory that no thread writes" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere n != NULL && \pointer_length(n) == 1;
+  context Perm(n[0], 1\(2 * blockDim.x));
+@*/
+__global__ void k(int* n) {
+  if (n[0] > 0) {
+    __syncthreads();
+  }
+}
+"""
+
+  vercors should fail withCode "barrierConditionWritable" using silicon in "Barrier under a condition on memory that a thread may write" cuda
+"""
+// vercors-only: nvcc accepts it
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere n != NULL && \pointer_length(n) == 32;
+  context Perm(n[threadIdx.x], write);
+@*/
+__global__ void k(int* n) {
+  if (n[0] > 0) {
+    __syncthreads();
+  }
+}
+"""
+
+  vercors should error withCode "divergentBarrier" in "Barrier under a condition on memory at an index that depends on the thread" cuda
+"""
+// vercors-only: nvcc accepts a divergent barrier (it hangs or misbehaves at run time)
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere n != NULL && \pointer_length(n) == 32;
+  context Perm(n[threadIdx.x], write);
+@*/
+__global__ void k(int* n) {
+  if (n[threadIdx.x] > 0) {
+    __syncthreads();
+  }
+}
+"""
+
   vercors should verify using silicon in "Barriers under conditions that are the same for all threads of a block" cuda
 """
 #include <cuda_runtime.h>
