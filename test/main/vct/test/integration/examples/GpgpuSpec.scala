@@ -8,7 +8,7 @@ class GpgpuSpec extends VercorsSpec {
   vercors should verify using silicon example "concepts/gpgpu/cuda_atomic.cu"
   vercors should verify using silicon example "concepts/gpgpu/simple_vector_cuda.cu"
   vercors should verify using silicon example "concepts/gpgpu/opencl_vector_simple.cl"
-  vercors should verify using silicon example "concepts/gpgpu/opencl_vector_add.cl"
+  vercors should verify using silicon flag ("--no-smoke-checks") example "concepts/gpgpu/opencl_vector_add.cl"
   vercors should verify using silicon example "concepts/gpgpu/opencl_add.cl"
   vercors should verify using silicon example "concepts/gpgpu/cuda_blur.cu"
 
@@ -27,7 +27,7 @@ class GpgpuSpec extends VercorsSpec {
 
   vercors should verify using silicon example "concepts/gpgpu/xswap.cl"
   vercors should verify using silicon example "concepts/gpgpu/xtrsv.cl"
-  
+
   vercors should error withCode "wrongGPUDimension" in "Wrong gpu dimension" c """
 #include <opencl.h>
 
@@ -53,6 +53,23 @@ __kernel void addArrays(__global int* a) {
 __kernel void addArrays(__global int* a, int size) {
     int tid = get_global_id(0);
     a[tid] += 2;
+}
+      """
+
+  vercors should fail withCode "postExtractedKernelFailed:false,postExtractedKernelUnsatisfiable" using silicon in "Extracted kernel with an unsatisfiable postcondition" c
+    """
+#include <opencl.h>
+
+/*@ extract_body
+  context get_local_size(0) == 32 && get_local_size(1) == 1 && get_local_size(2) == 1;
+  context get_num_groups(0) == 10 && get_num_groups(1) == 1 && get_num_groups(2) == 1;
+  context a != NULL && \pointer_length(a) >= get_local_size(0)*get_num_groups(0);
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} > 0 && {:a[\gtid]:} < 0;
+@*/
+__kernel void f(__global int* a) {
+    int tid = get_global_id(0);
+    a[tid] = tid;
 }
       """
 

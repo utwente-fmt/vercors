@@ -102,7 +102,7 @@ case object EncodeBip extends RewriterBuilderArg[VerificationResults] {
   case class ForwardUnsatisfiableBlame(
       results: VerificationResults,
       node: Node[_],
-  ) extends Blame[NontrivialUnsatisfiable] {
+  ) extends Blame[ContractUnsatisfiable] {
     node match {
       case _: BipGuard[_] | _: BipTransition[_] | _: BipOutgoingData[_] =>
       case _ =>
@@ -111,22 +111,42 @@ case object EncodeBip extends RewriterBuilderArg[VerificationResults] {
         )
     }
 
-    override def blame(error: NontrivialUnsatisfiable): Unit =
-      node match {
-        case g: BipGuard[_] =>
-          g.blame.blame(BipGuardPreconditionUnsatisfiable(g))
-        case transition: BipTransition[_] =>
-          results.reportPreconditionNotVerified(transition)
-          results.report(transition, UpdateFunctionFailure)
-          transition.blame
-            .blame(BipTransitionPreconditionUnsatisfiable(transition))
-        case data: BipOutgoingData[_] =>
-          data.blame.blame(BipOutgoingDataPreconditionUnsatisfiable(data))
-        case _ =>
-          throw Unreachable(
-            "This blame is not constructed for other types of node."
-          )
+    override def blame(error: ContractUnsatisfiable): Unit = {
+      error match {
+        case NontrivialPreconditionUnsatisfiable(_) =>
+          node match {
+            case g: BipGuard[_] =>
+              g.blame.blame(BipGuardPreconditionUnsatisfiable(g))
+            case transition: BipTransition[_] =>
+              results.reportPreconditionNotVerified(transition)
+              results.report(transition, UpdateFunctionFailure)
+              transition.blame
+                .blame(BipTransitionPreconditionUnsatisfiable(transition))
+            case data: BipOutgoingData[_] =>
+              data.blame.blame(BipOutgoingDataPreconditionUnsatisfiable(data))
+            case _ =>
+              throw Unreachable(
+                "This blame is not constructed for other types of node."
+              )
+          }
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          node match {
+            case g: BipGuard[_] =>
+              g.blame.blame(BipGuardPostconditionUnsatisfiable(g))
+            case transition: BipTransition[_] =>
+              results.reportPreconditionNotVerified(transition)
+              results.report(transition, UpdateFunctionFailure)
+              transition.blame
+                .blame(BipTransitionPostconditionUnsatisfiable(transition))
+            case data: BipOutgoingData[_] =>
+              data.blame.blame(BipOutgoingDataPostconditionUnsatisfiable(data))
+            case _ =>
+              throw Unreachable(
+                "This blame is not constructed for other types of node."
+              )
+          }
       }
+    }
   }
 
   case class MissingData(guard: BipGuard[_], transition: BipTransition[_])
