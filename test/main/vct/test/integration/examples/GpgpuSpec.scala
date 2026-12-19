@@ -1573,6 +1573,60 @@ int main() {
 }
 """
 
+  vercors should verify using silicon in "Device memory allocated in one function and freed in another" cuda
+"""
+// vercors-only: given {reserved = true} is VerCors ghost code only
+#include <cuda_runtime.h>
+//@ requires cuda_device_memory(512);
+//@ ensures \result != NULL ** \pointer_block_length(\result) == 128 ** \pointer_block_offset(\result) == 0;
+//@ ensures (\forall* int i; 0 <= i && i < 128; Perm(\result[i], write));
+int* alloc() {
+  int* d;
+  cudaMalloc(&d, 128 * sizeof(int)) /*@ given {reserved = true} @*/;
+  return d;
+}
+//@ requires p != NULL ** \pointer_block_length(p) == 128 ** \pointer_block_offset(p) == 0;
+//@ requires (\forall* int i; 0 <= i && i < 128; Perm(p[i], write));
+//@ ensures cuda_device_memory(512);
+void release(/*@ device @*/ int* p) {
+  cudaFree(p);
+}
+//@ requires cuda_device_memory(512);
+//@ ensures cuda_device_memory(512);
+int main() {
+  int* d = alloc();
+  release(d);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "postFailed:perm" using silicon in "Device memory allocated in a function and never freed" cuda
+"""
+// vercors-only: the leak is only in the specification
+#include <cuda_runtime.h>
+//@ requires cuda_device_memory(512);
+//@ ensures \result != NULL ** \pointer_block_length(\result) == 128 ** \pointer_block_offset(\result) == 0;
+//@ ensures (\forall* int i; 0 <= i && i < 128; Perm(\result[i], write));
+int* alloc() {
+  int* d;
+  cudaMalloc(&d, 128 * sizeof(int)) /*@ given {reserved = true} @*/;
+  return d;
+}
+//@ requires p != NULL ** \pointer_block_length(p) == 128 ** \pointer_block_offset(p) == 0;
+//@ requires (\forall* int i; 0 <= i && i < 128; Perm(p[i], write));
+//@ ensures cuda_device_memory(512);
+void release(/*@ device @*/ int* p) {
+  cudaFree(p);
+}
+//@ requires cuda_device_memory(512);
+//@ ensures cuda_device_memory(512);
+int main() {
+  int* d = alloc();
+
+  return 0;
+}
+"""
+
   // Relaxed atomics need fences; launches are asynchronous
   vercors should error withCode "atomicNeedsFence" in "An atomic that hands other memory between threads without a fence" cuda
 """

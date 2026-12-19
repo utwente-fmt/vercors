@@ -100,9 +100,9 @@ cudaError_t __vercors_cuda_launch_status();
 // device memory. A program that owns it (e.g. from the contract of main) can
 // allocate without failing: cudaMalloc(&p, bytes) /*@ given {reserved = true} @*/
 // takes cuda_device_memory(bytes) and always succeeds. cudaFree gives the
-// bytes of the freed block back (when the block was allocated by cudaMalloc
-// in the same function), so a contract can also say that all device memory is
-// freed again (e.g. `ensures cuda_device_memory(n)` on main).
+// bytes of the freed block back (its \pointer_block_length times the size
+// of an element), so a contract can also say that all device memory is freed
+// again (e.g. `ensures cuda_device_memory(n)` on main).
 //@ resource cuda_device_memory(int n);
 
 // Lemmas, used as `//@ ghost cuda_device_memory_split(a, b);`

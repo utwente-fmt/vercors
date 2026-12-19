@@ -946,18 +946,6 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     t
   }
   private val cudaErrorVar: ScopedStack[Variable[Post]] = ScopedStack()
-  // The size in bytes of the allocations of cudaMalloc in the host function
-  // being rewritten, by the local that holds the pointer
-  private val cudaAllocatedBytes
-      : ScopedStack[Map[CPPNameTarget[Pre], Variable[Post]]] = ScopedStack()
-  private def allocatedBytes(p: Expr[Pre]): Option[Variable[Post]] =
-    cudaAllocatedBytes.topOption.flatMap { m =>
-      stripCasts(p) match {
-        case AddrOf(l: CPPLocal[Pre]) => l.ref.flatMap(m.get)
-        case l: CPPLocal[Pre] => l.ref.flatMap(m.get)
-        case _ => None
-      }
-    }
   private val changesCudaErrorMemo
       : mutable.Map[CPPFunctionDefinition[Pre], Boolean] = mutable.Map()
 
@@ -1699,22 +1687,44 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case (CPPLocal("cudaMemset", Seq()), Seq(ptr, value, bytes)) =>
         return cudaMemset(inv, ptr, value, bytes, mayFail = true)
       case (CPPLocal("cudaFree", Seq()), Seq(ptr)) =>
-        // The bytes of the freed block become cuda_device_memory again (when
-        // cudaMalloc allocated it in this function)
+        // The bytes of the freed block become cuda_device_memory again:
+        // its length (read before it is freed) times the size of an element.
+        // The predicate takes a C int, and VerCors only converts an integer
+        // to a C int through `% n`, so the bytes are taken modulo 2^63 (they
+        // are smaller).
         val p = stripCasts(ptr)
         val release: (Seq[Statement[Post]], Seq[Statement[Post]]) =
-          allocatedBytes(p) match {
-            case Some(v) =>
+          (
+            cudaStatusHelpers.get("__vercors_cuda_release"),
+            pointerElementBytes(p),
+          ) match {
+            case (Some(_), Some(elemBytes)) =>
+              val pd = rw.dispatch(p)
+              val length =
+                PointerBlockLength[Post](pd)(PanicBlame(
+                  "The pointer is not null here."
+                ))
+              val bytes = Cast[Post](
+                UncheckedMath[Post](
+                  Mod[Post](
+                    length * const[Post](elemBytes),
+                    const[Post](BigInt(2).pow(63)),
+                  )(PanicBlame("The divisor is not zero."))
+                ),
+                TypeValue(cudaInt()),
+              )
               (
-                Nil,
                 Seq(Eval(cudaGhostCall(
                   inv,
                   "__vercors_cuda_release",
-                  Seq(v.get),
+                  Seq(
+                    Select[Post](pd !== Null[Post](), bytes, c_const[Post](0))
+                  ),
                   inv.blame,
                 ))),
+                Nil,
               )
-            case None => (Nil, Nil)
+            case _ => (Nil, Nil)
           }
         return With(
           Block(
@@ -3488,6 +3498,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       orElse: => Nothing,
   ): Expr[Post] = elementCountOpt(bytes, element).getOrElse(orElse)
 
+  /** The size in bytes of the elements a pointer points to, if known. */
+  private def pointerElementBytes(e: Expr[Pre]): Option[BigInt] =
+    CPP.unwrappedType(e.t).asPointer.map(_.element).flatMap(elem =>
+      withoutUnique(elem).bits match {
+        case TypeSize.Exact(b) => Some(b / 8)
+        case _ => None
+      }
+    )
+
   private def pointerElement(e: Expr[Pre], orElse: => Nothing): Type[Pre] =
     CPP.unwrappedType(e.t) match {
       case TPointer(element, _) => element
@@ -3512,16 +3531,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
     val element = pointerElement(target, throw CudaUnsupportedRuntimeCall(inv))
     val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
-    val allocate = Block[Post](
-      Seq(
-        Assign(
-          rw.dispatch(target),
-          NewNonNullPointer[Post](rw.dispatch(element), n, None)(
-            CPPMallocFailed(inv)
-          ),
-        )(AssignLocalOk)
-      ) ++ allocatedBytes(ptr).map(v => assignLocal(v.get, rw.dispatch(bytes)))
-    )
+    val allocate = Block[Post](Seq(
+      Assign(
+        rw.dispatch(target),
+        NewNonNullPointer[Post](rw.dispatch(element), n, None)(CPPMallocFailed(
+          inv
+        )),
+      )(AssignLocalOk)
+    ))
     // With `given {reserved = true}`, the allocation takes its bytes from
     // cuda_device_memory and does not fail
     if (inv.givenArgs.nonEmpty)
@@ -3674,30 +3691,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         }
       case _ => false
     }
-    // The locals that cudaMalloc allocates in this function: their size in
-    // bytes is kept in a ghost local, so that cudaFree can give it back as
-    // cuda_device_memory
-    val allocated: Seq[CPPNameTarget[Pre]] =
-      func.body.collect {
-        case CPPInvocation(CPPLocal("cudaMalloc", _), Seq(p, _), _, _) =>
-          stripCasts(p) match {
-            case AddrOf(l: CPPLocal[Pre]) => l.ref.toSeq
-            case _ => Nil
-          }
-      }.flatten.distinct
     implicit val o: Origin = func.o
-    val sizes: Map[CPPNameTarget[Pre], Variable[Post]] =
-      if (cudaStatusHelpers.contains("__vercors_cuda_release"))
-        allocated.map(t =>
-          t -> new Variable[Post](cudaInt())(o.where(name = "allocated_bytes"))
-        ).toMap
-      else
-        Map.empty
-    if (
-      (!uses ||
-        cudaStatusHelpers.get("__vercors_cuda_launch_status").isEmpty) &&
-      sizes.isEmpty
-    )
+    if (!uses || cudaStatusHelpers.get("__vercors_cuda_launch_status").isEmpty)
       return body
     val err =
       if (uses && cudaStatusHelpers.contains("__vercors_cuda_launch_status"))
@@ -3714,13 +3709,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       )
     }
     val rewritten =
-      cudaAllocatedBytes.having(sizes) {
-        err match {
-          case Some(e) => cudaErrorVar.having(e) { body }
-          case None => body
-        }
+      err match {
+        case Some(e) => cudaErrorVar.having(e) { body }
+        case None => body
       }
-    Scope(err.toSeq ++ sizes.values, Block(init :+ rewritten))
+    Scope(err.toSeq, Block(init :+ rewritten))
   }
 
   /** `cudaMemcpy(dst, src, n * sizeof(T), kind)` copies n elements of T,
