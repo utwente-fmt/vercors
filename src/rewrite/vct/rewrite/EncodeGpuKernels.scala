@@ -432,15 +432,15 @@ case class EncodeGpuKernels[Pre <: Generation]()
         case b => (Seq(), b, None)
       }
 
+    // Only resources are scaled
     val body =
-      b.t match {
-        case TResource() =>
-          otherIdx.map { case (_, range) => range }
-            .foldLeft(b)((newE, scaleFactor) =>
-              Scale(scaleFactor, newE)(PanicBlame("Framed positive"))
-            )
-        case _ => b
-      }
+      if (b.exists { case _: ResourceTerm[Post] => true })
+        otherIdx.map { case (_, range) => range }
+          .foldLeft(b)((newE, scaleFactor) =>
+            Scale(scaleFactor, newE)(PanicBlame("Framed positive"))
+          )
+      else
+        b
     if (filteredIdx.isEmpty) {
       if (prevBindings.isEmpty)
         body

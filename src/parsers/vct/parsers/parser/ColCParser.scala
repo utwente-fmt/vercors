@@ -50,7 +50,6 @@ case class ColCParser(
 
     command ++= otherIncludes.map("-I" + _.toAbsolutePath.toString)
     command ++= defines.map { case (k, v) => s"-D$k=$v" }
-    // e.g. opencl.h for OpenCL, which declares the OpenCL builtins
     command ++= implicitIncludes.flatMap(file => Seq("-include", file))
     command ++= Seq("-o", output)
     command :+= input

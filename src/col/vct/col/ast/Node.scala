@@ -3207,16 +3207,9 @@ final case class GpgpuAtomic[G](
 sealed trait GpuSharedMemory[G]
     extends NodeFamily[G] with GpuSharedMemoryImpl[G]
 
-/** Shared memory whose size is determined at kernel launch. The size (in
-  * elements) becomes an extra argument of the encoded kernel.
-  */
 final case class GpuDynamicSharedMemory[G](variable: Variable[G])(
     implicit val o: Origin
 ) extends GpuSharedMemory[G] with GpuDynamicSharedMemoryImpl[G]
-
-/** Shared memory with a size that is known statically. `init` allocates the
-  * memory, and is evaluated once per thread block.
-  */
 final case class GpuStaticSharedMemory[G](variable: Variable[G], init: Expr[G])(
     implicit val o: Origin
 ) extends GpuSharedMemory[G] with GpuStaticSharedMemoryImpl[G]
@@ -3252,14 +3245,11 @@ final case class GpuBlockDim[G](dim: Int, t: Type[G])(implicit val o: Origin)
 final case class GpuGridDim[G](dim: Int, t: Type[G])(implicit val o: Origin)
     extends Expr[G] with GpuGridDimImpl[G]
 
-/** The linear id of the current thread: `\ltid` when `global` is false, `\gtid`
-  * otherwise.
-  */
+/** `\ltid` when `global` is false, `\gtid` otherwise. */
 final case class GpuLinearId[G](global: Boolean, t: Type[G])(
     implicit val o: Origin
 ) extends Expr[G] with GpuLinearIdImpl[G]
 
-/** The size of dynamic shared memory `memory`, as given at kernel launch. */
 final case class GpuSharedMemSize[G](memory: Ref[G, Variable[G]], t: Type[G])(
     implicit val o: Origin
 ) extends Expr[G] with GpuSharedMemSizeImpl[G]
