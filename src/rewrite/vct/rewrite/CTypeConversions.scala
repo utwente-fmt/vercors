@@ -559,7 +559,13 @@ case class CTypeConversions[Pre <: Generation](
             BigInt(2).pow(size.intValue - 1),
           )(globalBlame.top)
         } else { throw ConversionImplementationDefined(e, et, t) }
-      case _: TCInt[Pre] => dispatch(e)
+      // The cast that preCoerce wraps around the negation of an unsigned
+      // integer: dispatching the negation again would wrap it again.
+      case _: TCInt[Pre] =>
+        e match {
+          case u @ UMinus(arg) => UMinus(dispatch(arg))(u.o)
+          case _ => dispatch(e)
+        }
       case TBool() => Select(dispatch(e), const(1), const(0))
       // Assume that we've already added done something with this expression (for example add a Mod) which means it doesn't have to be rechecked
       // This all a bit weird because I'm abusing the preCoerce step here
