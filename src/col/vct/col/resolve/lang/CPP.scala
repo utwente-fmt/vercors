@@ -187,7 +187,7 @@ case object CPP {
 
   // XXX: We assume that everything's signed unless specified otherwise, this is not actually defined in the spec though
   def isSigned(specs: Seq[CPPDeclarationSpecifier[_]]): Boolean =
-    specs.collect { case t: CPPTypeSpecifier[_] => t }.contains(CPPUnsigned())
+    !specs.collect { case t: CPPTypeSpecifier[_] => t }.contains(CPPUnsigned())
 
   def unwrappedType[G](t: Type[G]): Type[G] =
     t match {
