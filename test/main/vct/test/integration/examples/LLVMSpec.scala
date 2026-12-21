@@ -30,6 +30,15 @@ class LLVMSpec extends VercorsSpec {
   }
   """
 
+  vercors should error withCode "noSuchName" in "an undefined local in a binary operator in a contract" llvm
+    """
+  define void @example()
+  !VC.contract !{ !" requires and(%a, %a); " }
+  {
+      ret void
+  }
+  """
+
   // -----------------------------------------------
   //              Pallas specifications:
   // -----------------------------------------------
