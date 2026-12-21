@@ -38,6 +38,7 @@ case class ColCParser(
     otherIncludes: Seq[Path],
     defines: Map[String, String],
     targetString: Option[String],
+    implicitIncludes: Seq[String] = Nil,
 ) extends Parser with LazyLogging {
   def interpret(input: String, output: String): Process = {
     var command = Seq(cc.toString, "-CC", "-E")
@@ -49,6 +50,7 @@ case class ColCParser(
 
     command ++= otherIncludes.map("-I" + _.toAbsolutePath.toString)
     command ++= defines.map { case (k, v) => s"-D$k=$v" }
+    command ++= implicitIncludes.flatMap(file => Seq("-include", file))
     command ++= Seq("-o", output)
     command :+= input
 

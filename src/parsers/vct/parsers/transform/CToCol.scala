@@ -34,10 +34,22 @@ case class CToCol[G](
         val interpretedOrigin = baseOrigin.withContent(pos)
         val startOffset = lineDirectiveIndex.lineOffset(pos.startLineIdx)
         val endOffset = lineDirectiveIndex.lineOffset(pos.endLineIdx)
+        // Code from an included header is shown from that header
+        val sourceOrigin =
+          lineDirectiveIndex.fileName(pos.startLineIdx) match {
+            case Some(file)
+                if !file.startsWith("<") &&
+                  java.nio.file.Files
+                    .isRegularFile(java.nio.file.Paths.get(file)) =>
+              Origin(Seq(ReadableOrigin(
+                hre.io.RWFile(java.nio.file.Paths.get(file), doWatch = false)
+              )))
+            case _ => cOrigin
+          }
         val posCOrigin =
-          Try((startOffset.get, endOffset.get)).toOption.fold(cOrigin) {
+          Try((startOffset.get, endOffset.get)).toOption.fold(sourceOrigin) {
             case (startOffset, endOffset) =>
-              cOrigin.withContent(PositionRange(
+              sourceOrigin.withContent(PositionRange(
                 pos.startLineIdx + startOffset,
                 pos.endLineIdx + endOffset,
                 startEndColIdx = None,
@@ -92,7 +104,9 @@ case class CToCol[G](
             new CFunctionDefinition(
               contract.consumeApplicableContract(blame(funcDef)),
               convert(declSpecs) ++
-                contract.consumeOpt(contract.extract_gpu_body),
+                contract.consumeOpt(contract.extract_gpu_body) ++
+                contract.consumeOpt(contract.kernel_dim)
+                  .map(CGpuKernelDim[G](_)(OriginProvider(funcDef))),
               convert(declarator),
               convert(body),
             )(blame(funcDef)),
@@ -108,7 +122,9 @@ case class CToCol[G](
           contract =>
             new CDeclaration[G](
               contract.consumeApplicableContract(blame(decl)),
-              specs = convert(declSpecs),
+              specs =
+                convert(declSpecs) ++ contract.consumeOpt(contract.kernel_dim)
+                  .map(CGpuKernelDim[G](_)(OriginProvider(decl))),
               inits = maybeInits.map(convert(_)) getOrElse Nil,
             ),
         )
@@ -956,6 +972,7 @@ case class CToCol[G](
               blocks,
               _,
               threads,
+              sharedMemBytes,
               _,
               _,
               args,
@@ -968,7 +985,10 @@ case class CToCol[G](
           convert(name),
           convert(blocks),
           convert(threads),
-          convert(args),
+          sharedMemBytes.map { case GpgpuCudaSharedMemBytes0(_, bytes) =>
+            convert(bytes)
+          },
+          args.map(convert(_)).getOrElse(Nil),
           convertEmbedGiven(given),
           convertEmbedYields(yields),
         )(blame(expr))
@@ -1214,6 +1234,8 @@ case class CToCol[G](
         collector.lock_invariant += ((contract, convert(invariant)))
       case ValContractClause12(decreases, _) =>
         collector.decreases += ((contract, convert(decreases)))
+      case ValContractClause13(_, dim, _) =>
+        collector.kernel_dim += ((contract, convert(dim)))
     }
 
   def convert(implicit decreases: ValDecreasesContext): DecreasesClause[G] =

@@ -381,6 +381,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case node: CPPInit[Pre] => node
       case node: CPPExprOrTypeSpecifier[Pre] => node
       case node: GpuMemoryFence[Pre] => node
+      case node: GpuSharedMemory[Pre] => coerce(node)
       case node: JavaModifier[Pre] => node
       case node: JavaImport[Pre] => node
       case node: JavaName[Pre] => node
@@ -1983,6 +1984,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
             kernel,
             blocks,
             threads,
+            sharedMemBytes,
             args,
             givenArgs,
             yields,
@@ -1991,6 +1993,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
           kernel,
           int(blocks),
           int(threads),
+          sharedMemBytes.map(int),
           args,
           givenArgs,
           yields,
@@ -2293,6 +2296,40 @@ abstract class CoercingRewriter[Pre <: Generation]()
   override def coerceHeapLocal(e: HeapLocal[Pre]): Expr[Pre] = {
     implicit val o: Origin = e.o
     e match { case HeapLocal(ref) => HeapLocal(ref) }
+  }
+
+  override def coerceGpuThreadIdx(e: GpuThreadIdx[Pre]): Expr[Pre] = e
+  override def coerceGpuBlockIdx(e: GpuBlockIdx[Pre]): Expr[Pre] = e
+  override def coerceGpuBlockDim(e: GpuBlockDim[Pre]): Expr[Pre] = e
+  override def coerceGpuGridDim(e: GpuGridDim[Pre]): Expr[Pre] = e
+  override def coerceGpuWorkDim(e: GpuWorkDim[Pre]): Expr[Pre] = e
+  override def coerceGpuLinearId(e: GpuLinearId[Pre]): Expr[Pre] = e
+  override def coerceGpuSharedMemSize(e: GpuSharedMemSize[Pre]): Expr[Pre] = e
+
+  override def coerceGpuKernelLaunch(e: GpuKernelLaunch[Pre]): Expr[Pre] = {
+    implicit val o: Origin = e.o
+    e match {
+      case launch @ GpuKernelLaunch(
+            kernel,
+            gridDims,
+            blockDims,
+            args,
+            sharedSizes,
+            givenArgs,
+            yields,
+          ) =>
+        GpuKernelLaunch(
+          kernel,
+          gridDims.map(int),
+          blockDims.map(int),
+          args.zip(kernel.decl.params).map { case (value, param) =>
+            coerce(value, param.t, canCDemote = true)
+          },
+          sharedSizes.map(int),
+          coerceGiven(givenArgs, canCDemote = true),
+          coerceYields(yields, launch),
+        )(launch.blame)
+    }
   }
 
   override def coerceLocalThreadId(e: LocalThreadId[Pre]): Expr[Pre] = {
@@ -5235,6 +5272,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
           opaque = function.opaque,
         )(function.blame)
       case procedure: Procedure[Pre] => procedure
+      case kernel: GpuKernel[Pre] => kernel
       case main_method: VeSUVMainMethod[Pre] => main_method
       case predicate: Predicate[Pre] =>
         new Predicate[Pre](
@@ -5635,6 +5673,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case ck @ CUDAKernel() => CUDAKernel()(ck.blame)
       case ok @ OpenCLKernel() => OpenCLKernel()(ok.blame)
       case specifier: CExtractGPUKernelBody[Pre] => specifier
+      case specifier: CGpuKernelDim[Pre] => specifier
     }
   }
 
@@ -5692,6 +5731,15 @@ abstract class CoercingRewriter[Pre <: Generation]()
     implicit val o: Origin = node.o
     val CDeclaration(contract, specs, init) = node
     CDeclaration(contract, specs, init)
+  }
+
+  def coerce(node: GpuSharedMemory[Pre]): GpuSharedMemory[Pre] = {
+    implicit val o: Origin = node.o
+    node match {
+      case GpuStaticSharedMemory(variable, init) =>
+        GpuStaticSharedMemory(variable, coerce(init, variable.t))
+      case mem: GpuDynamicSharedMemory[Pre] => mem
+    }
   }
 
   def coerce(node: GpuMemoryFence[Pre]): GpuMemoryFence[Pre] = {

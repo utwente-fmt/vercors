@@ -2,12 +2,11 @@
 //:: tool silicon
 //:: verdict Pass
 
-#include <opencl.h>
 
 /*@
-  context get_work_dim() == 1;
+  extract_body
+  kernel_dim 1;
   context get_local_size(0) == 32;
-  context get_num_groups(0) > 0;
 
   context in != NULL && out != NULL;
   context \pointer_length(in) == 1;
@@ -20,9 +19,10 @@
 
   ensures \gtid<n ==> {:out[\gtid]:} == \old(out[\gtid]) + in[0];
 @*/
-__kernel void blur_x(global int* in, global int* out, int n) {
+__kernel void blur_x(/*@unique<1>*/ global int* in, global int* out, int n) {
   local int s[1];
   int tid = get_global_id(0);
+    //@ ghost int out0 = tid < n ? out[tid] : 0;
   if(get_local_id(0) == 0) {
     s[get_local_id(0)] = in[0];
   }
@@ -30,7 +30,7 @@ __kernel void blur_x(global int* in, global int* out, int n) {
   /*@
     context Perm(in[0], write \ (get_local_size(0) * get_num_groups(0)));
     context \gtid<n ==> Perm({:out[\gtid]:}, write);
-    context \gtid<n ==> \old(out[\gtid]) == {:out[\gtid]:};
+    context \gtid<n ==> out0 == {:out[\gtid]:};
 
     requires \ltid == 0 ==> Perm(s[0], write);
     requires \ltid == 0 ==> s[0] == in[0];

@@ -42,6 +42,7 @@ import vct.rewrite.{
   EncodeAutoValue,
   EncodeBoundsChecks,
   EncodeByValueClassUsage,
+  EncodeGpuKernels,
   EncodeIntegerPointerCast,
   EncodePointerArrays,
   EncodePointerComparison,
@@ -430,6 +431,9 @@ case class SilverTransformation(
         Disambiguate, // Resolve overloaded operators (+, subscript, etc.)
         DisambiguateLocation, // Resolve location type
         DisambiguatePredicateExpression,
+
+        // Encode language-neutral GPU kernels into nested parallel blocks
+        EncodeGpuKernels,
 
         // VeyMont choreography encoding
         BranchToIfElse,

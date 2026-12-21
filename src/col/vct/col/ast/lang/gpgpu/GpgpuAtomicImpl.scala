@@ -14,12 +14,12 @@ trait GpgpuAtomicImpl[G] extends GpgpuAtomicOps[G] {
 
   override def layout(implicit ctx: Ctx): Doc =
     Doc.stack(Seq(
-      if (impl == Block[G](Nil))
+      if (before == Block[G](Nil))
         Empty
       else
         Doc.inlineSpec(Show.lazily(layoutWith(_))),
       Text("__vercors_atomic__") <+> impl.layoutAsBlock,
-      if (impl == Block[G](Nil))
+      if (after == Block[G](Nil))
         Empty
       else
         Doc.inlineSpec(Show.lazily(layoutThen(_))),

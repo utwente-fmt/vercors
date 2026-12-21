@@ -82,6 +82,7 @@ VAL_CONTEXT_EVERYWHERE: 'context_everywhere';
 VAL_CONTEXT: 'context';
 VAL_LOOP_INVARIANT: 'loop_invariant';
 VAL_KERNEL_INVARIANT: 'kernel_invariant';
+VAL_KERNEL_DIM: 'kernel_dim';
 VAL_LOCK_INVARIANT: 'lock_invariant';
 VAL_SIGNALS: 'signals';
 VAL_DECREASES: 'decreases';

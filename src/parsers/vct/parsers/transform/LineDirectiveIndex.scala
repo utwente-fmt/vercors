@@ -30,12 +30,50 @@ final class LineDirectiveIndex(stream: TokenStream, lineDirectiveChannel: Int) {
     var current = -1
     var i = 0
     while (i < size) {
-      if (stream.get(i).getChannel == lineDirectiveChannel)
+      val token = stream.get(i)
+      // Other directives, such as `#pragma unroll`, share the channel
+      if (
+        token.getChannel == lineDirectiveChannel &&
+        LineDirectiveIndex.isLineMarker(token.getText)
+      )
         current = i
       last(i) = current
       i += 1
     }
     last
+  }
+
+  /** The file named by the line directive in effect at this line, e.g.
+    * `/path/to/header.h` for `# 12 "/path/to/header.h" 1`.
+    */
+  def fileName(lineIdx: Int): Option[String] =
+    directiveAt(lineIdx).flatMap { marker =>
+      val text = marker.getText
+      val start = text.indexOf('"')
+      val end = text.lastIndexOf('"')
+      if (start >= 0 && end > start)
+        Some(text.substring(start + 1, end))
+      else
+        None
+    }
+
+  private def directiveAt(lineIdx: Int): Option[org.antlr.v4.runtime.Token] = {
+    var lo = 0
+    var hi = size
+    while (lo < hi) {
+      val mid = (lo + hi) >>> 1
+      if (tokenLineIdx(mid) >= lineIdx)
+        hi = mid
+      else
+        lo = mid + 1
+    }
+    if (lo == size)
+      return None
+    val directiveIdx = lastDirectiveAt(lo)
+    if (directiveIdx < 0)
+      None
+    else
+      Some(stream.get(directiveIdx))
   }
 
   def lineOffset(lineIdx: Int): Option[Int] = {
@@ -55,7 +93,17 @@ final class LineDirectiveIndex(stream: TokenStream, lineDirectiveChannel: Int) {
     if (directiveIdx < 0)
       return None
     val markerToken = stream.get(directiveIdx)
-    val lineDirectiveLine = Integer.parseInt(markerToken.getText.split(' ')(1))
+    val lineDirectiveLine = Integer
+      .parseInt(markerToken.getText.split("\\s+")(1))
     Some(lineDirectiveLine - markerToken.getLine - 1)
   }
+}
+
+object LineDirectiveIndex {
+  private val lineMarker = "^#\\s*[0-9]+(\\s.*)?$".r
+
+  /** Whether this is a line marker of the preprocessor, like `# 12 "file.h" 1`.
+    */
+  def isLineMarker(text: String): Boolean =
+    lineMarker.matches(text.stripTrailing())
 }

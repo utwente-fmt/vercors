@@ -1,4 +1,3 @@
-#include "opencl.h"
 // =================================================================================================
 // This file adapated from the CLBlast project. Author(s):
 //   Cedric Nugteren <www.cedricnugteren.nl>
@@ -111,14 +110,15 @@ pure real xsolh(seq<real> b, seq<seq<real> > l, seq<real> x, int i, int j, bool 
   _l * xsol(b, l, x, j-1, transposed) + xsolh(b, l, x, i, j-1, transposed)
   );@*/
 
-/*@ extract_body */
 /*@
+  extract_body
+  kernel_dim 1;
   given seq<real> _x;
   given seq<real> _b;
   given seq<seq<real > > _A;
 
-  context get_num_groups(0) == 1 && get_num_groups(1) == 1 && get_num_groups(2) == 1;
-  context get_local_size(0) == TRSV_BLOCK_SIZE() && get_local_size(1) == 1 && get_local_size(2) == 1;
+  context get_num_groups(0) == 1;
+  context get_local_size(0) == TRSV_BLOCK_SIZE();
   // Making this n concrete (==32) makes verification a lot faster.
   // This is better for the automated tests which needs to be faster than 300s, and otherwise fail.
   // In general this can be any n <= TRSV_BLOCK_SIZE(), but it takes longer.

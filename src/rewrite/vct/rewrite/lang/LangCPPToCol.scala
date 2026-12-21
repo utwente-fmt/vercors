@@ -105,7 +105,7 @@ case object LangCPPToCol {
       error match {
         case PostconditionFailed(path, failure, node) =>
           kernelLambda.blame.blame(SYCLKernelLambdaFailure(
-            KernelPostconditionFailed(failure, Right(kernelLambda))
+            KernelPostconditionFailed(failure, kernelLambda)
           ))
         case error: DeadBranch =>
           kernelLambda.blame.blame(SYCLKernelLambdaFailure(error))
@@ -319,13 +319,13 @@ case object LangCPPToCol {
       error match {
         case ParPredicateNotInjective(_, predicate) =>
           kernel.blame.blame(SYCLKernelLambdaFailure(
-            KernelPredicateNotInjective(Right(kernel), predicate)
+            KernelPredicateNotInjective(kernel, predicate)
           ))
         case preFailed @ ParPreconditionFailed(_, _) =>
           throw SYCLKernelPreconditionNotEstablished(preFailed)
         case ParBlockPostconditionFailed(failure, _) =>
           kernel.blame.blame(SYCLKernelLambdaFailure(
-            KernelPostconditionFailed(failure, Right(kernel))
+            KernelPostconditionFailed(failure, kernel)
           ))
         case ParBlockMayNotThrow(_) =>
           PanicBlame(
