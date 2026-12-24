@@ -1105,7 +1105,35 @@ int main() {
 }
 """
 
-  vercors should verify using silicon in "After checked cudaMalloc and cudaMemcpy, the allocation and the (unchecked) launch succeeded" cuda
+  // On a GPU, cudaMemcpy returns cudaSuccess after a launch that failed: only
+  // cudaGetLastError reports it
+  vercors should fail withCode "assertFailed:false" using silicon in "A checked cudaMemcpy does not check the launch before it" cuda
+"""
+// vercors-only: nvcc needs helper_cuda.h from cuda-samples/Common; on a GPU the launch succeeds
+#include <helper_cuda.h>
+
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+
+int main() {
+  int h[32];
+  int* d;
+  checkCudaErrors(cudaMalloc(&d, 32 * sizeof(int)));
+  k<<<1, 32>>>(d);
+  checkCudaErrors(cudaMemcpy(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost));
+  //@ assert h[0] == 1;
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "After checked cudaMalloc, launch and cudaMemcpy, all of them succeeded" cuda
 """
 // vercors-only: nvcc needs helper_cuda.h from cuda-samples/Common
 #include <helper_cuda.h>
@@ -1124,6 +1152,7 @@ int main() {
   int* d;
   checkCudaErrors(cudaMalloc(&d, 32 * sizeof(int)));
   k<<<1, 32>>>(d);
+  getLastCudaError("k");
   checkCudaErrors(cudaMemcpy(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost));
   //@ assert h[0] == 1;
   cudaFree(d);

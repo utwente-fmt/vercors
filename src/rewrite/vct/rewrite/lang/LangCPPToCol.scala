@@ -942,10 +942,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   // etc.) from cuda_runtime.h, by name
   private val cudaStatusHelpers
       : mutable.Map[String, (CPPGlobalDeclaration[Pre], Int)] = mutable.Map()
-  // The (sticky) error of the CUDA runtime, as a ghost local of the host
-  // function being rewritten: a failed kernel launch sets it, cudaGetLastError
-  // returns and resets it, cudaDeviceSynchronize, cudaPeekAtLastError and
-  // cudaMemcpy return it.
+  // The last error of the CUDA runtime, as a ghost local of the host function
+  // being rewritten: a failed kernel launch or runtime call sets it,
+  // cudaGetLastError returns and resets it, cudaPeekAtLastError returns it. No
+  // other call reports it: e.g. cudaMemcpy and cudaDeviceSynchronize return
+  // cudaSuccess after a launch that failed.
   // A C int of the runtime model (32 bits, signed, as int on the targets of
   // nvcc), so that --check-integer-bounds knows its size
   private def cudaInt(): TCInt[Post] = {
@@ -955,6 +956,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     t
   }
   private val cudaErrorVar: ScopedStack[Variable[Post]] = ScopedStack()
+  // The error of an asynchronous copy that failed after its call returned
+  // cudaSuccess: every synchronisation and copy after it returns the error.
+  private val cudaPendingErrorVar: ScopedStack[Variable[Post]] = ScopedStack()
   private val changesCudaErrorMemo
       : mutable.Map[CPPFunctionDefinition[Pre], Boolean] = mutable.Map()
 
@@ -1977,17 +1981,24 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           ),
         )
       case (CPPLocal("cudaDeviceSynchronize", Seq()), Seq())
-          if cudaUsesStreams && cudaErrorVar.nonEmpty =>
-        return With(
+          if cudaErrorVar.nonEmpty =>
+        return cudaMayFail(
+          inv,
+          if (cudaUsesStreams)
+            "__vercors_cuda_stream_status"
+          else
+            "__vercors_cuda_launch_status",
           Block(
-            cudaVisibleStreams(inv).map { case (key, s) =>
-              giveBack(inv, s, key)
-            } ++ cudaVisibleEvents(inv, eventMayHold(inv, _))
-              .map(e => giveBack(inv, eventView(inv, e)))
+            if (cudaUsesStreams)
+              cudaVisibleStreams(inv).map { case (key, s) =>
+                giveBack(inv, s, key)
+              } ++ cudaVisibleEvents(inv, eventMayHold(inv, _))
+                .map(e => giveBack(inv, eventView(inv, e)))
+            else
+              Nil
           ),
-          cudaErrorVar.top.get,
         )
-      // The sticky error, see cudaErrorVar
+      // The last error, see cudaErrorVar
       case (CPPLocal("cudaGetLastError", Seq()), Seq())
           if cudaErrorVar.nonEmpty =>
         val err = cudaErrorVar.top
@@ -2000,10 +2011,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           )),
           r.get,
         )
-      case (
-            CPPLocal("cudaPeekAtLastError" | "cudaDeviceSynchronize", Seq()),
-            Seq(),
-          ) if cudaErrorVar.nonEmpty =>
+      case (CPPLocal("cudaPeekAtLastError", Seq()), Seq())
+          if cudaErrorVar.nonEmpty =>
         return cudaErrorVar.top.get
       case _ =>
     }
@@ -2058,9 +2067,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         if (cudaErrorVar.nonEmpty && changesCudaError(ref.decl))
           Then(
             call,
-            assignLocal(
-              cudaErrorVar.top.get,
-              cudaHelperCall(inv, "__vercors_cuda_launch_status"),
+            Block(
+              (cudaErrorVar.top +: cudaPendingErrorVar.topOption.toSeq)
+                .map(err =>
+                  assignLocal(
+                    err.get,
+                    cudaHelperCall(inv, "__vercors_cuda_launch_status"),
+                  )
+                )
             ),
           )
         else
@@ -3851,15 +3865,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         Nil,
         Nil,
       )(PanicBlame("The status of a runtime call has no precondition."))
-    // A copy fails with the error of an earlier kernel launch
-    val value =
-      if (
-        helperName == "__vercors_cuda_copy_status" ||
-        helperName == "__vercors_cuda_stream_status"
-      )
-        cudaStatusAfterError(call)
-      else
-        call
+    val value = cudaStatusAfterError(call)
     // Asynchronous work may also fail after the call returned cudaSuccess; the
     // error is then only seen when synchronising
     val result = new Variable[Post](cudaInt())(o.where(name = "result"))
@@ -3871,7 +3877,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           Branch(Seq(
             (status.get === const[Post](0), assignLocal(result.get, status.get))
           ))(LangCPPToCol.cudaRuntimeBranch(o)),
-        )
+        ) ++ cudaPendingErrorVar.topOption.toSeq.map { pending =>
+          Branch[Post](Seq((
+            (status.get !== const[Post](0)) && (result.get === const[Post](0)),
+            assignLocal(pending.get, status.get),
+          )))(LangCPPToCol.cudaRuntimeBranch(o))
+        }
       else
         Nil
     With(
@@ -3900,7 +3911,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private def cudaStatusAfterError(
       call: Expr[Post]
   )(implicit o: Origin): Expr[Post] =
-    cudaErrorVar.topOption match {
+    cudaPendingErrorVar.topOption match {
       case Some(err) => Select[Post](err.get !== const[Post](0), err.get, call)
       case None => call
     }
@@ -3921,6 +3932,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   }
 
   private val cudaErrorCalls = Set(
+    "cudaMalloc",
+    "cudaMallocHost",
+    "cudaMallocManaged",
+    "cudaHostAlloc",
     "cudaGetLastError",
     "cudaPeekAtLastError",
     "cudaDeviceSynchronize",
@@ -3937,8 +3952,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     "cudaEventElapsedTime",
   )
 
-  /** Whether a call of func may change the sticky error: it launches a kernel
-    * or resets the error, itself or through a function it calls.
+  /** Whether a call of func may change the last error: it launches a kernel or
+    * resets the error, itself or through a function it calls.
     */
   private def changesCudaError(func: CPPFunctionDefinition[Pre]): Boolean =
     changesCudaErrorMemo.get(func) match {
@@ -3948,7 +3963,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         changesCudaErrorMemo(func) = false
         val b = func.body.exists {
           case _: CPPCudaKernelLaunch[Pre] => true
-          case CPPInvocation(CPPLocal("cudaGetLastError", _), _, _, _) => true
+          case CPPInvocation(CPPLocal(name, _), _, _, _)
+              if cudaErrorCalls.contains(name) =>
+            true
           case inv: CPPInvocation[Pre] =>
             inv.ref.exists {
               case RefCPPFunctionDefinition(f) if f != func =>
@@ -3961,9 +3978,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         b
     }
 
-  /** The body of a host function with the sticky error of the runtime (see
-    * cudaErrorVar), when it uses it. It is 0 at the start of main, and unknown
-    * at the start of other functions (an error of the caller).
+  /** The body of a host function with the errors of the runtime (see
+    * cudaErrorVar and cudaPendingErrorVar), when it uses them. They are 0 at
+    * the start of main, and unknown at the start of other functions (an error
+    * of the caller).
     */
   private def withCudaError(func: CPPFunctionDefinition[Pre], isMain: Boolean)(
       body: => Statement[Post]
@@ -3983,12 +4001,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     implicit val o: Origin = func.o
     if (!uses || cudaStatusHelpers.get("__vercors_cuda_launch_status").isEmpty)
       return body
-    val err =
-      if (uses && cudaStatusHelpers.contains("__vercors_cuda_launch_status"))
-        Some(new Variable[Post](cudaInt())(o.where(name = "cuda_error")))
-      else
-        None
-    val init = err.toSeq.map { e =>
+    val err = new Variable[Post](cudaInt())(o.where(name = "cuda_error"))
+    val pending =
+      Option.when(cudaUsesStreams)(new Variable[Post](cudaInt())(
+        o.where(name = "cuda_pending_error")
+      ))
+    val vars = err +: pending.toSeq
+    val init = vars.map { e =>
       assignLocal(
         e.get,
         if (isMain)
@@ -3998,11 +4017,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       )
     }
     val rewritten =
-      err match {
-        case Some(e) => cudaErrorVar.having(e) { body }
-        case None => body
+      cudaErrorVar.having(err) {
+        pending match {
+          case Some(p) => cudaPendingErrorVar.having(p) { body }
+          case None => body
+        }
       }
-    Scope(err.toSeq, Block(init :+ rewritten))
+    Scope(vars, Block(init :+ rewritten))
   }
 
   /** `cudaMemcpy(dst, src, n * sizeof(T), kind)` copies n elements of T,

@@ -78,6 +78,7 @@ void sum_chunks(int *input, int *result) {
   for (int i = 0; i < 8; i++) {
     // Compute on this chunk, and copy the next one meanwhile
     add<<<4, 32, 0, compute>>>(total, current);
+    check(cudaGetLastError());
     if (i + 1 < 8) {
       check(cudaMemcpyAsync(next, input + (i + 1) * 128, 128 * sizeof(int),
                             cudaMemcpyHostToDevice, copy));

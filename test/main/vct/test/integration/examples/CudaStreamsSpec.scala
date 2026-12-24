@@ -122,14 +122,23 @@ int main() {
   assert(false);
 """)
 
-  // Without the assumptions, the check of the synchronisation is enough: it
-  // returns the errors of the earlier work
+  // Without the assumptions, a program must check the launch, and the
+  // synchronisation, which returns the errors of the earlier copies
   vercors should verify using silicon in "Work on one stream, where calls may fail" cuda failingProgram("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
   inc<<<4, 32, 0, s>>>(a, b);
+  check(cudaGetLastError());
   cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
   check(cudaStreamSynchronize(s));
   //@ assert g[7] == 8;
   h[0] = 1;
+""")
+
+  // Only cudaGetLastError reports that a launch has failed
+  vercors should fail withCode "assertFailed:false" using silicon in "A launch that may have failed" cuda failingProgram("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  check(cudaStreamSynchronize(s));
+  //@ assert g[7] == 8;
 """)
 
   vercors should fail withCode "assignFieldFailed" using silicon in "Synchronisation that may have failed" cuda failingProgram("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);

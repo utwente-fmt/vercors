@@ -161,12 +161,12 @@ cudaError_t cudaHostGetDevicePointer(void** pDevice, void* pHost, unsigned int f
 // unchanged.
 cudaError_t cudaMemcpy(void* dst, void* src, size_t count, int kind);
 
-// Kernel launches are synchronous in VerCors, but a launch may fail: then the
-// kernel does not run, and it leaves an error behind. cudaGetLastError
-// returns that error and resets it; cudaPeekAtLastError and
-// cudaDeviceSynchronize return it; cudaMemcpy and cudaMemset fail with it. So
-// after the error is checked (e.g. checkCudaErrors(cudaDeviceSynchronize()) or
-// getLastCudaError), the kernels launched before have run.
+// A launch may fail, e.g. because the GPU cannot run that many threads: then the
+// kernel does not run, and it leaves an error behind. Only cudaGetLastError
+// (which also resets the error) and cudaPeekAtLastError report that error. In
+// particular, cudaDeviceSynchronize and cudaMemcpy still return cudaSuccess. So
+// a program must call cudaGetLastError after a launch (as getLastCudaError
+// does), or assume that launches succeed.
 cudaError_t cudaDeviceSynchronize();
 
 cudaError_t cudaGetLastError();
