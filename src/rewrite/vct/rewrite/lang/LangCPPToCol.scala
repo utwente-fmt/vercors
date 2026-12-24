@@ -1848,7 +1848,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             inv.ref.get.asInstanceOf[RefCPPGlobalDeclaration[Pre]],
             inv,
           ),
-          StreamSynchronize[Post](rw.dispatch(stream), giveBack = false),
+          StreamSynchronize[Post](
+            rw.dispatch(stream),
+            giveBack = false,
+            Nil,
+            more = true,
+          ),
         )
       // Recording an event moves all that the stream holds to the view of the
       // event; what an earlier record left there goes back to its stream.
@@ -1865,8 +1870,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             cudaUseStream(inv, s, inv.blame).toSeq ++ Seq(
               cudaUseEvent(inv, e),
               cudaTransferEvent(inv, event, eventStream(inv, e)),
-              if (workMayPrecede(inv))
-                StreamTransfer[Post](s, eventView(inv, e))
+              if (workMayPrecede(inv) && !isFinalEvent(event))
+                transfer(inv, s, eventView(inv, e))
               else
                 Block[Post](Nil),
               Eval(cudaGhostCall(
@@ -1878,6 +1883,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             )
           ),
         )
+      // In specifications: what holds the permissions of a final event is its
+      // stream
+      case (CPPLocal("cuda_event", Seq()), Seq(event))
+          if currentHostFunction.nonEmpty && isFinalEvent(event) =>
+        return eventStream(inv, rw.dispatch(event))
       case (CPPLocal("cudaEventSynchronize", Seq()), Seq(event))
           if cudaUsesStreams =>
         val e = rw.dispatch(event)
@@ -1943,8 +1953,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           Block(
             (cudaVisibleStreams(inv) ++
               cudaVisibleEvents(inv, eventMayHold(inv, _))
-                .map(eventView(inv, _)))
-              .map(s => StreamSynchronize[Post](s, giveBack = true))
+                .map(eventView(inv, _))).map(s => giveBack(inv, s))
           ),
           cudaErrorVar.top.get,
         )
@@ -4116,18 +4125,22 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   ): Seq[Expr[Post]] =
     cudaVisibleEvents(inv, eventMayHold(inv, _)).map(recordedBy(inv, _, stream))
 
-  /** Whether a node that satisfies `is` may be executed before inv: earlier in
-    * the code of the function, or in a loop around inv. Calls of functions that
-    * are specified with streams count too, and so does a contract that is.
+  private def mentionsStreams(contract: ApplicableContract[Pre]): Boolean =
+    contract.exists {
+      case _: StreamView[Pre] => true
+      case CPPInvocation(CPPLocal("cuda_event_stream", _), _, _, _) => true
+    }
+
+  /** Whether a node that satisfies `is` may be executed before inv (or after
+    * it): earlier (later) in the code of the function, or in a loop around inv.
+    * Calls of functions that are specified with streams count too. Statements
+    * before the last one that satisfies `clears`, in the same block, do not.
     */
-  private def mayPrecede(
-      inv: Node[Pre]
+  private def mayExecute(
+      inv: Node[Pre],
+      after: Boolean,
+      clears: Node[Pre] => Boolean = _ => false,
   )(is: PartialFunction[Node[Pre], Boolean]): Boolean = {
-    def mentionsStreams(contract: ApplicableContract[Pre]): Boolean =
-      contract.exists {
-        case _: StreamView[Pre] => true
-        case CPPInvocation(CPPLocal("cuda_event_stream", _), _, _, _) => true
-      }
     def occurs(n: Node[Pre]): Boolean =
       n.exists {
         case n if is.applyOrElse(n, (_: Node[Pre]) => false) => true
@@ -4143,32 +4156,34 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           }
       }
     // Some(b) when inv is in n
-    def before(n: Node[Pre]): Option[Boolean] =
+    def search(n: Node[Pre]): Option[Boolean] =
       if (n eq inv)
         Some(false)
       else {
-        var earlier = Seq[Node[Pre]]()
-        n.subnodes.foreach { sub =>
-          before(sub) match {
+        var others = Seq[Node[Pre]]()
+        val subs =
+          if (after)
+            n.subnodes.reverse
+          else
+            n.subnodes
+        subs.foreach { sub =>
+          search(sub) match {
             case Some(b) =>
               return Some(
-                b || earlier.exists(occurs) ||
+                b || others.exists(occurs) ||
                   (n.isInstanceOf[Loop[Pre]] && occurs(n))
               )
-            case None => earlier :+= sub
+            case None if clears(sub) => others = Nil
+            case None => others :+= sub
           }
         }
         None
       }
-    val func = currentHostFunction.top
-    mentionsStreams(func.contract) || before(func.body).getOrElse(true)
+    search(currentHostFunction.top.body).getOrElse(true)
   }
 
-  /** Whether streams may hold anything at inv. If not, no permissions have to
-    * be moved, which the backend would otherwise have to find out.
-    */
-  private def workMayPrecede(inv: Node[Pre]): Boolean =
-    mayPrecede(inv) {
+  private def isStreamWork(n: Node[Pre]): Boolean =
+    n match {
       case _: CPPCudaKernelLaunch[Pre] => true
       case CPPInvocation(CPPLocal(name, _), _, _, _) =>
         Set(
@@ -4177,48 +4192,102 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           "cudaMemset",
           "cudaStreamWaitEvent",
         ).contains(name)
+      case _ => false
     }
 
-  /** Whether an event may hold anything at inv: it is recorded before, when its
-    * stream may hold something.
+  /** Whether streams may hold anything at inv. If not, no permissions have to
+    * be moved, which the backend would otherwise have to find out.
     */
-  private def eventMayHold(inv: Node[Pre], event: Expr[Pre]): Boolean = {
-    def same(other: Expr[Pre]): Boolean =
-      (stripCasts(event), stripCasts(other)) match {
-        case (a: CPPLocal[Pre], b: CPPLocal[Pre]) => a.ref == b.ref
-        case _ => true
+  private def workMayPrecede(inv: Node[Pre]): Boolean = {
+    // A statement that always synchronises with the device
+    def synchronises(n: Node[Pre]): Boolean =
+      n.exists {
+        case CPPInvocation(CPPLocal("cudaDeviceSynchronize", _), _, _, _) =>
+          true
+      } && !n.exists {
+        case _: Branch[Pre] | _: Loop[Pre] | _: Switch[Pre] | _: Select[Pre] |
+            _: And[Pre] | _: Or[Pre] | _: AmbiguousOr[Pre] =>
+          true
+        case n if isStreamWork(n) => true
       }
-    // The value of an event variable may be copied to another
-    val copied =
-      currentHostFunction.top.body.exists {
-        case PreAssignExpression(l: CPPLocal[Pre], _) => same(l)
-        case Assign(l: CPPLocal[Pre], _) => same(l)
-        case CPPInit(_, Some(l: CPPLocal[Pre])) => same(l)
-      } ||
-        (stripCasts(event) match {
-          case l: CPPLocal[Pre] =>
-            l.ref.exists {
-              case RefCPPLocalDeclaration(decl, idx) =>
-                decl.decl.inits(idx).init.isDefined
-              case _ => true
-            }
-          case _ => true
-        })
-    mayPrecede(inv) {
-      case r @ CPPInvocation(CPPLocal("cudaEventRecord", _), e +: _, _, _) =>
-        (copied || same(e)) && workMayPrecede(r)
+    mentionsStreams(currentHostFunction.top.contract) ||
+    mayExecute(inv, after = false, synchronises) {
+      case n if isStreamWork(n) => true
     }
   }
+
+  private def sameLocal(a: Expr[Pre], b: Expr[Pre]): Boolean =
+    (stripCasts(a), stripCasts(b)) match {
+      case (a: CPPLocal[Pre], b: CPPLocal[Pre]) => a.ref == b.ref
+      case _ => false
+    }
+
+  /** Whether event is a local that is only used as an event: created, recorded,
+    * waited for and destroyed. So no other expression has the same event.
+    */
+  private def isLocalEvent(event: Expr[Pre]): Boolean = {
+    val body = currentHostFunction.top.body
+    def uses(n: Node[Pre]): Int =
+      n.collect { case l: CPPLocal[Pre] if sameLocal(l, event) => () }.size
+    (stripCasts(event) match {
+      case CPPLocal(_, _) =>
+        stripCasts(event).asInstanceOf[CPPLocal[Pre]].ref.exists {
+          case RefCPPLocalDeclaration(decl, idx) =>
+            decl.decl.inits(idx).init.isEmpty
+          case _ => false
+        }
+      case _ => false
+    }) && uses(body) == body.collect {
+      case CPPInvocation(CPPLocal(name, _), args, _, _)
+          if name.startsWith("cudaEvent") || name == "cudaStreamWaitEvent" ||
+            name == "cuda_event" || name == "cuda_event_stream" =>
+        args.map(a =>
+          stripCasts(a) match {
+            case AddrOf(l) if sameLocal(l, event) => 1
+            case l if sameLocal(l, event) => 1
+            case _ => 0
+          }
+        ).sum
+      case Perm(AmbiguousLocation(l), _) if sameLocal(l, event) => 1
+    }.sum
+  }
+
+  private def isRecordOf(n: Node[Pre], event: Expr[Pre]): Boolean =
+    n match {
+      case CPPInvocation(CPPLocal("cudaEventRecord", _), e +: _, _, _) =>
+        !isLocalEvent(event) || !isLocalEvent(e) || sameLocal(e, event)
+      case _ => false
+    }
+
+  /** An event that is recorded after all work of this function. Then nothing
+    * has to move when it is recorded: waiting for the event is waiting for its
+    * stream.
+    */
+  private def isFinalEvent(event: Expr[Pre]): Boolean =
+    isLocalEvent(event) && currentHostFunction.top.body.collect {
+      case n if isRecordOf(n, event) => n
+    }.forall(r =>
+      !mayExecute(r, after = true) { case n if isStreamWork(n) => true }
+    )
+
+  /** Whether the view of an event may hold anything at inv: it is recorded
+    * before, when its stream may hold something.
+    */
+  private def eventMayHold(inv: Node[Pre], event: Expr[Pre]): Boolean =
+    !isFinalEvent(event) &&
+      (mentionsStreams(currentHostFunction.top.contract) ||
+        mayExecute(inv, after = false) {
+          case r if isRecordOf(r, event) => workMayPrecede(r)
+        })
 
   /** The work before an event is done, for the host. */
   private def cudaSynchronizeEvent(inv: CPPInvocation[Pre], event: Expr[Pre])(
       implicit o: Origin
   ): Statement[Post] =
-    if (eventMayHold(inv, event))
-      StreamSynchronize[Post](
-        eventView(inv, rw.dispatch(event)),
-        giveBack = true,
-      )
+    if (isFinalEvent(event))
+      giveBack(inv, eventStream(inv, rw.dispatch(event)))
+    else if (eventMayHold(inv, event))
+      giveBack(inv, eventView(inv, rw.dispatch(event)))
     else
       Block(Nil)
 
@@ -4231,18 +4300,106 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       stream: Expr[Post],
   )(implicit o: Origin): Statement[Post] =
     if (eventMayHold(inv, event))
-      StreamTransfer[Post](eventView(inv, rw.dispatch(event)), stream)
+      transfer(inv, eventView(inv, rw.dispatch(event)), stream)
     else
       Block(Nil)
+
+  private def giveBack(inv: Node[Pre], stream: Expr[Post])(
+      implicit o: Origin
+  ): Statement[Post] = {
+    val (pointers, more) = streamPointers(inv)
+    StreamSynchronize[Post](stream, giveBack = true, pointers, more)
+  }
+
+  private def transfer(inv: Node[Pre], from: Expr[Post], to: Expr[Post])(
+      implicit o: Origin
+  ): Statement[Post] = {
+    val (pointers, more) = streamPointers(inv)
+    StreamTransfer[Post](from, to, pointers, more)
+  }
+
+  /** The pointers to memory that streams may hold at inv, and whether there may
+    * be more such memory. The pointers are the locals and parameters that are
+    * given to a stream (or to a function that is specified with streams), or
+    * are said to be held by a stream. When such a local gets another value, or
+    * is not in scope at inv, there may be more. (So this is only a matter of
+    * what can be verified: a synchronisation without a pointer that is needed
+    * does not give back its permissions.)
+    */
+  private def streamPointers(
+      inv: Node[Pre]
+  )(implicit o: Origin): (Seq[Expr[Post]], Boolean) = {
+    val func = currentHostFunction.top
+    def isPointer(e: Expr[Pre]): Boolean =
+      CPP.unwrappedType(e.t) match {
+        case _: TPointer[Pre] | _: TNonNullPointer[Pre] | _: CPPTArray[Pre] =>
+          true
+        case _ => false
+      }
+    // None: not (an offset from) a local
+    def base(e: Expr[Pre]): Option[CPPLocal[Pre]] =
+      stripCasts(e) match {
+        case l: CPPLocal[Pre] => Some(l)
+        case AmbiguousPlus(a, b) =>
+          base(
+            if (isPointer(a))
+              a
+            else
+              b
+          )
+        case AmbiguousMinus(a, _) => base(a)
+        case AddrOf(AmbiguousSubscript(a, _)) => base(a)
+        case _ => None
+      }
+    val uses: PartialFunction[Node[Pre], Seq[Expr[Pre]]] = {
+      case launch: CPPCudaKernelLaunch[Pre] => launch.args.filter(isPointer)
+      case CPPInvocation(
+            CPPLocal("cudaMemcpyAsync", _),
+            Seq(dst, src, _*),
+            _,
+            _,
+          ) =>
+        Seq(dst, src)
+      case CPPInvocation(
+            CPPLocal("cudaMemsetAsync" | "cudaMemset", _),
+            Seq(p, _*),
+            _,
+            _,
+          ) =>
+        Seq(p)
+      case StreamView(_, p) => Seq(p)
+      case call: CPPInvocation[Pre] if call.ref.exists {
+            case RefCPPFunctionDefinition(f) => mentionsStreams(f.contract)
+            case _ => false
+          } =>
+        call.args.filter(isPointer)
+    }
+    val given = (func.contract.collect(uses) ++ func.body.collect(uses)).flatten
+    val bases = given.map(base)
+    val locals =
+      bases.flatten.foldLeft(Seq[CPPLocal[Pre]]())((ls, l) =>
+        if (ls.exists(sameLocal(_, l)))
+          ls
+        else
+          ls :+ l
+      )
+    val assigned = func.body.exists {
+      case PreAssignExpression(l, _) => locals.exists(sameLocal(_, l))
+      case PostAssignExpression(l, _) => locals.exists(sameLocal(_, l))
+      case Assign(l: Expr[Pre], _) => locals.exists(sameLocal(_, l))
+    }
+    val visible =
+      cudaVisible(inv, Null[Post]()) {
+        case l: CPPLocal[Pre] if locals.exists(_ eq l) => Seq(l)
+      }
+    (visible, assigned || bases.exists(_.isEmpty) || visible.size < locals.size)
+  }
 
   /** The host waits for a stream: also for the events that it recorded. */
   private def cudaSynchronize(inv: Node[Pre], stream: Expr[Post])(
       implicit o: Origin
   ): Statement[Post] =
-    Block(
-      (stream +: cudaRecordedViews(inv, stream))
-        .map(StreamSynchronize[Post](_, giveBack = true))
-    )
+    Block((stream +: cudaRecordedViews(inv, stream)).map(giveBack(inv, _)))
 
   /** Work of a stream, or synchronous work without a stream. */
   private def cudaOnStream(
@@ -4465,8 +4622,25 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
     // A local whose address is taken is on the heap; in a loop, the invariant
     // may not have the permission to read it
+    // (cudaMalloc(&p, ...) and the like assign p, see cudaMalloc)
+    val allocations = func.body.collect {
+      case CPPInvocation(
+            CPPLocal(
+              "cudaMalloc" | "cudaMallocHost" |
+              "cudaHostAlloc" | "cudaHostGetDevicePointer",
+              _,
+            ),
+            p +: _,
+            _,
+            _,
+          ) =>
+        stripCasts(p)
+    }
     val addressed =
-      func.body.collect { case AddrOf(l: CPPLocal[Pre]) => l.ref }.flatten.toSet
+      func.body.collect {
+        case a @ AddrOf(l: CPPLocal[Pre]) if !allocations.exists(_ eq a) =>
+          l.ref
+      }.flatten.toSet
     def read(ref: CPPNameTarget[Pre], l: CPPLocal[Pre]): Expr[Post] = {
       val e = rw.dispatch(l)
       if (addressed.contains(ref))

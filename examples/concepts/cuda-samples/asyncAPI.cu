@@ -159,6 +159,9 @@ int main(int argc, char *argv[])
     unsigned long int counter = 0;
 
     /*@
+      // the locals whose address is taken (so they are on the heap)
+      loop_invariant Perm(start, write) ** Perm(stop, write) ** Perm(timer, write);
+      loop_invariant Perm(gpu_time, write);
       loop_invariant a != NULL && \pointer_length(a) == N();
       // the event stop holds the permissions: the work before it uses a and d_a
       loop_invariant Perm(cuda_event_stream(start)[0], write);
@@ -166,9 +169,6 @@ int main(int argc, char *argv[])
       loop_invariant (\forall* int i; 0 <= i && i < N(); Perm({:\stream_view(cuda_event(stop), a)[i]:}, write));
       loop_invariant d_a != NULL && \pointer_length(d_a) == N();
       loop_invariant (\forall* int i; 0 <= i && i < N(); Perm({:\stream_view(cuda_event(stop), d_a)[i]:}, write));
-      // the locals whose address is taken (so they are on the heap)
-      loop_invariant Perm(start, write) ** Perm(stop, write) ** Perm(timer, write);
-      loop_invariant Perm(gpu_time, write);
     @*/
     while (cudaEventQuery(stop) == cudaErrorNotReady) {
         counter++;

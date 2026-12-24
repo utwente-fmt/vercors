@@ -3296,20 +3296,33 @@ final case class StreamInvocation[G](
 /** Waits until all work that was given to a GPU stream is done. The host gets
   * the permissions that the stream holds, or, without `giveBack`, they are lost
   * (when the host cannot wait for the stream any more).
+  *
+  * `pointers` point to memory that the stream may have permission to. That is
+  * all of it, unless `more` is set. (It is easier for the backend to move the
+  * permissions to known blocks than to all of the memory.)
   */
-final case class StreamSynchronize[G](stream: Expr[G], giveBack: Boolean)(
-    implicit val o: Origin
-) extends NormallyCompletingStatement[G]
+final case class StreamSynchronize[G](
+    stream: Expr[G],
+    giveBack: Boolean,
+    pointers: Seq[Expr[G]],
+    more: Boolean,
+)(implicit val o: Origin)
+    extends NormallyCompletingStatement[G]
     with PurelySequentialStatement[G]
     with StreamSynchronizeImpl[G]
 
 /** Moves all permissions from the view of one stream (or event) to that of
   * another. This is only sound when the later work of `to` waits for the work
-  * that was given to `from` until now.
+  * that was given to `from` until now. See [[StreamSynchronize]] for `pointers`
+  * and `more`.
   */
-final case class StreamTransfer[G](from: Expr[G], to: Expr[G])(
-    implicit val o: Origin
-) extends NormallyCompletingStatement[G]
+final case class StreamTransfer[G](
+    from: Expr[G],
+    to: Expr[G],
+    pointers: Seq[Expr[G]],
+    more: Boolean,
+)(implicit val o: Origin)
+    extends NormallyCompletingStatement[G]
     with PurelySequentialStatement[G]
     with StreamTransferImpl[G]
 

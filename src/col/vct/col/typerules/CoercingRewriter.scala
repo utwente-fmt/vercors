@@ -5164,9 +5164,15 @@ abstract class CoercingRewriter[Pre <: Generation]()
         GpgpuAtomic(impl, before, after)(a.blame)
       case b @ GpgpuBarrier(requires, ensures, specifier) =>
         GpgpuBarrier(res(requires), res(ensures), specifier)(b.blame)
-      case StreamSynchronize(stream, giveBack) =>
-        StreamSynchronize(int(stream), giveBack)
-      case StreamTransfer(from, to) => StreamTransfer(int(from), int(to))
+      case StreamSynchronize(stream, giveBack, pointers, more) =>
+        StreamSynchronize(
+          int(stream),
+          giveBack,
+          pointers.map(pointer(_)._1),
+          more,
+        )
+      case StreamTransfer(from, to, pointers, more) =>
+        StreamTransfer(int(from), int(to), pointers.map(pointer(_)._1), more)
       case Havoc(loc) => Havoc(loc)
       case IndetBranch(branches) => IndetBranch(branches)
       case Inhale(assn) => Inhale(res(assn))
