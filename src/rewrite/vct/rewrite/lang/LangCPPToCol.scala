@@ -3876,15 +3876,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     if (!sameType(element, srcElement))
       throw CudaUnsupportedRuntimeCall(inv)
     val copy =
-      if (
-        element != withoutUnique(element) ||
-        srcElement != withoutUnique(srcElement)
-      )
+      if (isUnique(element) || isUnique(srcElement))
         ProcedureInvocation[Post](
-          uniqueMemcpy(
-            rw.dispatch(CPP.unwrappedType(dstP.t)),
-            rw.dispatch(CPP.unwrappedType(srcP.t)),
-          ).ref,
+          uniqueMemcpy(pointerParameter(element), pointerParameter(srcElement))
+            .ref,
           Seq(rw.dispatch(dstP), rw.dispatch(srcP), n),
           Nil,
           Nil,
@@ -4047,8 +4042,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                           WritePerm(),
                         ),
                     )(panic)
-                  case _ =>
-                    Perm[Post](AmbiguousLocation(AddrOf(v.get)), WritePerm())
+                  case _ => Perm[Post](AmbiguousLocation(v.get), WritePerm())
                 }
               Seq(
                 declaration,
@@ -4193,7 +4187,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case CIntegerValue(v, _) => v == 0
         case _ => false
       }
-    val ptrT = rw.dispatch(CPP.unwrappedType(p.t))
+    val ptrT = pointerParameter(element)
     val proc = memsets.getOrElseUpdate(
       (ptrT, zero), {
         val dst = new Variable[Post](ptrT)(o.where(name = "p"))
@@ -4742,6 +4736,19 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     CPP.unwrappedType(t) match {
       case TUnique(inner, _) => withoutUnique(inner)
       case other => other
+    }
+
+  private def isUnique(t: Type[Pre]): Boolean =
+    CPP.unwrappedType(t).isInstanceOf[TUnique[Pre]]
+
+  /** The type of a parameter for pointers to `element`. (The type of `&x` for a
+    * local x has the specifiers of x as element type.)
+    */
+  private def pointerParameter(element: Type[Pre]): Type[Post] =
+    CPP.unwrappedType(element) match {
+      case TUnique(inner, id) =>
+        TPointer(TUnique(rw.dispatch(CPP.unwrappedType(inner)), id), None)
+      case other => TPointer(rw.dispatch(other), None)
     }
 
   private def sameType(a: Type[Pre], b: Type[Pre]): Boolean =
