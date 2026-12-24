@@ -45,6 +45,15 @@ case object LangCPPToCol {
       }
   }
 
+  private case class StreamLocalBlame(
+      call: Expr[_],
+      local: CPPLocalDeclaration[_],
+      callBlame: Blame[FrontendInvocationError],
+  ) extends Blame[AssertFailed] {
+    override def blame(error: AssertFailed): Unit =
+      callBlame.blame(StreamUsesLocal(call, local))
+  }
+
   private case class CudaSharedMemSizeBlame(
       launch: CPPCudaKernelLaunch[_],
       elementType: Type[_],
@@ -3948,6 +3957,111 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             Eval(StreamInvocation[Post](s, work))
         )
     }
+
+  private def declarationIn(
+      s: Statement[Pre]
+  ): Option[CPPLocalDeclaration[Pre]] =
+    s match {
+      case CPPDeclarationStatement(decl) => Some(decl)
+      case Block(Seq(inner)) => declarationIn(inner)
+      case _ => None
+    }
+
+  /** The locals declared in block that may be given to a stream: arrays and
+    * locals whose address is taken, that are an argument of work for a stream
+    * or of a function of this program. With each, that call.
+    */
+  def streamLocals(block: Block[Pre]): Seq[
+    (CPPLocalDeclaration[Pre], Expr[Pre], Blame[FrontendInvocationError])
+  ] =
+    if (!cudaUsesStreams || currentHostFunction.isEmpty)
+      Nil
+    else
+      block.statements.flatMap(declarationIn).flatMap { decl =>
+        val ref: CPPNameTarget[Pre] = RefCPPLocalDeclaration(decl, 0)
+        val isArray = decl.decl.specs.exists {
+          case CPPSpecificationType(_: CPPTArray[Pre]) => true
+          case _ => false
+        }
+        def pointsTo(e: Expr[Pre]): Boolean =
+          stripCasts(e) match {
+            case l: CPPLocal[Pre] => isArray && l.ref.contains(ref)
+            case AddrOf(l: CPPLocal[Pre]) => l.ref.contains(ref)
+            case AddrOf(AmbiguousSubscript(p, _)) => pointsTo(p)
+            case AmbiguousPlus(a, b) => pointsTo(a) || pointsTo(b)
+            case AmbiguousMinus(a, _) => pointsTo(a)
+            case _ => false
+          }
+        block.collectFirst {
+          case inv @ CPPInvocation(
+                CPPLocal("cudaMemcpyAsync" | "cudaMemsetAsync", _),
+                args,
+                _,
+                _,
+              ) if args.exists(pointsTo) =>
+            (decl, inv, inv.blame)
+          case inv: CPPInvocation[Pre]
+              if inv.ref
+                .exists(_.isInstanceOf[RefCPPFunctionDefinition[Pre]]) &&
+                inv.args.exists(pointsTo) =>
+            (decl, inv, inv.blame)
+          case launch: CPPCudaKernelLaunch[Pre]
+              if launch.args.exists(pointsTo) =>
+            (decl, launch, launch.blame)
+        }
+      }
+
+  /** A local that is given to a stream must be back when it goes out of scope,
+    * also through a return: the host must have all permission to it at the end
+    * of the block.
+    */
+  def blockWithStreamLocals(block: Block[Pre]): Statement[Post] = {
+    val locals = streamLocals(block)
+    def rewrite(stats: Seq[Statement[Pre]]): Seq[Statement[Post]] =
+      stats match {
+        case Nil => Nil
+        case stat +: rest =>
+          val here = declarationIn(stat).flatMap(d => locals.find(_._1 eq d))
+          here match {
+            case None => rw.dispatch(stat) +: rewrite(rest)
+            case Some((decl, call, callBlame)) =>
+              implicit val o: Origin = LangCPPToCol.cudaRuntimeBranch(decl.o)
+              val declaration = rw.dispatch(stat)
+              val v = cppNameSuccessor(RefCPPLocalDeclaration(decl, 0))
+              val panic = PanicBlame("The local is allocated.")
+              val perm: Expr[Post] =
+                v.t match {
+                  case _: PointerType[Post] if decl.decl.specs.exists {
+                        case CPPSpecificationType(_: CPPTArray[Pre]) => true
+                        case _ => false
+                      } =>
+                    val i = new Variable[Post](TInt())(o.where(name = "i"))
+                    def at = AmbiguousSubscript[Post](v.get, i.get)(panic)
+                    Starall[Post](
+                      Seq(i),
+                      Nil,
+                      (const[Post](0) <= i.get &&
+                        i.get < PointerLength[Post](v.get)(panic)) ==>
+                        Perm[Post](
+                          AmbiguousLocation(InlinePattern[Post](at)),
+                          WritePerm(),
+                        ),
+                    )(panic)
+                  case _ =>
+                    Perm[Post](AmbiguousLocation(AddrOf(v.get)), WritePerm())
+                }
+              Seq(
+                declaration,
+                TryCatchFinally[Post](
+                  Block(rewrite(rest)),
+                  Assert[Post](perm)(StreamLocalBlame(call, decl, callBlame)),
+                  Nil,
+                ),
+              )
+          }
+      }
+    Block(rewrite(block.statements))(block.o)
+  }
 
   /** The streams that cudaDeviceSynchronize (inv) is known to synchronise with:
     * the default stream, and those in the parameters and locals that are in

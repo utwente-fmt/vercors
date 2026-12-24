@@ -336,6 +336,19 @@ case object FailLeft extends AccountedDirection
 case object FailRight extends AccountedDirection
 
 sealed trait FrontendInvocationError extends VerificationFailure
+case class StreamUsesLocal(node: Node[_], local: Node[_])
+    extends FrontendInvocationError {
+  override def code: String = "streamUsesLocal"
+  override def position: String = node.o.shortPositionText
+  override def originsWithMessages: Seq[(Origin, String)] =
+    Seq(
+      local.o -> "This local goes out of scope at the end of its block, ...",
+      node.o ->
+        "... but a stream may still use it then, since it was given to the stream here. Synchronise with the stream before the end of the block.",
+    )
+  override def inlineDesc: String =
+    s"A stream may still use `${local.o.inlineContextText}` when it goes out of scope, since it is given to a stream at `${node.o.inlineContextText}`."
+}
 sealed trait InstanceInvocationFailure extends FrontendInvocationError
 case class InstanceNull(node: InvokingNode[_])
     extends InstanceInvocationFailure with NodeVerificationFailure {

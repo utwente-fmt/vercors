@@ -328,18 +328,6 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
     val pointerT = TAxiomatic[Post](pointerAdt.ref, Nil)
     val s = new Variable[Post](TInt())(o.where(name = "stream"))
     val p = new Variable[Post](pointerT)(o.where(name = "p"))
-    val panic = PanicBlame("The index is in the block.")
-    def offset(x: Expr[Post]): Expr[Post] =
-      adtFunctionInvocation(pointerOffset.ref, args = Seq(x))
-    def length(x: Expr[Post]): Expr[Post] =
-      adtFunctionInvocation(
-        blockLength.ref,
-        args = Seq(adtFunctionInvocation(pointerBlock.ref, args = Seq(x))),
-      )
-    def add(x: Expr[Post], i: Expr[Post]): Expr[Post] =
-      functionInvocation(panic, pointerAdd.ref, Seq(x, i))
-    def deref(x: Expr[Post]): Expr[Post] =
-      functionInvocation(panic, pointerDeref.ref, Seq(x))
     globalDeclarations.declare(withResult((result: Result[Post]) => {
       val i = new Variable[Post](TInt())(o.where(name = "i"))
       function[Post](
@@ -348,20 +336,84 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
         returnType = pointerT,
         args = Seq(s, p),
         ensures = UnitAccountedPredicate(
-          (offset(result) === offset(p.get)) &&
-            (length(result) === length(p.get)) && Forall[Post](
+          (offsetOf(result) === offsetOf(p.get)) &&
+            (blockLengthOf(result) === blockLengthOf(p.get)) && Forall[Post](
               Seq(i),
               Seq(Seq(add(p.get, i.get)), Seq(add(result, i.get))),
-              ((const[Post](0) <= offset(p.get) + i.get) &&
-                (offset(p.get) + i.get < length(p.get))) ==>
-                (deref(add(result, i.get)) === adtFunctionInvocation[Post](
-                  refView.ref,
-                  args = Seq(s.get, deref(add(p.get, i.get))),
-                )),
+              elementView(s.get, p.get, i.get, result),
             )
         ),
       )
     }))
+  }
+
+  private def offsetOf(p: Expr[Post])(implicit o: Origin): Expr[Post] =
+    adtFunctionInvocation(pointerOffset.ref, args = Seq(p))
+
+  private def blockLengthOf(p: Expr[Post])(implicit o: Origin): Expr[Post] =
+    adtFunctionInvocation(
+      blockLength.ref,
+      args = Seq(adtFunctionInvocation(pointerBlock.ref, args = Seq(p))),
+    )
+
+  private def add(p: Expr[Post], i: Expr[Post])(
+      implicit o: Origin
+  ): Expr[Post] =
+    functionInvocation(
+      PanicBlame("The index is in the block."),
+      pointerAdd.ref,
+      Seq(p, i),
+    )
+
+  private def derefOf(p: Expr[Post])(implicit o: Origin): Expr[Post] =
+    functionInvocation(
+      PanicBlame("ptr_deref requires nothing."),
+      pointerDeref.ref,
+      Seq(p),
+    )
+
+  /** Element i of view (which is `ptr_view(s, p)`) is the view of element i of
+    * p.
+    */
+  private def elementView(
+      s: Expr[Post],
+      p: Expr[Post],
+      i: Expr[Post],
+      view: Expr[Post],
+  )(implicit o: Origin): Expr[Post] =
+    ((const[Post](0) <= offsetOf(p) + i) &&
+      (offsetOf(p) + i < blockLengthOf(p))) ==>
+      (derefOf(add(view, i)) === adtFunctionInvocation[Post](
+        refView.ref,
+        args = Seq(s, derefOf(add(p, i))),
+      ))
+
+  /** The postcondition of ptr_view, for all pointers: when a permission in the
+    * view of s is only known from a quantifier (such as a loop invariant), the
+    * backend has no `ptr_view(s, p)` to instantiate it with. This gives one for
+    * every element whose view is asked for.
+    */
+  private def viewLemma(s: Expr[Post])(implicit o: Origin): Statement[Post] = {
+    val p =
+      new Variable[Post](TAxiomatic(pointerAdt.ref, Nil))(o.where(name = "p"))
+    val i = new Variable[Post](TInt())(o.where(name = "i"))
+    Inhale(Forall[Post](
+      Seq(p, i),
+      Seq(Seq(adtFunctionInvocation[Post](
+        refView.ref,
+        args = Seq(s, derefOf(add(p.get, i.get))),
+      ))),
+      elementView(
+        s,
+        p.get,
+        i.get,
+        functionInvocation(
+          PanicBlame("ptr_view requires nothing."),
+          pointerView.ref,
+          Seq(s, p.get),
+        ),
+      ),
+    ))
   }
 
   /** All pairs of a type of element and a `unique` of the views of streams in
@@ -389,54 +441,56 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
       val panic = PanicBlame("The stream holds the permission.")
       Scope(
         Seq(s),
-        Block(assignLocal(s.get, dispatch(stream)) +: views.flatMap {
-          case (element, unique) =>
-            val newT = dispatch(element)
-            def field(u: Option[BigInt]): Ref[Post, SilverField[Post]] =
-              pointerField.getOrElseUpdate(
-                (newT, u),
-                globalDeclarations
-                  .declare(new SilverField(newT)(PointerField(element, u))),
-              ).ref
-            val hostField = field(StreamViews.hostUnique(unique))
-            val viewField = field(Some(unique))
-            def view(r: Variable[Post]): Expr[Post] =
-              adtFunctionInvocation(refView.ref, args = Seq(s.get, r.get))
-            def held(r: Variable[Post]): Expr[Post] =
-              CurPerm[Post](SilverFieldLocation(view(r), viewField))
-            def ref() = new Variable[Post](TRef())(o.where(name = "r"))
-            val r1 = ref()
-            val r2 = ref()
-            val r3 = ref()
-            val back = Seq[Statement[Post]](
-              Inhale(
-                Starall[Post](
-                  Seq(r1),
-                  Seq(Seq(SilverDeref(r1.get, hostField)(panic))),
-                  Perm(SilverFieldLocation(r1.get, hostField), held(r1)),
+        Block(
+          Seq(assignLocal(s.get, dispatch(stream)), viewLemma(s.get)) ++
+            views.flatMap { case (element, unique) =>
+              val newT = dispatch(element)
+              def field(u: Option[BigInt]): Ref[Post, SilverField[Post]] =
+                pointerField.getOrElseUpdate(
+                  (newT, u),
+                  globalDeclarations
+                    .declare(new SilverField(newT)(PointerField(element, u))),
+                ).ref
+              val hostField = field(StreamViews.hostUnique(unique))
+              val viewField = field(Some(unique))
+              def view(r: Variable[Post]): Expr[Post] =
+                adtFunctionInvocation(refView.ref, args = Seq(s.get, r.get))
+              def held(r: Variable[Post]): Expr[Post] =
+                CurPerm[Post](SilverFieldLocation(view(r), viewField))
+              def ref() = new Variable[Post](TRef())(o.where(name = "r"))
+              val r1 = ref()
+              val r2 = ref()
+              val r3 = ref()
+              val back = Seq[Statement[Post]](
+                Inhale(
+                  Starall[Post](
+                    Seq(r1),
+                    Seq(Seq(SilverDeref(r1.get, hostField)(panic))),
+                    Perm(SilverFieldLocation(r1.get, hostField), held(r1)),
+                  )(panic)
+                ),
+                Inhale(Forall[Post](
+                  Seq(r2),
+                  Seq(Seq(SilverDeref(r2.get, hostField)(panic))),
+                  (held(r2) > NoPerm[Post]()) ==>
+                    (SilverDeref(r2.get, hostField)(panic) ===
+                      SilverDeref(view(r2), viewField)(panic)),
+                )),
+              )
+              val gone =
+                Exhale[Post](
+                  Starall[Post](
+                    Seq(r3),
+                    Seq(Seq(view(r3))),
+                    Perm(SilverFieldLocation(view(r3), viewField), held(r3)),
+                  )(panic)
                 )(panic)
-              ),
-              Inhale(Forall[Post](
-                Seq(r2),
-                Seq(Seq(SilverDeref(r2.get, hostField)(panic))),
-                (held(r2) > NoPerm[Post]()) ==>
-                  (SilverDeref(r2.get, hostField)(panic) ===
-                    SilverDeref(view(r2), viewField)(panic)),
-              )),
-            )
-            val gone =
-              Exhale[Post](
-                Starall[Post](
-                  Seq(r3),
-                  Seq(Seq(view(r3))),
-                  Perm(SilverFieldLocation(view(r3), viewField), held(r3)),
-                )(panic)
-              )(panic)
-            if (giveBack)
-              back :+ gone
-            else
-              Seq(gone)
-        }),
+              if (giveBack)
+                back :+ gone
+              else
+                Seq(gone)
+            }
+        ),
       )
     }
 

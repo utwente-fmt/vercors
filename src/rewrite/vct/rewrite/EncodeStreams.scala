@@ -66,6 +66,27 @@ case object EncodeStreams extends RewriterBuilder {
     override def blame(error: ExhaleFailed): Unit =
       call.blame.blame(PreconditionFailed(Nil, error.failure, call))
   }
+  private case class ReadForStream(call: ProcedureInvocation[_])
+      extends Blame[PointerSubscriptError] {
+    override def blame(error: PointerSubscriptError): Unit =
+      error match {
+        case PointerInsufficientPermission(node) =>
+          call.blame.blame(PreconditionFailed(
+            Nil,
+            InsufficientPermissionToExhale(node.asInstanceOf[Expr[_]]),
+            call,
+          ))
+        case other: PointerNull =>
+          call.blame.blame(
+            PreconditionFailed(Nil, NotWellDefined(other.node, other), call)
+          )
+        case other: PointerBounds =>
+          call.blame.blame(
+            PreconditionFailed(Nil, NotWellDefined(other.node, other), call)
+          )
+        case other => PanicBlame("Unexpected failure").blame(other)
+      }
+  }
 }
 
 case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
@@ -230,15 +251,18 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     }
 
   /** The value at a location, as a trigger. */
-  private def value(loc: Location[Post])(implicit o: Origin): Expr[Post] = {
-    val panic = PanicBlame("The permission is there.")
+  private def value(
+      loc: Location[Post],
+      blame: Blame[PointerSubscriptError] = PanicBlame(
+        "The permission is there."
+      ),
+  )(implicit o: Origin): Expr[Post] =
     pointer(loc) match {
-      case PointerAdd(p, i) => PointerSubscript[Post](p, i)(panic)
-      case AddrOf(sub: PointerSubscript[Post]) => sub
-      case AddrOf(deref: DerefPointer[Post]) => deref
-      case p => DerefPointer[Post](p)(panic)
+      case PointerAdd(p, i) => PointerSubscript[Post](p, i)(blame)
+      case AddrOf(PointerSubscript(p, i)) => PointerSubscript[Post](p, i)(blame)
+      case AddrOf(DerefPointer(p)) => DerefPointer[Post](p)(blame)
+      case p => DerefPointer[Post](p)(blame)
     }
-  }
 
   private def location(
       loc: Location[Post]
@@ -270,6 +294,15 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     else
       refresh(Forall[Post](need.bindings, Nil, guarded))
   }
+
+  private def labelStatement(
+      label: LabelDecl[Post]
+  )(implicit o: Origin): Statement[Post] =
+    Label[Post](
+      label,
+      Block(Nil),
+      LoopInvariant(tt, None)(PanicBlame("There is no loop.")),
+    )
 
   private def refresh(e: Expr[Post]): Expr[Post] =
     Substitute[Post](Map.empty[Expr[Post], Expr[Post]]).dispatch(e)
@@ -304,7 +337,7 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     val blame = GiveToStream(call)
     val panic = PanicBlame("This follows from the condition of the branch.")
     val viewValue = InlinePattern[Post](value(view.loc))
-    val hostValue = value(host.loc)
+    val hostValue = value(host.loc, ReadForStream(call))
     def triggeredLoc(loc: Location[Post]): Location[Post] =
       InLinePatternLocation(location(loc), InlinePattern[Post](value(loc)))
     def cond(c: Expr[Post] => Expr[Post]): Expr[Post] =
@@ -332,11 +365,7 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         Some(before.ref),
       )(PanicBlame("The label is reached."))
     val part = Block[Post](Seq(
-      Label[Post](
-        before,
-        Block(Nil),
-        vct.col.ast.LoopInvariant(tt, None)(PanicBlame("No loop.")),
-      ),
+      labelStatement(before),
       Exhale(all(host, resource = true)(triggered(host, lack)))(blame),
       Inhale(all(view, resource = true)(triggered(view, lack))),
       Inhale(all(view, resource = false)(Implies[Post](
@@ -351,6 +380,24 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
       (cond(none), whole),
       (tt, part),
     ))
+  }
+
+  /** Work that has less than write permission to a location leaves its value as
+    * it was. The host usually knows that because it keeps some permission, but
+    * a stream may give all it has. `before` is a label just before the work.
+    */
+  private def unchanged(view: Need, before: LabelDecl[Post])(
+      origin: Origin
+  ): Statement[Post] = {
+    implicit val o: Origin = LangCPPToCol.cudaRuntimeBranch(origin)
+    def old(e: Expr[Post]): Expr[Post] =
+      Old[Post](e, Some(before.ref))(PanicBlame("The label is reached."))
+    // The value is readable: the need is not empty, as it was required
+    Inhale(all(view, resource = false)(Implies[Post](
+      old(held(view.loc)) < WritePerm[Post]() &&
+        held(view.loc) > NoPerm[Post](),
+      InlinePattern[Post](value(view.loc)) === old(value(view.loc)),
+    )))
   }
 
   private def encode(stream: Expr[Pre], inv: ProcedureInvocation[Pre])(
@@ -410,8 +457,18 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         loc = sub.dispatch(need.loc),
         amount = sub.dispatch(need.amount),
       )
-    val gives = requires.filter(_.t == TResource[Post]()).flatMap(needs(inv, _))
+    val allNeeds = requires.filter(_.t == TResource[Post]())
+      .flatMap(needs(inv, _))
+    val gives = allNeeds
       .map(n => give(substitute(n, toHost), substitute(n, toView), call))
+    val reads = allNeeds.filter(_.amount != WritePerm[Post]())
+      .map(substitute(_, toView))
+    val before = new LabelDecl[Post]()(o.where(name = "before_work"))
+    val label =
+      if (reads.isEmpty)
+        Nil
+      else
+        Seq(labelStatement(before))
 
     ScopedExpr(
       (s +: args) ++ givens,
@@ -420,8 +477,11 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
           case (v, e) => assignLocal(v.get, dispatch(e))
         }) ++ givens.zip(inv.givenMap).map { case (v, (_, e)) =>
           assignLocal(v.get, dispatch(e))
-        } ++ gives),
-        call,
+        } ++ gives ++ label),
+        if (reads.isEmpty)
+          call
+        else
+          Then(call, Block(reads.map(unchanged(_, before)(o)))),
       ),
     )
   }

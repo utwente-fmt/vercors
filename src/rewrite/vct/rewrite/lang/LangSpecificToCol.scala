@@ -330,6 +330,8 @@ case class LangSpecificToCol[Pre <: Generation](
 
       case CDeclarationStatement(decl) => c.rewriteLocal(decl)
       case CPPDeclarationStatement(decl) => cpp.rewriteLocalDecl(decl)
+      case block: Block[Pre] if cpp.streamLocals(block).nonEmpty =>
+        cpp.blockWithStreamLocals(block)
       case scope: CPPLifetimeScope[Pre] => cpp.rewriteLifetimeScope(scope)
       case goto: CGoto[Pre] => c.rewriteGoto(goto)
       case barrier: GpgpuBarrier[Pre] if cpp.inCudaKernel =>
