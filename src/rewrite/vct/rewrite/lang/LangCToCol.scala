@@ -1461,6 +1461,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       yields = inv.yields.map { case (e, Ref(v)) =>
         (rw.dispatch(e), rw.succ(v))
       },
+      stream = None,
     )(inv.blame)
   }
 
@@ -2058,7 +2059,10 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         givenArgs = givenMap.map { case (Ref(v), e) =>
           (rw.succ(v), rw.dispatch(e))
         },
-        yields = yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
+        yields = yields.map { case (e, Ref(v)) =>
+          (rw.dispatch(e), rw.succ(v))
+        },
+        stream = None,
       )(kernel.blame)
     kernel.ref.get match {
       case target: SpecInvocationTarget[_] => ???

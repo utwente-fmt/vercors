@@ -287,6 +287,11 @@ case class DetectDeadCode[Pre <: Generation](doCheck: Boolean = true)
             if branch.o.originContents
               .contains(vct.rewrite.lang.LangCPPToCol.CudaRuntimeLabel) =>
           branch.rewriteDefault()
+        // Nor are the inhales of the model
+        case inhale: Inhale[Pre]
+            if inhale.o.originContents
+              .contains(vct.rewrite.lang.LangCPPToCol.CudaRuntimeLabel) =>
+          inhale.rewriteDefault()
         case branch @ Branch(
               Seq((cond, thenBody), (BooleanValue(true), elseBody))
             ) =>

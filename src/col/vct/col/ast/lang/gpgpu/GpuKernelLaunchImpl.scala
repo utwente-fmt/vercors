@@ -16,7 +16,8 @@ trait GpuKernelLaunchImpl[G] extends GpuKernelLaunchOps[G] {
         (if (sharedSizes.nonEmpty)
            Text(", ") <> Doc.args(sharedSizes)
          else
-           Empty) <> ">>>(" <> Doc.args(args) <> ")" <>
-        DocUtil.givenYields(givenArgs, yields)
+           Empty) <>
+        stream.map(s => Text(", stream = ") <> s).getOrElse(Empty) <> ">>>(" <>
+        Doc.args(args) <> ")" <> DocUtil.givenYields(givenArgs, yields)
     )
 }

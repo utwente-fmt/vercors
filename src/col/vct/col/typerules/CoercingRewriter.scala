@@ -2320,6 +2320,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
             blocks,
             threads,
             sharedMemBytes,
+            stream,
             args,
             givenArgs,
             yields,
@@ -2335,6 +2336,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
           dim(blocks),
           dim(threads),
           sharedMemBytes.map(int),
+          stream.map(int),
           args,
           givenArgs,
           yields,
@@ -2355,6 +2357,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
             sharedSizes,
             givenArgs,
             yields,
+            stream,
           ) =>
         GpuKernelLaunch(
           kernel,
@@ -2366,10 +2369,24 @@ abstract class CoercingRewriter[Pre <: Generation]()
           sharedSizes.map(int),
           coerceGiven(givenArgs, canCDemote = true),
           coerceYields(yields, launch),
+          stream.map(int),
         )(launch.blame)
     }
   }
 
+  override def coerceStreamView(e: StreamView[Pre]): Expr[Pre] = {
+    implicit val o: Origin = e.o
+    e match {
+      case view @ StreamView(stream, p) =>
+        StreamView(int(stream), pointer(p)._1)(view.blame)
+    }
+  }
+  override def coerceStreamInvocation(e: StreamInvocation[Pre]): Expr[Pre] = {
+    implicit val o: Origin = e.o
+    e match {
+      case StreamInvocation(stream, inv) => StreamInvocation(int(stream), inv)
+    }
+  }
   override def coerceLocalThreadId(e: LocalThreadId[Pre]): Expr[Pre] = {
     implicit val o: Origin = e.o
     e match { case LocalThreadId() => LocalThreadId() }
@@ -5144,6 +5161,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
         GpgpuAtomic(impl, before, after)(a.blame)
       case b @ GpgpuBarrier(requires, ensures, specifier) =>
         GpgpuBarrier(res(requires), res(ensures), specifier)(b.blame)
+      case StreamSynchronize(stream, giveBack) =>
+        StreamSynchronize(int(stream), giveBack)
       case Havoc(loc) => Havoc(loc)
       case IndetBranch(branches) => IndetBranch(branches)
       case Inhale(assn) => Inhale(res(assn))

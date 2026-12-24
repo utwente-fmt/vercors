@@ -3266,8 +3266,36 @@ final case class GpuKernelLaunch[G](
     sharedSizes: Seq[Expr[G]],
     givenArgs: Seq[(Ref[G, Variable[G]], Expr[G])],
     yields: Seq[(Expr[G], Ref[G, Variable[G]])],
+    stream: Option[Expr[G]],
 )(val blame: Blame[InvocationFailure])(implicit val o: Origin)
     extends Expr[G] with GpuKernelLaunchImpl[G]
+
+/** The view that a GPU stream has of the memory that `pointer` points to: the
+  * permissions that the stream holds, and the values that the memory has when
+  * all work that was given to the stream is done. See
+  * [[vct.rewrite.EncodeStreams]].
+  */
+final case class StreamView[G](stream: Expr[G], pointer: Expr[G])(
+    val blame: Blame[PointerNull]
+)(implicit val o: Origin)
+    extends Expr[G] with StreamViewImpl[G] with PossibleTrigger[G]
+
+/** Gives the invocation `inv` of a procedure to a GPU stream, which executes it
+  * after all earlier work of the stream, asynchronously from the host.
+  */
+final case class StreamInvocation[G](stream: Expr[G], inv: Expr[G])(
+    implicit val o: Origin
+) extends Expr[G] with StreamInvocationImpl[G]
+
+/** Waits until all work that was given to a GPU stream is done. The host gets
+  * the permissions that the stream holds, or, without `giveBack`, they are lost
+  * (when the host cannot wait for the stream any more).
+  */
+final case class StreamSynchronize[G](stream: Expr[G], giveBack: Boolean)(
+    implicit val o: Origin
+) extends NormallyCompletingStatement[G]
+    with PurelySequentialStatement[G]
+    with StreamSynchronizeImpl[G]
 
 final case class GpuThreadIdx[G](dim: Int, t: Type[G])(implicit val o: Origin)
     extends Expr[G] with GpuThreadIdxImpl[G]
@@ -3624,13 +3652,15 @@ final case class CPPCast[G](expr: Expr[G], castType: Type[G])(
     implicit val o: Origin
 ) extends CPPExpr[G] with CPPCastImpl[G]
 
-/** A CUDA kernel launch `kernel<<<blocks, threads[, sharedMemBytes]>>>(args)`.
+/** A CUDA kernel launch `kernel<<<blocks, threads[, sharedMemBytes[,
+  * stream]]>>>(args)`.
   */
 final case class CPPCudaKernelLaunch[G](
     kernel: Expr[G],
     blocks: Expr[G],
     threads: Expr[G],
     sharedMemBytes: Option[Expr[G]],
+    stream: Option[Expr[G]],
     args: Seq[Expr[G]],
     givenArgs: Seq[(Ref[G, Variable[G]], Expr[G])],
     yields: Seq[(Expr[G], Ref[G, Variable[G]])],

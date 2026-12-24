@@ -1,6 +1,7 @@
 package vct.col.rewrite.adt
 
 import vct.col.ast._
+import vct.col.ast.lang.gpgpu.StreamViews
 import ImportADT.typeText
 import hre.util.ScopedStack
 import vct.col.origin._
@@ -16,7 +17,15 @@ import scala.collection.mutable
 case object ImportPointer extends ImportADTBuilder("pointer") {
   private def PointerField(t: Type[_], uniqueId: Option[BigInt]): Origin =
     Origin(Seq(
-      PreferredName(Seq(typeText(t) + uniqueId.map(_.toString).getOrElse(""))),
+      PreferredName(Seq(
+        typeText(t) +
+          (uniqueId match {
+            case Some(id) if StreamViews.isView(uniqueId) =>
+              StreamViews.hostUnique(id).map(_.toString).getOrElse("") +
+                "_stream"
+            case _ => uniqueId.map(_.toString).getOrElse("")
+          })
+      )),
       LabelContext("pointer field"),
     ))
 
@@ -26,6 +35,10 @@ case object ImportPointer extends ImportADTBuilder("pointer") {
 
   private val AsTypeOrigin: Origin = Origin(
     Seq(LabelContext("adtPointer, asType function"))
+  )
+
+  private val StreamOrigin: Origin = Origin(
+    Seq(LabelContext("adtPointer, view of a stream"))
   )
 
   private val PointerToAdtOrigin: Origin = Origin(
@@ -299,6 +312,134 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
     ).ref
   }
 
+  // Only needed (and imported) when the program uses streams
+  private lazy val streamFile = parse("stream_view")
+  private lazy val refView = find[ADTFunction[Post]](
+    find[AxiomaticDataType[Post]](streamFile, "stream_view"),
+    "ref_view",
+  )
+
+  /** `ptr_view(s, p)`: the pointer at the same place as p in the view of stream
+    * s. The reference of every element is the view of the reference of the
+    * element of p.
+    */
+  private lazy val pointerView: Function[Post] = {
+    implicit val o: Origin = StreamOrigin.where(name = "ptr_view")
+    val pointerT = TAxiomatic[Post](pointerAdt.ref, Nil)
+    val s = new Variable[Post](TInt())(o.where(name = "stream"))
+    val p = new Variable[Post](pointerT)(o.where(name = "p"))
+    val panic = PanicBlame("The index is in the block.")
+    def offset(x: Expr[Post]): Expr[Post] =
+      adtFunctionInvocation(pointerOffset.ref, args = Seq(x))
+    def length(x: Expr[Post]): Expr[Post] =
+      adtFunctionInvocation(
+        blockLength.ref,
+        args = Seq(adtFunctionInvocation(pointerBlock.ref, args = Seq(x))),
+      )
+    def add(x: Expr[Post], i: Expr[Post]): Expr[Post] =
+      functionInvocation(panic, pointerAdd.ref, Seq(x, i))
+    def deref(x: Expr[Post]): Expr[Post] =
+      functionInvocation(panic, pointerDeref.ref, Seq(x))
+    globalDeclarations.declare(withResult((result: Result[Post]) => {
+      val i = new Variable[Post](TInt())(o.where(name = "i"))
+      function[Post](
+        AbstractApplicable,
+        TrueSatisfiable,
+        returnType = pointerT,
+        args = Seq(s, p),
+        ensures = UnitAccountedPredicate(
+          (offset(result) === offset(p.get)) &&
+            (length(result) === length(p.get)) && Forall[Post](
+              Seq(i),
+              Seq(Seq(add(p.get, i.get)), Seq(add(result, i.get))),
+              ((const[Post](0) <= offset(p.get) + i.get) &&
+                (offset(p.get) + i.get < length(p.get))) ==>
+                (deref(add(result, i.get)) === adtFunctionInvocation[Post](
+                  refView.ref,
+                  args = Seq(s.get, deref(add(p.get, i.get))),
+                )),
+            )
+        ),
+      )
+    }))
+  }
+
+  /** All pairs of a type of element and a `unique` of the views of streams in
+    * the program.
+    */
+  private var views: Seq[(Type[Pre], BigInt)] = Nil
+
+  /** All work of the stream is done: all permissions in its view go to the
+    * host, with the values. For each kind of memory:
+    * {{{
+    * inhale forall r: Ref :: acc(r.f, perm(ref_view(s, r).f_stream))
+    * inhale forall r: Ref :: perm(ref_view(s, r).f_stream) > none ==>
+    *   r.f == ref_view(s, r).f_stream
+    * exhale forall r: Ref ::
+    *   acc(ref_view(s, r).f_stream, perm(ref_view(s, r).f_stream))
+    * }}}
+    */
+  private def synchronize(stream: Expr[Pre], giveBack: Boolean)(
+      implicit o: Origin
+  ): Statement[Post] =
+    if (views.isEmpty)
+      Block(Nil)
+    else {
+      val s = new Variable[Post](TInt())(o.where(name = "stream"))
+      val panic = PanicBlame("The stream holds the permission.")
+      Scope(
+        Seq(s),
+        Block(assignLocal(s.get, dispatch(stream)) +: views.flatMap {
+          case (element, unique) =>
+            val newT = dispatch(element)
+            def field(u: Option[BigInt]): Ref[Post, SilverField[Post]] =
+              pointerField.getOrElseUpdate(
+                (newT, u),
+                globalDeclarations
+                  .declare(new SilverField(newT)(PointerField(element, u))),
+              ).ref
+            val hostField = field(StreamViews.hostUnique(unique))
+            val viewField = field(Some(unique))
+            def view(r: Variable[Post]): Expr[Post] =
+              adtFunctionInvocation(refView.ref, args = Seq(s.get, r.get))
+            def held(r: Variable[Post]): Expr[Post] =
+              CurPerm[Post](SilverFieldLocation(view(r), viewField))
+            def ref() = new Variable[Post](TRef())(o.where(name = "r"))
+            val r1 = ref()
+            val r2 = ref()
+            val r3 = ref()
+            val back = Seq[Statement[Post]](
+              Inhale(
+                Starall[Post](
+                  Seq(r1),
+                  Seq(Seq(SilverDeref(r1.get, hostField)(panic))),
+                  Perm(SilverFieldLocation(r1.get, hostField), held(r1)),
+                )(panic)
+              ),
+              Inhale(Forall[Post](
+                Seq(r2),
+                Seq(Seq(SilverDeref(r2.get, hostField)(panic))),
+                (held(r2) > NoPerm[Post]()) ==>
+                  (SilverDeref(r2.get, hostField)(panic) ===
+                    SilverDeref(view(r2), viewField)(panic)),
+              )),
+            )
+            val gone =
+              Exhale[Post](
+                Starall[Post](
+                  Seq(r3),
+                  Seq(Seq(view(r3))),
+                  Perm(SilverFieldLocation(view(r3), viewField), held(r3)),
+                )(panic)
+              )(panic)
+            if (giveBack)
+              back :+ gone
+            else
+              Seq(gone)
+        }),
+      )
+    }
+
   private def unwrapOption(
       ptr: Expr[Pre],
       blame: Blame[PointerNull],
@@ -328,6 +469,13 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
         case PointerCast(from, to, _, _) if from.t != to =>
           Seq(from.t.asPointer.get.element, to.asPointer.get.element)
       }.toSet
+    views =
+      program.collect {
+        case TPointer(element, Some(u)) if StreamViews.isView(Some(u)) =>
+          (element, u)
+        case TNonNullPointer(element, Some(u)) if StreamViews.isView(Some(u)) =>
+          (element, u)
+      }.distinct
     super.postCoerce(program)
   }
 
@@ -456,6 +604,7 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
   override def postCoerce(s: Statement[Pre]): Statement[Post] = {
     implicit val o: Origin = s.o
     s match {
+      case StreamSynchronize(stream, giveBack) => synchronize(stream, giveBack)
       case scope: Scope[Pre] =>
         scope.rewrite(body = Block(scope.locals.collect {
           case WithExactType(v, oldT: TNonNullPointer[Pre]) => {
@@ -687,6 +836,16 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
           PointerBlockLength(pointer)(pointerLen.blame) -
             PointerBlockOffset(pointer)(pointerLen.blame)
         )
+      case view @ StreamView(stream, pointer) =>
+        val inv = functionInvocation[Post](
+          PanicBlame("ptr_view requires nothing."),
+          pointerView.ref,
+          Seq(dispatch(stream), unwrapOption(pointer, view.blame)),
+        )
+        pointer.t match {
+          case TPointer(_, _) => OptSome(inv)
+          case TNonNullPointer(_, _) => inv
+        }
       case to @ ToNonNull(value) =>
         OptGet(dispatch(value))(PointerNullOptNone(to.blame, value))
       case PointerCast(value, targetType, fromSize, toSize) =>

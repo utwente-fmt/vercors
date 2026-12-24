@@ -11,7 +11,8 @@ trait CPPCudaKernelLaunchImpl[G] extends CPPCudaKernelLaunchOps[G] {
   override def layout(implicit ctx: Ctx): Doc =
     Group(
       kernel.show <> "<<<" <>
-        Doc.args(Seq(blocks, threads) ++ sharedMemBytes.toSeq) <> ">>>" <>
-        "(" <> Doc.args(args) <> ")" <> DocUtil.givenYields(givenArgs, yields)
+        Doc.args(Seq(blocks, threads) ++ sharedMemBytes.toSeq ++ stream) <>
+        ">>>" <> "(" <> Doc.args(args) <> ")" <>
+        DocUtil.givenYields(givenArgs, yields)
     )
 }

@@ -43,6 +43,7 @@ import vct.rewrite.{
   EncodeBoundsChecks,
   EncodeByValueClassUsage,
   EncodeGpuKernels,
+  EncodeStreams,
   EncodeIntegerPointerCast,
   EncodePointerArrays,
   EncodePointerComparison,
@@ -436,6 +437,8 @@ case class SilverTransformation(
 
         // Encode language-neutral GPU kernels into nested parallel blocks
         EncodeGpuKernels.withArg(cudaComputeCapability),
+        // Encode the work that is given to streams, such as kernels
+        EncodeStreams,
 
         // VeyMont choreography encoding
         BranchToIfElse,

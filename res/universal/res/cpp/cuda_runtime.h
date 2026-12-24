@@ -203,21 +203,68 @@ struct cudaDeviceProp {
 //@ context Perm(prop->concurrentKernels, write) ** Perm(prop->computeMode, write);
 cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);
 
-// Events only measure time, which VerCors does not model: recording and
-// waiting do nothing, and the elapsed time is unknown.
-// Streams: VerCors does not model streams; a program that uses them must be
-// changed to synchronous calls (cudaMemcpyAsync to cudaMemcpy, launches
-// without a stream). Creating, waiting for and destroying a stream do
-// nothing. The default stream is 0.
+
+// Streams. Work that is given to a stream (cudaMemcpyAsync, cudaMemsetAsync,
+// and kernels launched with a stream) is done in order, but asynchronously
+// from the host and from other streams. The permissions that the work requires
+// go to the stream, and only come back when the host synchronises with it
+// (cudaStreamSynchronize, cudaDeviceSynchronize). Later work on the same stream
+// can use them without synchronisation, with the values that the earlier work
+// left behind.
+//
+// In specifications, \stream_view(s, p) is the memory at p as stream s has
+// it: e.g. in a loop invariant,
+//   Perm(\stream_view(s, p)[i], write) ** \stream_view(s, p)[i] == 0
+// says that s holds the permission to p[i], and that p[i] is 0 when all work
+// given to s until now is done.
+//
+// A stream is a cuda_stream(s) from its creation until cudaStreamDestroy. The
+// default stream is 0, and always exists. In a program that uses streams, the
+// default stream is asynchronous too; in other programs a launch is taken to be
+// synchronous. Decision: streams are independent, also of the default stream.
+// (In CUDA, the default stream synchronises with most other streams; VerCors
+// does not use that, so a program that relies on it does not verify.)
 #define cudaStream_t int
 #define cudaStreamDefault 0
 #define cudaStreamNonBlocking 1
+//@ resource cuda_stream(int stream);
+
+//@ context s != 0 ==> cuda_stream(s);
+void __vercors_cuda_stream_use(cudaStream_t s);
+
+// Creating and synchronising streams succeeds
+//@ pure bool cuda_assume_streams_succeed();
+//@ ensures cuda_assume_streams_succeed() ==> \result == 0;
+cudaError_t __vercors_cuda_stream_status();
+
 //@ context stream != NULL ** \pointer_length(stream) >= 1 ** Perm(stream[0], write);
+//@ ensures \result == 0 ==> stream[0] > 0 ** cuda_stream(stream[0]);
+//@ ensures \result != 0 ==> stream[0] == \old(stream[0]);
+//@ ensures cuda_assume_streams_succeed() ==> \result == 0;
 cudaError_t cudaStreamCreate(cudaStream_t* stream);
 //@ context stream != NULL ** \pointer_length(stream) >= 1 ** Perm(stream[0], write);
+//@ ensures \result == 0 ==> stream[0] > 0 ** cuda_stream(stream[0]);
+//@ ensures \result != 0 ==> stream[0] == \old(stream[0]);
+//@ ensures cuda_assume_streams_succeed() ==> \result == 0;
 cudaError_t cudaStreamCreateWithFlags(cudaStream_t* stream, unsigned int flags);
 cudaError_t cudaStreamSynchronize(cudaStream_t stream);
+// Returns cudaSuccess when all work of the stream is done: then it is as
+// cudaStreamSynchronize.
+cudaError_t cudaStreamQuery(cudaStream_t stream);
+// The work of the stream is still done, but the host cannot wait for it any
+// more: it does not get back the permissions that the stream holds.
+//@ requires cuda_stream(stream);
 cudaError_t cudaStreamDestroy(cudaStream_t stream);
+
+// As cudaMemcpy and cudaMemset, on a stream. When they return cudaSuccess, the
+// work may still fail later; then cudaStreamSynchronize returns the error.
+cudaError_t cudaMemcpyAsync(void* dst, void* src, size_t count, int kind, cudaStream_t stream = 0);
+cudaError_t cudaMemsetAsync(void* devPtr, int value, size_t count, cudaStream_t stream = 0);
+
+
+// Events only measure time, which VerCors does not model: recording and
+// waiting do nothing (so waiting for an event does not give permissions back
+// from a stream), and the elapsed time is unknown.
 #define cudaEvent_t int
 //@ context event != NULL ** \pointer_length(event) >= 1 ** Perm(event[0], write);
 cudaError_t cudaEventCreate(cudaEvent_t* event);

@@ -1502,15 +1502,20 @@ case class EncodeGpuKernels[Pre <: Generation](
         }
         if (dynamicShared.size != launch.sharedSizes.size)
           throw KernelLaunchSharedMemoryUnsupported(launch)
-        ProcedureInvocation[Post](
-          succ(kernel),
-          (launch.blockDims ++ launch.gridDims ++ launch.args ++
-            launch.sharedSizes).map(dispatch),
-          Nil,
-          Nil,
-          launch.givenArgs.map { case (Ref(v), e) => (succ(v), dispatch(e)) },
-          launch.yields.map { case (e, Ref(v)) => (dispatch(e), succ(v)) },
-        )(launch.blame)
+        val inv =
+          ProcedureInvocation[Post](
+            succ(kernel),
+            (launch.blockDims ++ launch.gridDims ++ launch.args ++
+              launch.sharedSizes).map(dispatch),
+            Nil,
+            Nil,
+            launch.givenArgs.map { case (Ref(v), e) => (succ(v), dispatch(e)) },
+            launch.yields.map { case (e, Ref(v)) => (dispatch(e), succ(v)) },
+          )(launch.blame)
+        launch.stream match {
+          case None => inv
+          case Some(stream) => StreamInvocation[Post](dispatch(stream), inv)
+        }
       case other => other.rewriteDefault()
     }
   }

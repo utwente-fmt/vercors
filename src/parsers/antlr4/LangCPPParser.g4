@@ -112,11 +112,13 @@ postfixExpression:
 	| typeIdOfTheTypeId LeftParen (oneOrMoreExpressions | theTypeId) RightParen
 	| postfixExpression cudaExecConfig LeftParen expressionList? RightParen valEmbedGiven? valEmbedYields?;
 
-// CUDA kernel launch configuration: <<<grid, block[, sharedMemBytes]>>>
+// CUDA kernel launch configuration: <<<grid, block[, sharedMemBytes[, stream]]>>>
 cudaExecConfig:
-	GPGPU_CUDA_OPEN_EXEC_CONFIG expression Comma expression cudaSharedMemBytes? GPGPU_CUDA_CLOSE_EXEC_CONFIG;
+	GPGPU_CUDA_OPEN_EXEC_CONFIG expression Comma expression cudaSharedMemBytes? cudaStream? GPGPU_CUDA_CLOSE_EXEC_CONFIG;
 
 cudaSharedMemBytes: Comma expression;
+
+cudaStream: Comma expression;
 
 specPostfix: {specLevel>0}? valPostfix;
 

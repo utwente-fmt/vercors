@@ -752,6 +752,7 @@ case object ResolveReferences extends LazyLogging {
             _,
             _,
             _,
+            _,
             givenMap,
             yields,
           ) =>

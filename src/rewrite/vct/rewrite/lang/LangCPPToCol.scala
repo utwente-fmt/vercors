@@ -949,6 +949,18 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private val changesCudaErrorMemo
       : mutable.Map[CPPFunctionDefinition[Pre], Boolean] = mutable.Map()
 
+  private val currentHostFunction: ScopedStack[CPPFunctionDefinition[Pre]] =
+    ScopedStack()
+  // Whether the program gives work to streams. Then the default stream (0) is
+  // asynchronous too: launches without a stream, cudaMemset, etc.
+  private var cudaUsesStreams: Boolean = false
+  private val cudaStreamCalls = Set(
+    "cudaMemcpyAsync",
+    "cudaMemsetAsync",
+    "cudaStreamCreate",
+    "cudaStreamCreateWithFlags",
+  )
+
   // CUDA kernels
   val cppKernelSuccessor
       : SuccessionMap[CPPFunctionDefinition[Pre], GpuKernel[Post]] =
@@ -1131,6 +1143,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   }
 
   def rewriteUnit(cppUnit: CPPTranslationUnit[Pre]): Unit = {
+    cudaUsesStreams =
+      cudaUsesStreams || cppUnit.exists {
+        case launch: CPPCudaKernelLaunch[Pre] => launch.stream.isDefined
+        case CPPInvocation(CPPLocal(name, _), _, _, _) =>
+          cudaStreamCalls.contains(name)
+        case _ => false
+      }
     cppUnit.declarations.foreach(rw.dispatch)
   }
 
@@ -1281,7 +1300,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val proc =
       cppCurrentDefinitionParamSubstitutions.having(subs) {
         withThis {
-          rw.globalDeclarations.declare({
+          rw.globalDeclarations.declare(currentHostFunction.having(func) {
             val rewrittenParams =
               thisVar.toSeq ++ rw.variables.collect {
                 params.foreach(rw.dispatch)
@@ -1353,6 +1372,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             if (
               info.name.startsWith("__vercors_cuda_") &&
               (info.name.endsWith("_status") ||
+                info.name == "__vercors_cuda_stream_use" ||
                 info.name == "__vercors_cuda_reserve" ||
                 info.name == "__vercors_cuda_release")
             )
@@ -1683,9 +1703,17 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       // memset on the host is modelled as cudaMemset (one heap); its result
       // (the pointer) is not modelled, so it can only be used as a statement
       case (CPPLocal("memset", Seq()), Seq(ptr, value, bytes)) =>
-        return cudaMemset(inv, ptr, value, bytes, mayFail = false)
+        return cudaMemset(inv, ptr, value, bytes, mayFail = false, None)
       case (CPPLocal("cudaMemset", Seq()), Seq(ptr, value, bytes)) =>
-        return cudaMemset(inv, ptr, value, bytes, mayFail = true)
+        // cudaMemset does not wait until it is done
+        return cudaMemset(
+          inv,
+          ptr,
+          value,
+          bytes,
+          mayFail = true,
+          Option.when(cudaUsesStreams)(cudaStream(None)),
+        )
       case (CPPLocal("cudaFree", Seq()), Seq(ptr)) =>
         // The bytes of the freed block become cuda_device_memory again:
         // its length (read before it is freed) times the size of an element.
@@ -1735,7 +1763,77 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           cudaStatus(),
         )
       case (CPPLocal("cudaMemcpy", Seq()), Seq(dst, src, bytes, kind)) =>
-        return cudaMemcpy(inv, dst, src, bytes, kind)
+        return cudaMemcpy(inv, dst, src, bytes, kind, None)
+      case (
+            CPPLocal("cudaMemcpyAsync", Seq()),
+            Seq(dst, src, bytes, kind, stream @ _*),
+          ) =>
+        return cudaMemcpy(
+          inv,
+          dst,
+          src,
+          bytes,
+          kind,
+          Some(cudaStream(stream.headOption)),
+        )
+      case (
+            CPPLocal("cudaMemsetAsync", Seq()),
+            Seq(ptr, value, bytes, stream @ _*),
+          ) =>
+        return cudaMemset(
+          inv,
+          ptr,
+          value,
+          bytes,
+          mayFail = true,
+          Some(cudaStream(stream.headOption)),
+        )
+      case (CPPLocal("cudaStreamSynchronize", Seq()), Seq(stream))
+          if cudaUsesStreams =>
+        return cudaMayFail(
+          inv,
+          "__vercors_cuda_stream_status",
+          Block(
+            cudaUseStream(inv, rw.dispatch(stream), inv.blame).toSeq :+
+              StreamSynchronize[Post](rw.dispatch(stream), giveBack = true)
+          ),
+        )
+      // Success means that all work of the stream is done; under no assumption
+      // is that always the case
+      case (CPPLocal("cudaStreamQuery", Seq()), Seq(stream))
+          if cudaUsesStreams =>
+        val status = new Variable[Post](cudaInt())(o.where(name = "status"))
+        return With(
+          Block(
+            cudaUseStream(inv, rw.dispatch(stream), inv.blame).toSeq ++ Seq(
+              LocalDecl(status),
+              assignLocal(status.get, cudaStatusAfterError(cudaStatus())),
+              Branch[Post](Seq((
+                status.get === const[Post](0),
+                StreamSynchronize[Post](rw.dispatch(stream), giveBack = true),
+              )))(LangCPPToCol.cudaRuntimeBranch(o)),
+            )
+          ),
+          status.get,
+        )
+      case (CPPLocal("cudaStreamDestroy", Seq()), Seq(stream))
+          if cudaUsesStreams =>
+        return Then(
+          globalInvocation(
+            inv.ref.get.asInstanceOf[RefCPPGlobalDeclaration[Pre]],
+            inv,
+          ),
+          StreamSynchronize[Post](rw.dispatch(stream), giveBack = false),
+        )
+      case (CPPLocal("cudaDeviceSynchronize", Seq()), Seq())
+          if cudaUsesStreams && cudaErrorVar.nonEmpty =>
+        return With(
+          Block(
+            cudaVisibleStreams(inv)
+              .map(s => StreamSynchronize[Post](s, giveBack = true))
+          ),
+          cudaErrorVar.top.get,
+        )
       // The sticky error, see cudaErrorVar
       case (CPPLocal("cudaGetLastError", Seq()), Seq())
           if cudaErrorVar.nonEmpty =>
@@ -3586,6 +3684,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       inv: CPPInvocation[Pre],
       helperName: String,
       effect: Statement[Post],
+      async: Boolean = false,
   )(implicit o: Origin): Expr[Post] = {
     val helper = cudaStatusHelpers
       .getOrElse(helperName, throw CudaUnsupportedRuntimeCall(inv))
@@ -3601,11 +3700,27 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       )(PanicBlame("The status of a runtime call has no precondition."))
     // A copy fails with the error of an earlier kernel launch
     val value =
-      if (helperName == "__vercors_cuda_copy_status" && cudaErrorVar.nonEmpty) {
-        val err = cudaErrorVar.top.get
-        Select[Post](err !== const[Post](0), err, call)
-      } else
+      if (
+        helperName == "__vercors_cuda_copy_status" ||
+        helperName == "__vercors_cuda_stream_status"
+      )
+        cudaStatusAfterError(call)
+      else
         call
+    // Asynchronous work may also fail after the call returned cudaSuccess; the
+    // error is then only seen when synchronising
+    val result = new Variable[Post](cudaInt())(o.where(name = "result"))
+    val setResult =
+      if (async)
+        Seq(
+          LocalDecl(result),
+          assignLocal(result.get, cudaHelperCall(inv, helperName)),
+          Branch(Seq(
+            (status.get === const[Post](0), assignLocal(result.get, status.get))
+          ))(LangCPPToCol.cudaRuntimeBranch(o)),
+        )
+      else
+        Nil
     With(
       Block(
         Seq(
@@ -3619,11 +3734,23 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           Branch[Post](Seq(
             (status.get !== const[Post](0), assignLocal(err.get, status.get))
           ))(LangCPPToCol.cudaRuntimeBranch(o))
-        }
+        } ++ setResult
       ),
-      status.get,
+      if (async)
+        result.get
+      else
+        status.get,
     )
   }
+
+  /** The status of a call that returns the error of earlier work, if any. */
+  private def cudaStatusAfterError(
+      call: Expr[Post]
+  )(implicit o: Origin): Expr[Post] =
+    cudaErrorVar.topOption match {
+      case Some(err) => Select[Post](err.get !== const[Post](0), err.get, call)
+      case None => call
+    }
 
   private def cudaHelperCall(inv: Node[Pre], helperName: String)(
       implicit o: Origin
@@ -3646,6 +3773,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     "cudaDeviceSynchronize",
     "cudaMemcpy",
     "cudaMemset",
+    "cudaMemcpyAsync",
+    "cudaMemsetAsync",
+    "cudaStreamSynchronize",
+    "cudaStreamQuery",
   )
 
   /** Whether a call of func may change the sticky error: it launches a kernel
@@ -3725,6 +3856,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       src: Expr[Pre],
       bytes: Expr[Pre],
       kind: Expr[Pre],
+      stream: Option[Expr[Post]],
   ): Expr[Post] = {
     implicit val o: Origin = inv.o
     val dstP = stripCasts(dst)
@@ -3734,33 +3866,27 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
     if (!sameType(element, srcElement))
       throw CudaUnsupportedRuntimeCall(inv)
-    if (
-      element != withoutUnique(element) ||
-      srcElement != withoutUnique(srcElement)
-    )
-      return cudaMayFail(
-        inv,
-        "__vercors_cuda_copy_status",
-        Eval(
-          ProcedureInvocation[Post](
-            uniqueMemcpy(
-              rw.dispatch(CPP.unwrappedType(dstP.t)),
-              rw.dispatch(CPP.unwrappedType(srcP.t)),
-            ).ref,
-            Seq(rw.dispatch(dstP), rw.dispatch(srcP), n),
-            Nil,
-            Nil,
-            Nil,
-            Nil,
-          )(inv.blame)
-        ),
+    val copy =
+      if (
+        element != withoutUnique(element) ||
+        srcElement != withoutUnique(srcElement)
       )
-    val helper = cudaMemcpyHelpers
-      .getOrElse(withoutUnique(element), throw CudaUnsupportedRuntimeCall(inv))
-    cudaMayFail(
-      inv,
-      "__vercors_cuda_copy_status",
-      Eval(
+        ProcedureInvocation[Post](
+          uniqueMemcpy(
+            rw.dispatch(CPP.unwrappedType(dstP.t)),
+            rw.dispatch(CPP.unwrappedType(srcP.t)),
+          ).ref,
+          Seq(rw.dispatch(dstP), rw.dispatch(srcP), n),
+          Nil,
+          Nil,
+          Nil,
+          Nil,
+        )(inv.blame)
+      else {
+        val helper = cudaMemcpyHelpers.getOrElse(
+          withoutUnique(element),
+          throw CudaUnsupportedRuntimeCall(inv),
+        )
         ProcedureInvocation[Post](
           cppFunctionDeclSuccessor.ref(helper),
           Seq(rw.dispatch(dstP), rw.dispatch(srcP), n, rw.dispatch(kind)),
@@ -3769,8 +3895,140 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           Nil,
           Nil,
         )(inv.blame)
-      ),
+      }
+    val effect =
+      stream match {
+        case None if cudaUsesStreams =>
+          // The copy is work of the default stream, that the host waits for
+          Block(Seq(
+            StreamSynchronize[Post](cudaStream(None), giveBack = true),
+            Eval(copy),
+          ))
+        case _ => cudaOnStream(inv, stream, copy, inv.blame)
+      }
+    cudaMayFail(
+      inv,
+      "__vercors_cuda_copy_status",
+      effect,
+      async = stream.isDefined,
     )
+  }
+
+  /** The stream of a call; without a stream, the default stream. */
+  private def cudaStream(stream: Option[Expr[Pre]])(
+      implicit o: Origin
+  ): Expr[Post] = stream.map(rw.dispatch(_)).getOrElse(c_const[Post](0))
+
+  /** Checks that a stream exists. The default stream always does. */
+  private def cudaUseStream(
+      inv: Node[Pre],
+      stream: Expr[Post],
+      blame: Blame[InvocationFailure],
+  )(implicit o: Origin): Option[Statement[Post]] =
+    stream match {
+      case CIntegerValue(v, _) if v == 0 => None
+      case _ =>
+        Some(Eval(
+          cudaGhostCall(inv, "__vercors_cuda_stream_use", Seq(stream), blame)
+        ))
+    }
+
+  /** Work of a stream, or synchronous work without a stream. */
+  private def cudaOnStream(
+      inv: Node[Pre],
+      stream: Option[Expr[Post]],
+      work: Expr[Post],
+      blame: Blame[InvocationFailure],
+  )(implicit o: Origin): Statement[Post] =
+    stream match {
+      case None => Eval(work)
+      case Some(s) =>
+        Block(
+          cudaUseStream(inv, s, blame).toSeq :+
+            Eval(StreamInvocation[Post](s, work))
+        )
+    }
+
+  /** The streams that cudaDeviceSynchronize (inv) is known to synchronise with:
+    * the default stream, and those in the parameters and locals that are in
+    * scope. Decision: the device synchronises with all streams, but the
+    * permissions of streams that are stored elsewhere (e.g. in an array) do not
+    * come back; use cudaStreamSynchronize for those.
+    */
+  private def cudaVisibleStreams(
+      inv: CPPInvocation[Pre]
+  )(implicit o: Origin): Seq[Expr[Post]] = {
+    val func = currentHostFunction.top
+    // The locals that are used as a stream
+    val used = mutable.LinkedHashMap[CPPNameTarget[Pre], CPPLocal[Pre]]()
+    def use(e: Expr[Pre]): Unit =
+      stripCasts(e) match {
+        case l: CPPLocal[Pre] => l.ref.foreach(used.getOrElseUpdate(_, l))
+        case _ =>
+      }
+    func.body.foreach {
+      case launch: CPPCudaKernelLaunch[Pre] => launch.stream.foreach(use)
+      case CPPInvocation(
+            CPPLocal("cudaMemcpyAsync", _),
+            Seq(_, _, _, _, s),
+            _,
+            _,
+          ) =>
+        use(s)
+      case CPPInvocation(
+            CPPLocal("cudaMemsetAsync", _),
+            Seq(_, _, _, s),
+            _,
+            _,
+          ) =>
+        use(s)
+      case CPPInvocation(
+            CPPLocal("cuda_stream" | "cudaStreamSynchronize", _),
+            Seq(s),
+            _,
+            _,
+          ) =>
+        use(s)
+      case StreamView(s, _) => use(s)
+      case _ =>
+    }
+    // The locals that are declared where inv is
+    def walk(
+        n: Node[Pre],
+        env: Set[CPPNameTarget[Pre]],
+    ): Either[Set[CPPNameTarget[Pre]], Set[CPPNameTarget[Pre]]] =
+      if (n eq inv)
+        Left(env)
+      else {
+        var inner = env
+        n.subnodes.foreach { sub =>
+          walk(sub, inner) match {
+            case Left(found) => return Left(found)
+            case Right(after) => inner = after
+          }
+        }
+        n match {
+          case CPPDeclarationStatement(decl) =>
+            Right(
+              inner ++
+                decl.decl.inits.indices
+                  .map(RefCPPLocalDeclaration(decl, _): CPPNameTarget[Pre])
+            )
+          case _: Scope[Pre] | _: CPPLifetimeScope[Pre] | _: Loop[Pre] |
+              _: Branch[Pre] | _: Switch[Pre] =>
+            Right(env)
+          case _ => Right(inner)
+        }
+      }
+    val declared =
+      walk(func.body, Set.empty) match {
+        case Left(env) => env
+        case Right(_) => Set.empty[CPPNameTarget[Pre]]
+      }
+    c_const[Post](0) +: used.toSeq.collect {
+      case (ref: RefCPPParam[Pre], l) => rw.dispatch(l)
+      case (ref, l) if declared.contains(ref) => rw.dispatch(l)
+    }
   }
 
   private var cudaStatusProc: Option[Procedure[Post]] = None
@@ -3810,6 +4068,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       value: Expr[Pre],
       bytes: Expr[Pre],
       mayFail: Boolean,
+      stream: Option[Expr[Post]],
   ): Expr[Post] = {
     implicit val o: Origin = inv.o
     val p = stripCasts(ptr)
@@ -3864,7 +4123,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         )
       },
     )
-    val set = Eval(
+    val set = cudaOnStream(
+      inv,
+      stream,
       ProcedureInvocation[Post](
         proc.ref,
         Seq(rw.dispatch(p), n),
@@ -3872,11 +4133,17 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         Nil,
         Nil,
         Nil,
-      )(inv.blame)
+      )(inv.blame),
+      inv.blame,
     )
     // memset on the host does not fail
     if (mayFail)
-      cudaMayFail(inv, "__vercors_cuda_copy_status", set)
+      cudaMayFail(
+        inv,
+        "__vercors_cuda_copy_status",
+        set,
+        async = stream.isDefined,
+      )
     else
       With(set, cudaStatus())
   }
@@ -4078,6 +4345,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     * call (anywhere, also in a branch) is reported.
     */
   private def checkMappedMemorySync(func: CPPFunctionDefinition[Pre]): Unit = {
+    // The encoding of streams already takes the memory away from the host
+    if (cudaUsesStreams)
+      return
     val mapped: Set[CPPNameTarget[Pre]] =
       func.body.collect {
         case CPPInvocation(
@@ -4267,11 +4537,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             walk(a)
           }
         case CPPInvocation(
-              CPPLocal("cudaMemcpy", _),
-              Seq(dst, src, bytes, kind),
+              CPPLocal("cudaMemcpy" | "cudaMemcpyAsync", _),
+              Seq(dst, src, bytes, kind, rest @ _*),
               _,
               _,
             ) =>
+          rest.foreach(walk)
           // The kind, also through a local that is only assigned one literal
           val kindValue: Option[BigInt] =
             stripCasts(kind) match {
@@ -4326,8 +4597,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               case _ =>
             }
           inv.subnodes.foreach(walk)
-        case CPPInvocation(CPPLocal("cudaMemset", _), Seq(p, _, _), _, _)
-            if host(p) =>
+        case CPPInvocation(
+              CPPLocal("cudaMemset" | "cudaMemsetAsync", _),
+              Seq(p, _*),
+              _,
+              _,
+            ) if host(p) =>
           throw CudaWrongMemoryKind(
             p,
             "cudaMemset sets device memory, but this points to host memory.",
@@ -4840,6 +5115,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           }
         case _ => Seq(rw.dispatch(e), one, one)
       }
+    val stream =
+      launch.stream match {
+        case Some(s) => Some(rw.dispatch(s))
+        case None => Option.when(cudaUsesStreams)(c_const[Post](0))
+      }
     val run =
       GpuKernelLaunch[Post](
         cppKernelSuccessor.ref(func),
@@ -4853,27 +5133,31 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         yields = launch.yields.map { case (e, Ref(v)) =>
           (rw.dispatch(e), rw.succ(v))
         },
+        stream = stream,
       )(launch.blame)
     // Decision: a launch may fail (no device, too many resources, ...); then
     // the kernel does not run, and the error is left behind for
     // cudaGetLastError and friends (see cudaErrorVar). Under
     // cuda_assume_launch_succeeds() it always runs.
+    val use = stream.flatMap(cudaUseStream(launch, _, launch.blame))
     if (cudaErrorVar.isEmpty)
-      return run
+      return use.map(With[Post](_, run)).getOrElse(run)
     val err = cudaErrorVar.top
     val status = new Variable[Post](cudaInt())(o.where(name = "launch_status"))
     With(
-      Block(Seq(
-        LocalDecl(status),
-        assignLocal(
-          status.get,
-          cudaHelperCall(launch, "__vercors_cuda_launch_status"),
-        ),
-        Branch[Post](Seq[(Expr[Post], Statement[Post])](
-          (status.get === const[Post](0), Eval(run)),
-          (tt, assignLocal(err.get, status.get)),
-        ))(LangCPPToCol.cudaRuntimeBranch(o)),
-      )),
+      Block(
+        use.toSeq ++ Seq(
+          LocalDecl(status),
+          assignLocal(
+            status.get,
+            cudaHelperCall(launch, "__vercors_cuda_launch_status"),
+          ),
+          Branch[Post](Seq[(Expr[Post], Statement[Post])](
+            (status.get === const[Post](0), Eval(run)),
+            (tt, assignLocal(err.get, status.get)),
+          ))(LangCPPToCol.cudaRuntimeBranch(o)),
+        )
+      ),
       Void(),
     )
   }

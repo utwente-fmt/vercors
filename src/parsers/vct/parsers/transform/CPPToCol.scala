@@ -993,7 +993,7 @@ case class CPPToCol[G](
       case _: PostfixExpression16Context => ??(expr)
       case PostfixExpression17(
             kernel,
-            CudaExecConfig0(_, blocks, _, threads, sharedMemBytes, _),
+            CudaExecConfig0(_, blocks, _, threads, sharedMemBytes, stream, _),
             _,
             args,
             _,
@@ -1007,6 +1007,7 @@ case class CPPToCol[G](
           sharedMemBytes.map { case CudaSharedMemBytes0(_, bytes) =>
             convert(bytes)
           },
+          stream.map { case CudaStream0(_, s) => convert(s) },
           args.map(convert(_)) getOrElse Nil,
           convertEmbedGiven(given),
           convertEmbedYields(yields),
@@ -2878,6 +2879,8 @@ case class CPPToCol[G](
         PermPointer(convert(ptr), convert(n), convert(perm))
       case ValPointerIndex(_, _, ptr, _, idx, _, perm, _) =>
         PermPointerIndex(convert(ptr), convert(idx), convert(perm))
+      case ValStreamView(_, _, stream, _, ptr, _) =>
+        StreamView(convert(stream), convert(ptr))(blame(e))
       case ValPointerBlock(_, _, ptr, _) => PointerBlock(convert(ptr))(blame(e))
       case ValPointerBlockLength(_, _, ptr, _) =>
         PointerBlockLength(convert(ptr))(blame(e))

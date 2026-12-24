@@ -1,0 +1,11 @@
+// The memory that a stream sees: ref_view(s, r) is the location that stands
+// for r in the view of stream s, and is different for every s and r. See
+// EncodeStreams and ImportPointer.
+adt `stream_view` {
+  pure ref ref_view(int stream, ref r);
+  pure int view_stream(ref r);
+  pure ref view_base(ref r);
+
+  axiom (∀ int s, ref r;
+    view_stream({:ref_view(s, r):}) == s && view_base({:ref_view(s, r):}) == r);
+}
