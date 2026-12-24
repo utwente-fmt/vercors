@@ -1748,7 +1748,7 @@ __global__ void k(int* flag, int* data) {
 }
 """
 
-  vercors should error withCode "mappedMemoryBeforeSync" in "The host reads mapped memory before the kernel has finished" cuda
+  vercors should fail withCode "ptrPerm" using silicon in "The host reads mapped memory before the kernel has finished" cuda
 """
 // vercors-only: nvcc accepts it; the kernel may not have run yet
 #include <cuda_runtime.h>

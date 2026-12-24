@@ -45,6 +45,14 @@ case object LangCPPToCol {
       }
   }
 
+  case class StreamUsesParameter(use: Expr[_]) extends UserError {
+    override def code: String = "streamUsesLocal"
+    override def text: String =
+      use.o.messageInContext(
+        "A stream may still use this parameter after the function returned. Use memory that is allocated instead."
+      )
+  }
+
   private case class StreamLocalBlame(
       call: Expr[_],
       local: CPPLocalDeclaration[_],
@@ -82,17 +90,6 @@ case object LangCPPToCol {
     override def text: String =
       dim.o.messageInContext(
         "`kernel_dim` can only be used in the contract of a GPU kernel."
-      )
-  }
-
-  case class CudaMappedMemoryBeforeSync(access: Node[_], launch: Node[_])
-      extends UserError {
-    override def code: String = "mappedMemoryBeforeSync"
-    override def text: String =
-      Message.messagesInContext(
-        access.o -> "The host accesses mapped memory here, ...",
-        launch.o ->
-          "... while this kernel may still run: a launch is asynchronous. Call cudaDeviceSynchronize (or another synchronising call, such as cudaMemcpy) in between.",
       )
   }
 
@@ -978,9 +975,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     "cudaMemsetAsync",
     "cudaStreamCreate",
     "cudaStreamCreateWithFlags",
-    // The host can access managed memory while a kernel runs, so launches
-    // cannot be taken to be synchronous
+    // The host can access managed and mapped memory while a kernel runs, so
+    // launches cannot be taken to be synchronous
     "cudaMallocManaged",
+    "cudaHostGetDevicePointer",
   )
 
   // CUDA kernels
@@ -1165,8 +1163,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   }
 
   def rewriteUnit(cppUnit: CPPTranslationUnit[Pre]): Unit = {
+    // Without main, streams may come from code that is not here
+    val hasMain = cppUnit.declarations.exists {
+      case func: CPPFunctionDefinition[Pre] =>
+        CPP.getDeclaratorInfo(func.declarator).name == "main"
+      case _ => false
+    }
     cudaNonBlockingStreams =
-      cudaNonBlockingStreams || cppUnit.exists {
+      cudaNonBlockingStreams || !hasMain || cppUnit.exists {
         case CPPInvocation(
               CPPLocal("cudaStreamCreateWithFlags", _),
               Seq(_, flags),
@@ -1180,7 +1184,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
     cudaManagedMemory =
       cudaManagedMemory || cppUnit.exists {
-        case CPPInvocation(CPPLocal("cudaMallocManaged", _), _, _, _) => true
+        case CPPInvocation(
+              CPPLocal("cudaMallocManaged" | "cudaHostGetDevicePointer", _),
+              _,
+              _,
+              _,
+            ) =>
+          true
       }
     cudaUsesStreams =
       cudaUsesStreams || cppUnit.exists {
@@ -1267,7 +1277,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         }
         if (!func.specs.exists(_.isInstanceOf[CPPCudaDeviceFunction[Pre]])) {
           checkHostMemory(func)
-          checkMappedMemorySync(func)
+          checkStreamParameters(func)
         }
     }
     func.drop()
@@ -4080,12 +4090,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           val s = c_const[Post](0)
           Block(
             Seq(cudaOnStream(inv, Some(s), copy, inv.blame)) ++
-              Option.when(isKind(kind, 1))(StreamSynchronize[Post](
-                s,
-                giveBack = true,
-                Seq(rw.dispatch(srcP)),
-                more = false,
-              ))
+              // Not when the source and the destination may be in one block
+              Option.when(isKind(kind, 1) && !cudaManagedMemory)(
+                StreamSynchronize[Post](
+                  s,
+                  giveBack = true,
+                  Seq(rw.dispatch(srcP)),
+                  more = false,
+                )
+              )
           )
         case None if cudaUsesStreams =>
           // The copy is work of the default stream, that the host waits for
@@ -5142,69 +5155,40 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       func: CPPFunctionDefinition[Pre]
   ): Expr[Pre] => Boolean = deviceAnalysis(func)._1
 
-  /** A kernel launch is asynchronous: the host may only access mapped host
-    * memory (cudaHostAlloc and cudaHostGetDevicePointer) again after a
-    * synchronising call. Decision: a static check along the code, in order:
-    * after a launch, an access to mapped memory before the next synchronising
-    * call (anywhere, also in a branch) is reported.
+  /** The address of a parameter must not go to a stream: the parameter is gone
+    * when the function returns, while the stream may still use it. (For locals,
+    * see blockWithStreamLocals.)
     */
-  private def checkMappedMemorySync(func: CPPFunctionDefinition[Pre]): Unit = {
-    // The encoding of streams already takes the memory away from the host
-    if (cudaUsesStreams)
-      return
-    val mapped: Set[CPPNameTarget[Pre]] =
-      func.body.collect {
+  private def checkStreamParameters(func: CPPFunctionDefinition[Pre]): Unit =
+    if (cudaUsesStreams) {
+      def address(e: Expr[Pre]): Boolean =
+        stripCasts(e) match {
+          case AddrOf(l: CPPLocal[Pre]) =>
+            l.ref.exists(_.isInstanceOf[RefCPPParam[Pre]])
+          case AmbiguousPlus(a, b) => address(a) || address(b)
+          case _ => false
+        }
+      func.body.foreach {
         case CPPInvocation(
-              CPPLocal("cudaHostGetDevicePointer", _),
-              Seq(_, h, _),
+              CPPLocal("cudaMemcpyAsync" | "cudaMemsetAsync", _),
+              args,
               _,
               _,
             ) =>
-          stripCasts(h) match {
-            case l: CPPLocal[Pre] => l.ref.toSeq
-            case _ => Nil
-          }
-      }.flatten.toSet
-    if (mapped.isEmpty)
-      return
-    val syncs = Set(
-      "cudaDeviceSynchronize",
-      "cudaMemcpy",
-      "cudaStreamSynchronize",
-      "cudaEventSynchronize",
-      "cudaFreeHost",
-      "cudaFree",
-    )
-    def isMapped(e: Expr[Pre]): Boolean =
-      stripCasts(e) match {
-        case l: CPPLocal[Pre] => l.ref.exists(mapped.contains)
-        case AmbiguousPlus(a, b) => isMapped(a) || isMapped(b)
-        case _ => false
-      }
-    // Also specifications (e.g. an assert about the result): before the
-    // synchronisation, they talk about memory that the kernel may still change
-    var pending: Option[Node[Pre]] = None
-    def walk(n: Node[Pre]): Unit =
-      n match {
+          args.find(address).foreach(a => throw StreamUsesParameter(a))
         case launch: CPPCudaKernelLaunch[Pre] =>
-          launch.subnodes.foreach(walk)
-          pending = Some(launch)
-        case inv @ CPPInvocation(CPPLocal(name, _), _, _, _)
-            if syncs.contains(name) =>
-          // The arguments are evaluated before the call synchronises
-          inv.subnodes.foreach(walk)
-          pending = None
-        case AddrOf(AmbiguousSubscript(base, idx)) => walk(base); walk(idx)
-        case access @ AmbiguousSubscript(base, _) if isMapped(base) =>
-          pending.foreach(l => throw CudaMappedMemoryBeforeSync(access, l))
-          access.subnodes.foreach(walk)
-        case access @ DerefPointer(p) if isMapped(p) =>
-          pending.foreach(l => throw CudaMappedMemoryBeforeSync(access, l))
-          access.subnodes.foreach(walk)
-        case other => other.subnodes.foreach(walk)
+          launch.args.find(address).foreach(a => throw StreamUsesParameter(a))
+        case inv: CPPInvocation[Pre]
+            if inv.ref.exists(_.isInstanceOf[RefCPPFunctionDefinition[Pre]]) =>
+          inv.args.find(address).foreach(a => throw StreamUsesParameter(a))
+        // Another pointer to it, that may be given to a stream
+        case CPPInit(_, Some(value)) if address(value) =>
+          throw StreamUsesParameter(value)
+        case PreAssignExpression(_, value) if address(value) =>
+          throw StreamUsesParameter(value)
+        case _ =>
       }
-    walk(func.body)
-  }
+    }
 
   /** The arguments of printf (and fprintf) must match the conversions of a
     * literal format: there must be one for every conversion, of a fitting kind

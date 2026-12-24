@@ -122,21 +122,21 @@ int main() {
   assert(false);
 """)
 
-  // Without the assumptions, a program must check the launch, and the
-  // synchronisation, which returns the errors of the earlier copies
-  vercors should verify using silicon in "Work on one stream, where calls may fail" cuda failingProgram("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  // Without the assumptions, a program must check every call, the
+  // launch, and the synchronisation (for copies that fail later)
+  vercors should verify using silicon in "Work on one stream, where calls may fail" cuda failingProgram("""  check(cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s));
   inc<<<4, 32, 0, s>>>(a, b);
   check(cudaGetLastError());
-  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  check(cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s));
   check(cudaStreamSynchronize(s));
   //@ assert g[7] == 8;
   h[0] = 1;
 """)
 
   // Only cudaGetLastError reports that a launch has failed
-  vercors should fail withCode "assertFailed:false" using silicon in "A launch that may have failed" cuda failingProgram("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  vercors should fail withCode "assertFailed:false" using silicon in "A launch that may have failed" cuda failingProgram("""  check(cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s));
   inc<<<4, 32, 0, s>>>(a, b);
-  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  check(cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s));
   check(cudaStreamSynchronize(s));
   //@ assert g[7] == 8;
 """)
@@ -405,4 +405,124 @@ int main() {
 
   vercors should fail withCode "notMaintained:perm" using silicon in "Double buffering that does not wait for the kernel" cuda
     changed("    check(cudaStreamSynchronize(compute));\n", "")
+
+  // The kind of a stream from elsewhere is unknown: it may be a non-blocking one
+  vercors should fail withCode "preFailed:perm" using silicon in "Work on an unknown stream after a synchronous copy" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+
+/*@
+  requires cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
+  requires s > 0 ** cuda_stream(s);
+  requires d != NULL && \pointer_length(d) == 32 && h != NULL && \pointer_length(h) == 32;
+  requires (\forall* int i; 0 <= i && i < 32; Perm({:d[i]:}, write));
+  requires (\forall* int i; 0 <= i && i < 32; Perm({:h[i]:}, write));
+@*/
+void f(cudaStream_t s, /*@ device @*/ int* d, int* h) {
+  cudaMemcpy(d, h, 32 * sizeof(int), cudaMemcpyHostToDevice);
+  k<<<1, 32, 0, s>>>(d);
+}
+"""
+
+  // Without the synchronisation, the host reads memory that the kernel writes
+  vercors should fail withCode "ptrPerm" using silicon in "Mapped memory that is not always synchronised" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_mapped_memory() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
+int main(int argc, char** argv) {
+  int* h;
+  int* d;
+  cudaHostAlloc((void**)&h, 32 * sizeof(int), cudaHostAllocMapped);
+  cudaHostGetDevicePointer((void**)&d, (void*)h, 0);
+  k<<<1, 32>>>(d);
+  if (argc > 1) cudaDeviceSynchronize();
+  int x = h[7];
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "Mapped memory with synchronisation" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_mapped_memory() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
+int main(int argc, char** argv) {
+  int* h;
+  int* d;
+  cudaHostAlloc((void**)&h, 32 * sizeof(int), cudaHostAllocMapped);
+  cudaHostGetDevicePointer((void**)&d, (void*)h, 0);
+  k<<<1, 32>>>(d);
+  cudaDeviceSynchronize();
+  int x = h[7];
+  return 0;
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "A synchronous copy within managed memory" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed();
+int main() {
+  int* m;
+  cudaMallocManaged(&m, 64 * sizeof(int));
+  cudaMemcpy(m, m + 32, 32 * sizeof(int), cudaMemcpyHostToDevice);
+  int x = m[0];
+  return 0;
+}
+"""
+
+  vercors should error withCode "streamUsesLocal" in "The address of a parameter that is given to a stream" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+/*@
+  kernel_dim 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 1; }
+
+/*@
+  requires cuda_assume_copies_succeed();
+  requires s > 0 ** cuda_stream(s);
+  requires d != NULL && \pointer_length(d) == 32;
+  requires (\forall* int i; 0 <= i && i < 32; Perm({:d[i]:}, write));
+@*/
+void f(cudaStream_t s, /*@ device @*/ int* d, int v) {
+  cudaMemcpyAsync(d, &v, 1 * sizeof(int), cudaMemcpyHostToDevice, s);
+}
+"""
 }
