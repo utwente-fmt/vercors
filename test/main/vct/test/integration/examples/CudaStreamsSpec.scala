@@ -8,7 +8,8 @@ import java.nio.file.{Files, Paths}
 class CudaStreamsSpec extends VercorsSpec {
 
   // Kernels: b = a + 1, a = a + 1, and that for 64 elements
-  private val kernels = """#include <cuda_runtime.h>
+  private val kernels = """#include <assert.h>
+#include <cuda_runtime.h>
 #include <stdlib.h>
 
 /*@
@@ -118,7 +119,7 @@ int main() {
   cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
   cudaStreamSynchronize(s);
   //@ assert false;
-  if (g[7] == 8) return 1;
+  assert(false);
 """)
 
   // Without the assumptions, the check of the synchronisation is enough: it
@@ -170,7 +171,7 @@ int main() {
   cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
   cudaStreamSynchronize(s);
   //@ assert g[7] == 8;
-  if (g[7] != 8) return 1;
+  assert(g[7] == 8);
 """)
 
   vercors should fail withCode "preFailed:perm" using silicon in "Two streams that use the same memory" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
