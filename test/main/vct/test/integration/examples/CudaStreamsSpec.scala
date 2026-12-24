@@ -334,6 +334,48 @@ int main() {
   }
 """)
 
+  // Another pointer to the array is given to the stream
+  vercors should fail withCode "streamUsesLocal" using silicon in "A local array that a stream uses through another pointer" cuda program("""  {
+    int l[128];
+    int *p = l;
+    cudaMemcpyAsync(p, a, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  }
+""")
+
+  // cudaMemcpy to the device may return before the device memory is written, and
+  // a non-blocking stream does not wait for that
+  vercors should fail withCode "preFailed:perm" using silicon in "Work on a non-blocking stream after a synchronous copy" cuda program("""  cudaStream_t n;
+  check(cudaStreamCreateWithFlags(&n, cudaStreamNonBlocking));
+  cudaMemcpy(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice);
+  inc<<<4, 32, 0, n>>>(a, b);
+""")
+
+  vercors should verify using silicon in "Work on a non-blocking stream after a synchronous copy and synchronisation" cuda program("""  cudaStream_t n;
+  check(cudaStreamCreateWithFlags(&n, cudaStreamNonBlocking));
+  cudaMemcpy(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice);
+  h[0] = 3; // the source is read
+  cudaDeviceSynchronize();
+  inc<<<4, 32, 0, n>>>(a, b);
+  cudaStreamSynchronize(n);
+  //@ assert b[7] == 8;
+""")
+
+  // The host can access managed memory, so a launch is asynchronous
+  vercors should verify using silicon in "Managed memory" cuda program("""  /*@unique<1>*/ int *m;
+  check(cudaMallocManaged(&m, 128 * sizeof(int)));
+  m[5] = 1;
+  bump<<<4, 32>>>(m);
+  cudaDeviceSynchronize();
+  //@ assert m[5] == 2;
+  m[5] = 3;
+""")
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "Managed memory without synchronisation" cuda program("""  /*@unique<1>*/ int *m;
+  check(cudaMallocManaged(&m, 128 * sizeof(int)));
+  bump<<<4, 32>>>(m);
+  m[5] = 3;
+""")
+
   // Transfer-compute overlap: the GPU computes on one buffer while the next
   // chunk is copied to the other
   vercors should verify using silicon example "concepts/gpgpu/cuda_double_buffer.cu"

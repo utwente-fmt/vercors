@@ -139,6 +139,14 @@ cudaError_t cudaMallocHost(void** ptr, size_t size, unsigned int flags = 0);
 cudaError_t cudaHostAlloc(void** ptr, size_t size, unsigned int flags);
 cudaError_t cudaFreeHost(void* ptr);
 
+// Managed (unified) memory, that the host and the device both access. In a
+// program that uses it, a launch without a stream is work of the default
+// stream: the host can only access the memory of the kernel again after a
+// synchronisation, as for other streams (see Streams).
+#define cudaMemAttachGlobal 1
+#define cudaMemAttachHost 2
+cudaError_t cudaMallocManaged(void** devPtr, size_t size, unsigned int flags = 1);
+
 // Mapped (zero-copy) host memory: there is one heap in VerCors, so the device
 // pointer of host memory is the host pointer itself. cudaHostGetDevicePointer
 // sets it only when it returns cudaSuccess.

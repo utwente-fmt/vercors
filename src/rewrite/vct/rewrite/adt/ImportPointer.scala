@@ -426,6 +426,8 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
     * the program.
     */
   private var views: Seq[(Type[Pre], BigInt)] = Nil
+  // Whether permissions go from view to view, as with events
+  private var transfersViews: Boolean = false
 
   /** Moves all permissions in the view of stream `from`, with the values: to
     * the host, to the view of another stream, or nowhere (they are lost). For
@@ -474,11 +476,15 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
           host: Expr[Post] => Expr[Post],
           target: Expr[Post] => Expr[Post],
           triggerOnField: Boolean,
+          // Instead of the permission that the source holds, when that is
+          // the same (and not none) for all values
+          uniform: Option[Expr[Post]] = None,
       ): Seq[Statement[Post]] = {
         val viewField = field(element, Some(unique))
         def bind() = new Variable[Post](t)(o.where(name = "i"))
         def held(i: Expr[Post]): Expr[Post] =
-          CurPerm[Post](SilverFieldLocation(source(i), viewField))
+          uniform
+            .getOrElse(CurPerm[Post](SilverFieldLocation(source(i), viewField)))
         def give(
             place: Expr[Post] => Expr[Post],
             f: Ref[Post, SilverField[Post]],
@@ -505,7 +511,10 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
             Inhale(Forall[Post](
               Seq(i2),
               trigger(i2.get),
-              (range(i2.get) && (held(i2.get) > NoPerm[Post]())) ==>
+              (if (uniform.isDefined)
+                 range(i2.get)
+               else
+                 range(i2.get) && (held(i2.get) > NoPerm[Post]())) ==>
                 (SilverDeref(place(i2.get), f)(panic) ===
                   SilverDeref(source(i2.get), viewField)(panic)),
             )),
@@ -550,18 +559,66 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
               pointerView.ref,
               Seq(stream, ptr),
             )
-          val moves = moveAll(
-            TInt(),
-            i =>
-              (const[Post](0) <= offsetOf(ptr) + i) &&
-                (offsetOf(ptr) + i < blockLengthOf(ptr)),
-            element,
-            view,
-            i => derefOf(add(viewOf(s.get), i)),
-            i => derefOf(add(ptr, i)),
-            i => derefOf(add(viewOf(t.get), i)),
-            triggerOnField = false,
-          )
+          def range(i: Expr[Post]): Expr[Post] =
+            (const[Post](0) <= offsetOf(ptr) + i) &&
+              (offsetOf(ptr) + i < blockLengthOf(ptr))
+          def source(i: Expr[Post]): Expr[Post] = derefOf(add(viewOf(s.get), i))
+          def held(i: Expr[Post]): Expr[Post] =
+            CurPerm[Post](
+              SilverFieldLocation(source(i), field(element, Some(view)))
+            )
+          def movesOf(uniform: Option[Expr[Post]]) =
+            moveAll(
+              TInt(),
+              range,
+              element,
+              view,
+              source,
+              i => derefOf(add(ptr, i)),
+              i => derefOf(add(viewOf(t.get), i)),
+              triggerOnField = false,
+              uniform,
+            )
+          // Often, the source holds nothing, or the same permission for the
+          // whole block. When permissions go through several views, that is
+          // much easier for the backend than an amount for each location.
+          // (`have` is the permission for the first one.) Otherwise, the extra
+          // case costs more than it gains.
+          val have = new Variable[Post](TRational())(o.where(name = "have"))
+          val i = new Variable[Post](TInt())(o.where(name = "i"))
+          def uniformMoves =
+            Seq(Scope[Post](
+              Seq(have),
+              Block(Seq(
+                assignLocal(
+                  have.get,
+                  Select[Post](
+                    const[Post](0) < blockLengthOf(ptr),
+                    held(const[Post](0) - offsetOf(ptr)),
+                    NoPerm[Post](),
+                  ),
+                ),
+                Branch[Post](Seq(
+                  (
+                    Forall[Post](
+                      Seq(i),
+                      Seq(Seq(source(i.get))),
+                      range(i.get) ==> (held(i.get) === have.get),
+                    ),
+                    Branch[Post](Seq((
+                      have.get > NoPerm[Post](),
+                      Block(movesOf(Some(have.get))),
+                    ))),
+                  ),
+                  (tt[Post], Block(movesOf(None))),
+                )),
+              )),
+            ))
+          val moves =
+            if (transfersViews)
+              uniformMoves
+            else
+              movesOf(None)
           p.t match {
             case TPointer(_, _) =>
               Seq(Branch[Post](Seq((Not(OptEmpty(dispatch(p))), Block(moves)))))
@@ -640,6 +697,7 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
         case PointerCast(from, to, _, _) if from.t != to =>
           Seq(from.t.asPointer.get.element, to.asPointer.get.element)
       }.toSet
+    transfersViews = program.exists { case _: StreamTransfer[Pre] => true }
     views =
       program.collect {
         case TPointer(element, Some(u)) if StreamViews.isView(Some(u)) =>

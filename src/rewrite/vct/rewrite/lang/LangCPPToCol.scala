@@ -963,11 +963,20 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   // Whether the program gives work to streams. Then the default stream (0) is
   // asynchronous too: launches without a stream, cudaMemset, etc.
   private var cudaUsesStreams: Boolean = false
+  // Whether the program may create a stream that does not wait for the default
+  // stream (cudaStreamNonBlocking). Then the order between cudaMemcpy, which is
+  // work of the default stream, and later work of that stream matters.
+  private var cudaNonBlockingStreams: Boolean = false
+  // Whether the program has memory that the host and the device both access
+  private var cudaManagedMemory: Boolean = false
   private val cudaStreamCalls = Set(
     "cudaMemcpyAsync",
     "cudaMemsetAsync",
     "cudaStreamCreate",
     "cudaStreamCreateWithFlags",
+    // The host can access managed memory while a kernel runs, so launches
+    // cannot be taken to be synchronous
+    "cudaMallocManaged",
   )
 
   // CUDA kernels
@@ -1152,6 +1161,23 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   }
 
   def rewriteUnit(cppUnit: CPPTranslationUnit[Pre]): Unit = {
+    cudaNonBlockingStreams =
+      cudaNonBlockingStreams || cppUnit.exists {
+        case CPPInvocation(
+              CPPLocal("cudaStreamCreateWithFlags", _),
+              Seq(_, flags),
+              _,
+              _,
+            ) =>
+          stripCasts(flags) match {
+            case CIntegerValue(v, _) => v != 0
+            case _ => true
+          }
+      }
+    cudaManagedMemory =
+      cudaManagedMemory || cppUnit.exists {
+        case CPPInvocation(CPPLocal("cudaMallocManaged", _), _, _, _) => true
+      }
     cudaUsesStreams =
       cudaUsesStreams || cppUnit.exists {
         case launch: CPPCudaKernelLaunch[Pre] => launch.stream.isDefined
@@ -1707,7 +1733,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       // Pinned host memory: allocated as with cudaMalloc (one heap); the
       // flags do not matter for verification
       case (
-            CPPLocal("cudaMallocHost" | "cudaHostAlloc", Seq()),
+            CPPLocal(
+              "cudaMallocHost" | "cudaHostAlloc" | "cudaMallocManaged",
+              Seq(),
+            ),
             Seq(ptr, bytes, _*),
           ) =>
         return cudaMalloc(inv, ptr, bytes)
@@ -4022,6 +4051,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
     val effect =
       stream match {
+        case None if mayReturnEarly(kind) =>
+          // Work of the default stream. When cudaMemcpy returns, the source has
+          // been read, but the device may still be writing the destination. That
+          // work of the default stream before the copy is done, as is reading
+          // the source: when the source is memory of the host, it comes back.
+          val s = c_const[Post](0)
+          Block(
+            Seq(cudaOnStream(inv, Some(s), copy, inv.blame)) ++
+              Option.when(isKind(kind, 1))(StreamSynchronize[Post](
+                s,
+                giveBack = true,
+                Seq(rw.dispatch(srcP)),
+                more = false,
+              ))
+          )
         case None if cudaUsesStreams =>
           // The copy is work of the default stream, that the host waits for
           Block(Seq(cudaSynchronize(inv, None), Eval(copy)))
@@ -4034,6 +4078,24 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       async = stream.isDefined,
     )
   }
+
+  private def isKind(kind: Expr[Pre], value: Int): Boolean =
+    stripCasts(kind) match {
+      case CIntegerValue(v, _) => v == value
+      case _ => false
+    }
+
+  /** Whether cudaMemcpy of this kind may return before the copy is done, in a
+    * way that matters. A copy to the host is done when cudaMemcpy returns. For
+    * a copy to the device, that is only promised for the source. The host does
+    * not access the destination (unless there is managed memory), and work that
+    * is given to a stream later waits for the default stream, unless the stream
+    * is a non-blocking one. So only programs with managed memory or such
+    * streams can see that the copy is not done.
+    */
+  private def mayReturnEarly(kind: Expr[Pre]): Boolean =
+    cudaUsesStreams && (cudaNonBlockingStreams || cudaManagedMemory) &&
+      !isKind(kind, 0) && !isKind(kind, 2)
 
   /** The stream of a call; without a stream, the default stream. */
   private def cudaStream(stream: Option[Expr[Pre]])(
@@ -4186,6 +4248,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private def isStreamWork(n: Node[Pre]): Boolean =
     n match {
       case _: CPPCudaKernelLaunch[Pre] => true
+      case CPPInvocation(CPPLocal("cudaMemcpy", _), Seq(_, _, _, kind), _, _) =>
+        mayReturnEarly(kind)
       case CPPInvocation(CPPLocal(name, _), _, _, _) =>
         Set(
           "cudaMemcpyAsync",
@@ -4405,6 +4469,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           ) if on(stream.headOption) =>
         Seq(dst, src)
       case CPPInvocation(
+            CPPLocal("cudaMemcpy", _),
+            Seq(dst, src, _, kind),
+            _,
+            _,
+          ) if mayReturnEarly(kind) && on(None) =>
+        Seq(dst, src)
+      case CPPInvocation(
             CPPLocal("cudaMemsetAsync" | "cudaMemset", _),
             Seq(p, _, _, stream @ _*),
             _,
@@ -4531,21 +4602,26 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             case AmbiguousMinus(a, _) => pointsTo(a)
             case _ => false
           }
+        // Another pointer to the local: that may be given to a stream too
+        lazy val hasAlias = block.exists {
+          case PreAssignExpression(_, value) => pointsTo(value)
+          case CPPInit(_, Some(value)) => pointsTo(value)
+        }
         block.collectFirst {
           case inv @ CPPInvocation(
                 CPPLocal("cudaMemcpyAsync" | "cudaMemsetAsync", _),
                 args,
                 _,
                 _,
-              ) if args.exists(pointsTo) =>
+              ) if hasAlias || args.exists(pointsTo) =>
             (decl, inv, inv.blame)
           case inv: CPPInvocation[Pre]
               if inv.ref
                 .exists(_.isInstanceOf[RefCPPFunctionDefinition[Pre]]) &&
-                inv.args.exists(pointsTo) =>
+                (hasAlias || inv.args.exists(pointsTo)) =>
             (decl, inv, inv.blame)
           case launch: CPPCudaKernelLaunch[Pre]
-              if launch.args.exists(pointsTo) =>
+              if hasAlias || launch.args.exists(pointsTo) =>
             (decl, launch, launch.blame)
         }
       }
@@ -4706,7 +4782,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val allocations = func.body.collect {
       case CPPInvocation(
             CPPLocal(
-              "cudaMalloc" | "cudaMallocHost" |
+              "cudaMalloc" | "cudaMallocHost" | "cudaMallocManaged" |
               "cudaHostAlloc" | "cudaHostGetDevicePointer",
               _,
             ),
@@ -5188,9 +5264,19 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val (device, assignments) = deviceAnalysis(func)
     def isPointer(e: Expr[Pre]): Boolean =
       CPP.unwrappedType(e.t).asPointer.isDefined
+    // Managed memory is memory of the host and of the device
+    val managedRefs: Set[CPPNameTarget[Pre]] =
+      func.body.collect {
+        case CPPInvocation(CPPLocal("cudaMallocManaged", _), p +: _, _, _) =>
+          stripCasts(p) match {
+            case AddrOf(l: CPPLocal[Pre]) => l.ref.toSeq
+            case _ => Nil
+          }
+      }.flatten.toSet
+    def managed(l: CPPLocal[Pre]): Boolean = l.ref.exists(managedRefs)
     def host(e: Expr[Pre]): Boolean =
       stripCasts(e) match {
-        case l: CPPLocal[Pre] => isPointer(l) && !device(l)
+        case l: CPPLocal[Pre] => isPointer(l) && !device(l) && !managed(l)
         case AddrOf(AmbiguousSubscript(base, _)) => host(base)
         case AddrOf(_) => true
         case AmbiguousPlus(a, b) =>
