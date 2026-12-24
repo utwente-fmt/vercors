@@ -264,6 +264,7 @@ case class LangSpecificToCol[Pre <: Generation](
       case func: Function[Pre] => {
         super.dispatch(func)
         cpp.storeIfSYCLFunction(func)
+        cpp.storeIfCudaFunction(func)
       }
 
       case func: LLVMFunctionDefinition[Pre] => llvm.rewriteFunctionDef(func)

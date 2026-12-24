@@ -1462,6 +1462,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         (rw.dispatch(e), rw.succ(v))
       },
       stream = None,
+      streamSources = Nil,
     )(inv.blame)
   }
 
@@ -2063,6 +2064,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           (rw.dispatch(e), rw.succ(v))
         },
         stream = None,
+        streamSources = Nil,
       )(kernel.blame)
     kernel.ref.get match {
       case target: SpecInvocationTarget[_] => ???

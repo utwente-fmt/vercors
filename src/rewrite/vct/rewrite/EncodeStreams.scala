@@ -193,8 +193,8 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     implicit val o: Origin = e.o
     checkMemory(e)
     e match {
-      case StreamInvocation(stream, inv: ProcedureInvocation[Pre]) =>
-        currentCall.having(inv) { encode(stream, inv) }
+      case StreamInvocation(stream, sources, inv: ProcedureInvocation[Pre]) =>
+        currentCall.having(inv) { encode(stream, sources, inv) }
       case inv: FunctionInvocation[Pre]
           if viewParams.nonEmpty && inv.args.exists(isView) =>
         val views =
@@ -330,6 +330,7 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
   private def give(
       host: Need,
       view: Need,
+      sources: Seq[Need],
       call: ProcedureInvocation[Post],
   ): Statement[Post] = {
     // Not user code, so not checked by DetectDeadCode
@@ -337,22 +338,24 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     val blame = GiveToStream(call)
     val panic = PanicBlame("This follows from the condition of the branch.")
     val viewValue = InlinePattern[Post](value(view.loc))
-    val hostValue = value(host.loc, ReadForStream(call))
+    def hostValue(from: Need) = value(from.loc, ReadForStream(call))
     def triggeredLoc(loc: Location[Post]): Location[Post] =
       InLinePatternLocation(location(loc), InlinePattern[Post](value(loc)))
-    def cond(c: Expr[Post] => Expr[Post]): Expr[Post] =
-      all(view, resource = false)(c(CurPerm(triggeredLoc(view.loc))))
+    def cond(n: Need)(c: Expr[Post] => Expr[Post]): Expr[Post] =
+      all(n, resource = false)(c(CurPerm(triggeredLoc(n.loc))))
+    def check(n: Need)(c: Expr[Post] => Expr[Post]): Statement[Post] =
+      Assert(witness(n)(c(held(n.loc))))(panic)
     def holds(p: Expr[Post]): Expr[Post] = GreaterEq[Post](p, view.amount)
     def none(p: Expr[Post]): Expr[Post] = p === NoPerm[Post]()
     def triggered(n: Need, amount: Expr[Post]): Expr[Post] =
       Perm[Post](triggeredLoc(n.loc), amount)
     // The stream has nothing yet: all of it moves
-    val whole = Block[Post](Seq(
-      Assert(witness(view)(none(held(view.loc))))(panic),
-      Inhale(all(view, resource = true)(triggered(view, view.amount))),
-      Inhale(all(view, resource = false)(viewValue === hostValue)),
-      Exhale(all(host, resource = true)(triggered(host, host.amount)))(blame),
-    ))
+    def whole(from: Need) =
+      Block[Post](Seq(
+        Inhale(all(view, resource = true)(triggered(view, view.amount))),
+        Inhale(all(view, resource = false)(viewValue === hostValue(from))),
+        Exhale(all(from, resource = true)(triggered(from, from.amount)))(blame),
+      ))
     // The stream has a part: the rest moves
     val before = new LabelDecl[Post]()(o.where(name = "before_give"))
     val lack =
@@ -370,16 +373,23 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
       Inhale(all(view, resource = true)(triggered(view, lack))),
       Inhale(all(view, resource = false)(Implies[Post](
         Greater[Post](lack, NoPerm[Post]()),
-        viewValue === Old[Post](hostValue, Some(before.ref))(PanicBlame(
+        viewValue === Old[Post](hostValue(host), Some(before.ref))(PanicBlame(
           "The label is reached."
         )),
       ))),
     ))
-    Branch[Post](Seq[(Expr[Post], Statement[Post])](
-      (cond(holds), Assert(witness(view)(holds(held(view.loc))))(panic)),
-      (cond(none), whole),
-      (tt, part),
-    ))
+    Branch[Post](
+      Seq[(Expr[Post], Statement[Post])](
+        (cond(view)(holds), check(view)(holds))
+      ) ++
+        // An event that the stream recorded has it
+        sources.map(from =>
+          (cond(from)(holds), Block(Seq(check(from)(holds), whole(from))))
+        ) ++ Seq[(Expr[Post], Statement[Post])](
+          (cond(view)(none), Block(Seq(check(view)(none), whole(host)))),
+          (tt, part),
+        )
+    )
   }
 
   /** Work that has less than write permission to a location leaves its value as
@@ -400,9 +410,11 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     )))
   }
 
-  private def encode(stream: Expr[Pre], inv: ProcedureInvocation[Pre])(
-      implicit o: Origin
-  ): Expr[Post] = {
+  private def encode(
+      stream: Expr[Pre],
+      sources: Seq[Expr[Pre]],
+      inv: ProcedureInvocation[Pre],
+  )(implicit o: Origin): Expr[Post] = {
     val proc = inv.ref.decl
     if (inv.outArgs.nonEmpty || inv.typeArgs.nonEmpty)
       unsupported(inv, "it has out or type parameters.")
@@ -451,6 +463,17 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     val requires =
       unfoldStar(copy.contract.contextEverywhere) ++
         unfoldPredicate(copy.contract.requires).flatMap(unfoldStar)
+    val sourceVars = sources
+      .map(_ => new Variable[Post](TInt())(o.where(name = "source")))
+    val toSources = sourceVars.map { source =>
+      Substitute[Post](
+        copy.args.map(_.get: Expr[Post]).zip(proc.args.zip(args).map {
+          case (param, v) if isPointer(param.t) =>
+            StreamView[Post](source.get, v.get)(PointerNullInCall(inv))
+          case (_, v) => v.get
+        }).toMap ++ givenSubs
+      )
+    }
     def substitute(need: Need, sub: Substitute[Post]): Need =
       need.copy(
         guards = need.guards.map(sub.dispatch),
@@ -459,8 +482,14 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
       )
     val allNeeds = requires.filter(_.t == TResource[Post]())
       .flatMap(needs(inv, _))
-    val gives = allNeeds
-      .map(n => give(substitute(n, toHost), substitute(n, toView), call))
+    val gives = allNeeds.map(n =>
+      give(
+        substitute(n, toHost),
+        substitute(n, toView),
+        toSources.map(substitute(n, _)),
+        call,
+      )
+    )
     val reads = allNeeds.filter(_.amount != WritePerm[Post]())
       .map(substitute(_, toView))
     val before = new LabelDecl[Post]()(o.where(name = "before_work"))
@@ -471,13 +500,17 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         Seq(labelStatement(before))
 
     ScopedExpr(
-      (s +: args) ++ givens,
+      ((s +: sourceVars) ++ args) ++ givens,
       With(
-        Block((assignLocal(s.get, dispatch(stream)) +: args.zip(inv.args).map {
-          case (v, e) => assignLocal(v.get, dispatch(e))
-        }) ++ givens.zip(inv.givenMap).map { case (v, (_, e)) =>
-          assignLocal(v.get, dispatch(e))
-        } ++ gives ++ label),
+        Block(
+          (assignLocal(s.get, dispatch(stream)) +: sourceVars.zip(sources)
+            .map { case (v, e) => assignLocal(v.get, dispatch(e)) }) ++
+            (args.zip(inv.args).map { case (v, e) =>
+              assignLocal(v.get, dispatch(e))
+            }) ++ givens.zip(inv.givenMap).map { case (v, (_, e)) =>
+              assignLocal(v.get, dispatch(e))
+            } ++ gives ++ label
+        ),
         if (reads.isEmpty)
           call
         else

@@ -87,6 +87,12 @@ case object ImportPointer extends ImportADTBuilder("pointer") {
       }
   }
 
+  /** Where the permissions of a stream go. */
+  private sealed trait ViewTarget[+G]
+  private case object ToHost extends ViewTarget[Nothing]
+  private case class ToView[G](stream: Expr[G]) extends ViewTarget[G]
+  private case object Nowhere extends ViewTarget[Nothing]
+
   private sealed trait Context
   private final case class InAxiom() extends Context
 }
@@ -421,8 +427,9 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
     */
   private var views: Seq[(Type[Pre], BigInt)] = Nil
 
-  /** All work of the stream is done: all permissions in its view go to the
-    * host, with the values. For each kind of memory:
+  /** Moves all permissions in the view of stream `from`, with the values: to
+    * the host, to the view of another stream, or nowhere (they are lost). For
+    * each kind of memory, e.g. for the host:
     * {{{
     * inhale forall r: Ref :: acc(r.f, perm(ref_view(s, r).f_stream))
     * inhale forall r: Ref :: perm(ref_view(s, r).f_stream) > none ==>
@@ -431,67 +438,87 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
     *   acc(ref_view(s, r).f_stream, perm(ref_view(s, r).f_stream))
     * }}}
     */
-  private def synchronize(stream: Expr[Pre], giveBack: Boolean)(
+  private def move(from: Expr[Pre], to: ViewTarget[Pre])(
       implicit o: Origin
   ): Statement[Post] =
     if (views.isEmpty)
       Block(Nil)
     else {
-      val s = new Variable[Post](TInt())(o.where(name = "stream"))
+      val s = new Variable[Post](TInt())(o.where(name = "from_stream"))
+      val t = new Variable[Post](TInt())(o.where(name = "to_stream"))
       val panic = PanicBlame("The stream holds the permission.")
-      Scope(
-        Seq(s),
-        Block(
-          Seq(assignLocal(s.get, dispatch(stream)), viewLemma(s.get)) ++
-            views.flatMap { case (element, unique) =>
-              val newT = dispatch(element)
-              def field(u: Option[BigInt]): Ref[Post, SilverField[Post]] =
-                pointerField.getOrElseUpdate(
-                  (newT, u),
-                  globalDeclarations
-                    .declare(new SilverField(newT)(PointerField(element, u))),
-                ).ref
+      val moves = views.flatMap { case (element, unique) =>
+        val newT = dispatch(element)
+        def field(u: Option[BigInt]): Ref[Post, SilverField[Post]] =
+          pointerField.getOrElseUpdate(
+            (newT, u),
+            globalDeclarations
+              .declare(new SilverField(newT)(PointerField(element, u))),
+          ).ref
+        val viewField = field(Some(unique))
+        def refView1(stream: Expr[Post], r: Variable[Post]): Expr[Post] =
+          adtFunctionInvocation(refView.ref, args = Seq(stream, r.get))
+        def held(r: Variable[Post]): Expr[Post] =
+          CurPerm[Post](SilverFieldLocation(refView1(s.get, r), viewField))
+        def ref() = new Variable[Post](TRef())(o.where(name = "r"))
+        def give(
+            target: Variable[Post] => Expr[Post],
+            field: Ref[Post, SilverField[Post]],
+            trigger: Expr[Post] => Expr[Post],
+        ): Seq[Statement[Post]] = {
+          val r1 = ref()
+          val r2 = ref()
+          Seq[Statement[Post]](
+            Inhale(
+              Starall[Post](
+                Seq(r1),
+                Seq(Seq(trigger(target(r1)))),
+                Perm(SilverFieldLocation(target(r1), field), held(r1)),
+              )(panic)
+            ),
+            Inhale(Forall[Post](
+              Seq(r2),
+              Seq(Seq(trigger(target(r2)))),
+              (held(r2) > NoPerm[Post]()) ==>
+                (SilverDeref(target(r2), field)(panic) ===
+                  SilverDeref(refView1(s.get, r2), viewField)(panic)),
+            )),
+          )
+        }
+        val given =
+          to match {
+            case Nowhere => Nil
+            case ToHost =>
               val hostField = field(StreamViews.hostUnique(unique))
-              val viewField = field(Some(unique))
-              def view(r: Variable[Post]): Expr[Post] =
-                adtFunctionInvocation(refView.ref, args = Seq(s.get, r.get))
-              def held(r: Variable[Post]): Expr[Post] =
-                CurPerm[Post](SilverFieldLocation(view(r), viewField))
-              def ref() = new Variable[Post](TRef())(o.where(name = "r"))
-              val r1 = ref()
-              val r2 = ref()
-              val r3 = ref()
-              val back = Seq[Statement[Post]](
-                Inhale(
-                  Starall[Post](
-                    Seq(r1),
-                    Seq(Seq(SilverDeref(r1.get, hostField)(panic))),
-                    Perm(SilverFieldLocation(r1.get, hostField), held(r1)),
-                  )(panic)
-                ),
-                Inhale(Forall[Post](
-                  Seq(r2),
-                  Seq(Seq(SilverDeref(r2.get, hostField)(panic))),
-                  (held(r2) > NoPerm[Post]()) ==>
-                    (SilverDeref(r2.get, hostField)(panic) ===
-                      SilverDeref(view(r2), viewField)(panic)),
-                )),
+              give(_.get, hostField, SilverDeref(_, hostField)(panic))
+            case ToView(_) =>
+              give(refView1(t.get, _), viewField, target => target)
+          }
+        val r3 = ref()
+        given :+ Exhale[Post](
+          Starall[Post](
+            Seq(r3),
+            Seq(Seq(refView1(s.get, r3))),
+            Perm(SilverFieldLocation(refView1(s.get, r3), viewField), held(r3)),
+          )(panic)
+        )(panic)
+      }
+      val init = Seq(assignLocal(s.get, dispatch(from)), viewLemma(s.get))
+      to match {
+        case ToView(target) =>
+          Scope(
+            Seq(s, t),
+            Block(
+              init ++ Seq(
+                assignLocal(t.get, dispatch(target)),
+                viewLemma(t.get),
+                // Moving to the same view would first double the permissions
+                Branch(Seq((s.get !== t.get, Block(moves)))),
               )
-              val gone =
-                Exhale[Post](
-                  Starall[Post](
-                    Seq(r3),
-                    Seq(Seq(view(r3))),
-                    Perm(SilverFieldLocation(view(r3), viewField), held(r3)),
-                  )(panic)
-                )(panic)
-              if (giveBack)
-                back :+ gone
-              else
-                Seq(gone)
-            }
-        ),
-      )
+            ),
+          )
+        case _ => Scope(Seq(s), Block(init ++ moves))
+      }
     }
 
   private def unwrapOption(
@@ -658,7 +685,15 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
   override def postCoerce(s: Statement[Pre]): Statement[Post] = {
     implicit val o: Origin = s.o
     s match {
-      case StreamSynchronize(stream, giveBack) => synchronize(stream, giveBack)
+      case StreamSynchronize(stream, giveBack) =>
+        move(
+          stream,
+          if (giveBack)
+            ToHost
+          else
+            Nowhere,
+        )
+      case StreamTransfer(from, to) => move(from, ToView(to))
       case scope: Scope[Pre] =>
         scope.rewrite(body = Block(scope.locals.collect {
           case WithExactType(v, oldT: TNonNullPointer[Pre]) => {

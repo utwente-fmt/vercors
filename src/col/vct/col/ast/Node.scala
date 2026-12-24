@@ -3267,6 +3267,7 @@ final case class GpuKernelLaunch[G](
     givenArgs: Seq[(Ref[G, Variable[G]], Expr[G])],
     yields: Seq[(Expr[G], Ref[G, Variable[G]])],
     stream: Option[Expr[G]],
+    streamSources: Seq[Expr[G]],
 )(val blame: Blame[InvocationFailure])(implicit val o: Origin)
     extends Expr[G] with GpuKernelLaunchImpl[G]
 
@@ -3281,11 +3282,16 @@ final case class StreamView[G](stream: Expr[G], pointer: Expr[G])(
     extends Expr[G] with StreamViewImpl[G] with PossibleTrigger[G]
 
 /** Gives the invocation `inv` of a procedure to a GPU stream, which executes it
-  * after all earlier work of the stream, asynchronously from the host.
+  * after all earlier work of the stream, asynchronously from the host. The work
+  * may also use the permissions in the views `sources`: those of events that
+  * the stream recorded before.
   */
-final case class StreamInvocation[G](stream: Expr[G], inv: Expr[G])(
-    implicit val o: Origin
-) extends Expr[G] with StreamInvocationImpl[G]
+final case class StreamInvocation[G](
+    stream: Expr[G],
+    sources: Seq[Expr[G]],
+    inv: Expr[G],
+)(implicit val o: Origin)
+    extends Expr[G] with StreamInvocationImpl[G]
 
 /** Waits until all work that was given to a GPU stream is done. The host gets
   * the permissions that the stream holds, or, without `giveBack`, they are lost
@@ -3296,6 +3302,16 @@ final case class StreamSynchronize[G](stream: Expr[G], giveBack: Boolean)(
 ) extends NormallyCompletingStatement[G]
     with PurelySequentialStatement[G]
     with StreamSynchronizeImpl[G]
+
+/** Moves all permissions from the view of one stream (or event) to that of
+  * another. This is only sound when the later work of `to` waits for the work
+  * that was given to `from` until now.
+  */
+final case class StreamTransfer[G](from: Expr[G], to: Expr[G])(
+    implicit val o: Origin
+) extends NormallyCompletingStatement[G]
+    with PurelySequentialStatement[G]
+    with StreamTransferImpl[G]
 
 final case class GpuThreadIdx[G](dim: Int, t: Type[G])(implicit val o: Origin)
     extends Expr[G] with GpuThreadIdxImpl[G]

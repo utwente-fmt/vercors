@@ -1193,6 +1193,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case _ =>
     }
 
+  // cuda_event_stream from cuda_runtime.h
+  private var cudaEventStream: Option[Function[Pre]] = None
+
+  def storeIfCudaFunction(f: Function[Pre]): Unit =
+    if (f.o.find[SourceName].exists(_.name == "cuda_event_stream"))
+      cudaEventStream = Some(f)
+
   def storeIfSYCLFunction(f: Function[Pre]): Unit = {
     if (f.o.getPreferredNameOrElse().snake.startsWith("sycl")) {
       syclHelperFunctions.put(
@@ -1382,6 +1389,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               info.name.startsWith("__vercors_cuda_") &&
               (info.name.endsWith("_status") ||
                 info.name == "__vercors_cuda_stream_use" ||
+                info.name == "__vercors_cuda_event_use" ||
+                info.name == "__vercors_cuda_event_record" ||
+                info.name == "__vercors_cuda_event_destroy" ||
                 info.name == "__vercors_cuda_reserve" ||
                 info.name == "__vercors_cuda_release")
             )
@@ -1804,26 +1814,17 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           "__vercors_cuda_stream_status",
           Block(
             cudaUseStream(inv, rw.dispatch(stream), inv.blame).toSeq :+
-              StreamSynchronize[Post](rw.dispatch(stream), giveBack = true)
+              cudaSynchronize(inv, rw.dispatch(stream))
           ),
         )
       // Success means that all work of the stream is done; under no assumption
       // is that always the case
       case (CPPLocal("cudaStreamQuery", Seq()), Seq(stream))
           if cudaUsesStreams =>
-        val status = new Variable[Post](cudaInt())(o.where(name = "status"))
-        return With(
-          Block(
-            cudaUseStream(inv, rw.dispatch(stream), inv.blame).toSeq ++ Seq(
-              LocalDecl(status),
-              assignLocal(status.get, cudaStatusAfterError(cudaStatus())),
-              Branch[Post](Seq((
-                status.get === const[Post](0),
-                StreamSynchronize[Post](rw.dispatch(stream), giveBack = true),
-              )))(LangCPPToCol.cudaRuntimeBranch(o)),
-            )
-          ),
-          status.get,
+        return cudaQuery(
+          cudaUseStream(inv, rw.dispatch(stream), inv.blame).toSeq,
+          cudaStatus(),
+          cudaSynchronize(inv, rw.dispatch(stream)),
         )
       case (CPPLocal("cudaStreamDestroy", Seq()), Seq(stream))
           if cudaUsesStreams =>
@@ -1834,11 +1835,101 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           ),
           StreamSynchronize[Post](rw.dispatch(stream), giveBack = false),
         )
+      // Recording an event moves all that the stream holds to the view of the
+      // event; what an earlier record left there goes back to its stream.
+      // (Later work of the stream can still take it from the event, see
+      // cudaRecordedViews.)
+      case (CPPLocal("cudaEventRecord", Seq()), event +: stream)
+          if cudaUsesStreams =>
+        val s = cudaStream(stream.headOption)
+        val e = rw.dispatch(event)
+        return cudaMayFail(
+          inv,
+          "__vercors_cuda_stream_status",
+          Block(
+            cudaUseStream(inv, s, inv.blame).toSeq ++ Seq(
+              cudaUseEvent(inv, e),
+              StreamTransfer[Post](eventView(e), eventStream(inv, e)),
+              StreamTransfer[Post](s, eventView(e)),
+              Eval(cudaGhostCall(
+                inv,
+                "__vercors_cuda_event_record",
+                Seq(e, s),
+                inv.blame,
+              )),
+            )
+          ),
+        )
+      case (CPPLocal("cudaEventSynchronize", Seq()), Seq(event))
+          if cudaUsesStreams =>
+        val e = rw.dispatch(event)
+        return cudaMayFail(
+          inv,
+          "__vercors_cuda_stream_status",
+          Block(Seq(
+            cudaUseEvent(inv, e),
+            StreamSynchronize[Post](eventView(e), giveBack = true),
+          )),
+        )
+      // Success means that the work before the event is done
+      case (CPPLocal("cudaEventQuery", Seq()), Seq(event)) if cudaUsesStreams =>
+        val e = rw.dispatch(event)
+        return cudaQuery(
+          Seq(cudaUseEvent(inv, e)),
+          cudaStatus(),
+          StreamSynchronize[Post](eventView(e), giveBack = true),
+        )
+      case (CPPLocal("cudaEventElapsedTime", Seq()), Seq(_, start, end))
+          if cudaUsesStreams =>
+        val events = Seq(rw.dispatch(start), rw.dispatch(end))
+        return cudaQuery(
+          events.map(cudaUseEvent(inv, _)),
+          globalInvocation(
+            inv.ref.get.asInstanceOf[RefCPPGlobalDeclaration[Pre]],
+            inv,
+          ),
+          Block(
+            events
+              .map(e => StreamSynchronize[Post](eventView(e), giveBack = true))
+          ),
+        )
+      // The later work of the stream waits for the event
+      case (CPPLocal("cudaStreamWaitEvent", Seq()), Seq(stream, event, _*))
+          if cudaUsesStreams =>
+        val s = rw.dispatch(stream)
+        val e = rw.dispatch(event)
+        return cudaMayFail(
+          inv,
+          "__vercors_cuda_stream_status",
+          Block(
+            cudaUseStream(inv, s, inv.blame).toSeq ++
+              Seq(cudaUseEvent(inv, e), StreamTransfer[Post](eventView(e), s))
+          ),
+        )
+      case (CPPLocal("cudaEventDestroy", Seq()), Seq(event))
+          if cudaUsesStreams =>
+        val e = rw.dispatch(event)
+        return With(
+          Block(Seq(
+            cudaUseEvent(inv, e),
+            StreamTransfer[Post](eventView(e), eventStream(inv, e)),
+            Eval(cudaGhostCall(
+              inv,
+              "__vercors_cuda_event_destroy",
+              Seq(e),
+              inv.blame,
+            )),
+          )),
+          globalInvocation(
+            inv.ref.get.asInstanceOf[RefCPPGlobalDeclaration[Pre]],
+            inv,
+          ),
+        )
       case (CPPLocal("cudaDeviceSynchronize", Seq()), Seq())
           if cudaUsesStreams && cudaErrorVar.nonEmpty =>
         return With(
           Block(
-            cudaVisibleStreams(inv)
+            (cudaVisibleStreams(inv) ++ cudaVisibleEvents(inv).map(eventView))
               .map(s => StreamSynchronize[Post](s, giveBack = true))
           ),
           cudaErrorVar.top.get,
@@ -3786,6 +3877,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     "cudaMemsetAsync",
     "cudaStreamSynchronize",
     "cudaStreamQuery",
+    "cudaStreamWaitEvent",
+    "cudaEventRecord",
+    "cudaEventSynchronize",
+    "cudaEventQuery",
+    "cudaEventElapsedTime",
   )
 
   /** Whether a call of func may change the sticky error: it launches a kernel
@@ -3904,10 +4000,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       stream match {
         case None if cudaUsesStreams =>
           // The copy is work of the default stream, that the host waits for
-          Block(Seq(
-            StreamSynchronize[Post](cudaStream(None), giveBack = true),
-            Eval(copy),
-          ))
+          Block(Seq(cudaSynchronize(inv, cudaStream(None)), Eval(copy)))
         case _ => cudaOnStream(inv, stream, copy, inv.blame)
       }
     cudaMayFail(
@@ -3937,6 +4030,117 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         ))
     }
 
+  /** A call that returns cudaSuccess when work is done, and otherwise an
+    * unknown other status, or the error of earlier work.
+    */
+  private def cudaQuery(
+      checks: Seq[Statement[Post]],
+      call: Expr[Post],
+      done: Statement[Post],
+  )(implicit o: Origin): Expr[Post] = {
+    val status = new Variable[Post](cudaInt())(o.where(name = "status"))
+    With(
+      Block(
+        checks ++ Seq(
+          LocalDecl(status),
+          assignLocal(status.get, cudaStatusAfterError(call)),
+          Branch[Post](Seq((status.get === const[Post](0), done)))(
+            LangCPPToCol.cudaRuntimeBranch(o)
+          ),
+        )
+      ),
+      status.get,
+    )
+  }
+
+  /** Checks that an event exists. */
+  private def cudaUseEvent(inv: CPPInvocation[Pre], event: Expr[Post])(
+      implicit o: Origin
+  ): Statement[Post] =
+    Eval(cudaGhostCall(inv, "__vercors_cuda_event_use", Seq(event), inv.blame))
+
+  /** An event holds permissions as a stream does: those that the stream held
+    * when it was recorded. Its view is that of a stream with a negative number:
+    * at most -2, as events are positive. (Streams are not negative.)
+    */
+  private def eventView(event: Expr[Post])(implicit o: Origin): Expr[Post] =
+    const[Post](-1) - event
+
+  // No stream and no event. The view of both is that of -1, which is never
+  // given any permission.
+  private def noStream(implicit o: Origin): Expr[Post] = c_const[Post](-1)
+  private def noEvent(implicit o: Origin): Expr[Post] = c_const[Post](0)
+
+  /** The location cuda_event_stream(event)[0]: the stream that recorded it. */
+  private def eventStream(inv: Node[Pre], event: Expr[Post])(
+      implicit o: Origin
+  ): Expr[Post] = {
+    val function = cudaEventStream
+      .getOrElse(throw CudaRuntimeHelperMissing(inv, "cuda_event_stream"))
+    AmbiguousSubscript[Post](
+      FunctionInvocation[Post](rw.succ(function), Seq(event), Nil, Nil, Nil)(
+        PanicBlame("It has no precondition.")
+      ),
+      const[Post](0),
+    )(PanicBlame("The permission is checked before."))
+  }
+
+  /** The view of an event if stream recorded it (last), or no view. */
+  private def recordedBy(inv: Node[Pre], event: Expr[Post], stream: Expr[Post])(
+      implicit o: Origin
+  ): Expr[Post] =
+    eventView(Select[Post](
+      (CurPerm[Post](AmbiguousLocation(eventStream(inv, event))) >
+        NoPerm[Post]()) && (eventStream(inv, event) === stream),
+      event,
+      noEvent,
+    ))
+
+  /** Later work of a stream can use what the events hold that it recorded. */
+  private def cudaRecordedViews(inv: Node[Pre], stream: Expr[Post])(
+      implicit o: Origin
+  ): Seq[Expr[Post]] =
+    if (eventsBefore(inv))
+      cudaVisibleEvents(inv).map(recordedBy(inv, _, stream))
+    else
+      Nil
+
+  /** Whether an event may be recorded before inv: earlier in the code of the
+    * function, in a loop around inv, or in a caller (then the contract says
+    * so). Otherwise the views of events do not have to be considered.
+    */
+  private def eventsBefore(inv: Node[Pre]): Boolean = {
+    val func = currentHostFunction.top
+    def records(n: Node[Pre]): Boolean =
+      n.exists {
+        case CPPInvocation(CPPLocal("cudaEventRecord", _), _, _, _) => true
+        // A function that is called may record an event of its contract
+        case CPPInvocation(CPPLocal("cuda_event_stream", _), _, _, _) => true
+        case _ => false
+      }
+    // Some(b) when inv is in n
+    def before(n: Node[Pre]): Option[Boolean] =
+      if (n eq inv)
+        Some(false)
+      else {
+        val (earlier, rest) = n.subnodes.span(before(_).isEmpty)
+        rest.headOption.map(sub =>
+          before(sub).get || earlier.exists(records) ||
+            (n.isInstanceOf[Loop[Pre]] && records(n))
+        )
+      }
+    records(func.contract) || before(func.body).getOrElse(true)
+  }
+
+  /** The host waits for a stream: also for the events that it recorded. */
+  private def cudaSynchronize(inv: Node[Pre], stream: Expr[Post])(
+      implicit o: Origin
+  ): Statement[Post] =
+    Block(
+      (stream +: cudaRecordedViews(inv, stream))
+        .map(StreamSynchronize[Post](_, giveBack = true))
+    )
+
   /** Work of a stream, or synchronous work without a stream. */
   private def cudaOnStream(
       inv: Node[Pre],
@@ -3949,7 +4153,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case Some(s) =>
         Block(
           cudaUseStream(inv, s, blame).toSeq :+
-            Eval(StreamInvocation[Post](s, work))
+            Eval(StreamInvocation[Post](s, cudaRecordedViews(inv, s), work))
         )
     }
 
@@ -4064,42 +4268,64 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     * come back; use cudaStreamSynchronize for those.
     */
   private def cudaVisibleStreams(
-      inv: CPPInvocation[Pre]
-  )(implicit o: Origin): Seq[Expr[Post]] = {
-    val func = currentHostFunction.top
-    // The locals that are used as a stream
-    val used = mutable.LinkedHashMap[CPPNameTarget[Pre], CPPLocal[Pre]]()
-    def use(e: Expr[Pre]): Unit =
-      stripCasts(e) match {
-        case l: CPPLocal[Pre] => l.ref.foreach(used.getOrElseUpdate(_, l))
-        case _ =>
-      }
-    func.body.foreach {
-      case launch: CPPCudaKernelLaunch[Pre] => launch.stream.foreach(use)
+      inv: Node[Pre]
+  )(implicit o: Origin): Seq[Expr[Post]] =
+    c_const[Post](0) +: cudaVisible(inv, noStream) {
+      case launch: CPPCudaKernelLaunch[Pre] => launch.stream.toSeq
       case CPPInvocation(
             CPPLocal("cudaMemcpyAsync", _),
             Seq(_, _, _, _, s),
             _,
             _,
           ) =>
-        use(s)
+        Seq(s)
       case CPPInvocation(
             CPPLocal("cudaMemsetAsync", _),
             Seq(_, _, _, s),
             _,
             _,
           ) =>
-        use(s)
+        Seq(s)
       case CPPInvocation(
             CPPLocal("cuda_stream" | "cudaStreamSynchronize", _),
             Seq(s),
             _,
             _,
           ) =>
-        use(s)
-      case StreamView(s, _) => use(s)
-      case _ =>
+        Seq(s)
+      case StreamView(s, _) => Seq(s)
     }
+
+  /** The events that are recorded in this function, or are said to exist by a
+    * specification (cuda_event_stream(e)), in locals and parameters.
+    */
+  private def cudaVisibleEvents(
+      inv: Node[Pre]
+  )(implicit o: Origin): Seq[Expr[Post]] =
+    cudaVisible(inv, noEvent) {
+      case CPPInvocation(CPPLocal("cudaEventRecord", _), e +: _, _, _) => Seq(e)
+      case CPPInvocation(CPPLocal("cuda_event_stream", _), Seq(e), _, _) =>
+        Seq(e)
+    }
+
+  /** The locals and parameters that are in scope at inv, out of those that
+    * `uses` gives for a node of the current function; `none` for those that
+    * cannot be read.
+    */
+  private def cudaVisible(inv: Node[Pre], none: Expr[Post])(
+      uses: PartialFunction[Node[Pre], Seq[Expr[Pre]]]
+  )(implicit o: Origin): Seq[Expr[Post]] = {
+    val func = currentHostFunction.top
+    val used = mutable.LinkedHashMap[CPPNameTarget[Pre], CPPLocal[Pre]]()
+    def use(n: Node[Pre]): Unit =
+      uses.lift(n).toSeq.flatten.foreach { e =>
+        stripCasts(e) match {
+          case l: CPPLocal[Pre] => l.ref.foreach(used.getOrElseUpdate(_, l))
+          case _ =>
+        }
+      }
+    func.contract.foreach(use)
+    func.body.foreach(use)
     // The locals that are declared where inv is
     def walk(
         n: Node[Pre],
@@ -4133,9 +4359,24 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case Left(env) => env
         case Right(_) => Set.empty[CPPNameTarget[Pre]]
       }
-    c_const[Post](0) +: used.toSeq.collect {
-      case (ref: RefCPPParam[Pre], l) => rw.dispatch(l)
-      case (ref, l) if declared.contains(ref) => rw.dispatch(l)
+    // A local whose address is taken is on the heap; in a loop, the invariant
+    // may not have the permission to read it
+    val addressed =
+      func.body.collect { case AddrOf(l: CPPLocal[Pre]) => l.ref }.flatten.toSet
+    def read(ref: CPPNameTarget[Pre], l: CPPLocal[Pre]): Expr[Post] = {
+      val e = rw.dispatch(l)
+      if (addressed.contains(ref))
+        Select[Post](
+          CurPerm[Post](AmbiguousLocation(e)) > NoPerm[Post](),
+          rw.dispatch(l),
+          none,
+        )
+      else
+        e
+    }
+    used.toSeq.collect {
+      case (ref: RefCPPParam[Pre], l) => read(ref, l)
+      case (ref, l) if declared.contains(ref) => read(ref, l)
     }
   }
 
@@ -5255,6 +5496,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           (rw.dispatch(e), rw.succ(v))
         },
         stream = stream,
+        streamSources = stream.toSeq.flatMap(cudaRecordedViews(launch, _)),
       )(launch.blame)
     // Decision: a launch may fail (no device, too many resources, ...); then
     // the kernel does not run, and the error is left behind for

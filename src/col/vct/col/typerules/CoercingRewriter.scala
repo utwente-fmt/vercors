@@ -2358,6 +2358,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
             givenArgs,
             yields,
             stream,
+            streamSources,
           ) =>
         GpuKernelLaunch(
           kernel,
@@ -2370,6 +2371,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
           coerceGiven(givenArgs, canCDemote = true),
           coerceYields(yields, launch),
           stream.map(int),
+          streamSources.map(int),
         )(launch.blame)
     }
   }
@@ -2384,7 +2386,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
   override def coerceStreamInvocation(e: StreamInvocation[Pre]): Expr[Pre] = {
     implicit val o: Origin = e.o
     e match {
-      case StreamInvocation(stream, inv) => StreamInvocation(int(stream), inv)
+      case StreamInvocation(stream, sources, inv) =>
+        StreamInvocation(int(stream), sources.map(int), inv)
     }
   }
   override def coerceLocalThreadId(e: LocalThreadId[Pre]): Expr[Pre] = {
@@ -5163,6 +5166,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
         GpgpuBarrier(res(requires), res(ensures), specifier)(b.blame)
       case StreamSynchronize(stream, giveBack) =>
         StreamSynchronize(int(stream), giveBack)
+      case StreamTransfer(from, to) => StreamTransfer(int(from), int(to))
       case Havoc(loc) => Havoc(loc)
       case IndetBranch(branches) => IndetBranch(branches)
       case Inhale(assn) => Inhale(res(assn))

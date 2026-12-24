@@ -1514,7 +1514,12 @@ case class EncodeGpuKernels[Pre <: Generation](
           )(launch.blame)
         launch.stream match {
           case None => inv
-          case Some(stream) => StreamInvocation[Post](dispatch(stream), inv)
+          case Some(stream) =>
+            StreamInvocation[Post](
+              dispatch(stream),
+              launch.streamSources.map(dispatch),
+              inv,
+            )
         }
       case other => other.rewriteDefault()
     }

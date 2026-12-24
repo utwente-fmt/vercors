@@ -10,5 +10,5 @@ trait StreamInvocationImpl[G] extends StreamInvocationOps[G] {
 
   override def precedence: Int = Precedence.ATOMIC
   override def layout(implicit ctx: Ctx): Doc =
-    Text("\\on_stream(") <> Doc.args(Seq(stream, inv)) <> ")"
+    Text("\\on_stream(") <> Doc.args((stream +: sources) :+ inv) <> ")"
 }
