@@ -128,7 +128,14 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         val views = proc.args.filter(v => isPointer(v.t)).toSet
         viewParams.having(views) {
           globalDeclarations.declare(variables.scope {
-            proc.rewrite(body = None, blame = AbstractApplicable)
+            proc.rewrite(
+              body = None,
+              blame = AbstractApplicable,
+              // The contract of the procedure itself is checked
+              contract = proc.contract.rewrite(blame =
+                UnsafeDontCare.Satisfiability("copy for work of a stream")
+              ),
+            )
           })
         }
       },
@@ -232,6 +239,12 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         needs(call, body).map(n => n.copy(guards = c +: n.guards))
       case Scale(f, body) =>
         needs(call, body).map(n => n.copy(amount = f * n.amount))
+      case Perm(_, ReadPerm()) =>
+        throw StreamUnsupportedContract(
+          call,
+          e,
+          "use a fraction, such as 1\\2, instead of read.",
+        )
       case Perm(loc, amount) =>
         Seq(Need(Nil, Nil, loc, amount, PanicBlame("No quantifier.")))
       case other if other.t != TResource[Post]() => Nil
@@ -307,16 +320,21 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
   private def refresh(e: Expr[Post]): Expr[Post] =
     Substitute[Post](Map.empty[Expr[Post], Expr[Post]]).dispatch(e)
 
+  private def atZero(
+      need: Need
+  )(e: Expr[Post])(implicit o: Origin): Expr[Post] =
+    Substitute[Post](
+      need.bindings
+        .map(b => (b.get: Expr[Post]) -> (const[Post](0): Expr[Post])).toMap
+    ).dispatch(e)
+
   /** The body for one value of the bindings, 0 (when that is in range): the
     * backend needs a witness to see that a quantified condition is false.
     */
   private def witness(
       need: Need
   )(body: Expr[Post])(implicit o: Origin): Expr[Post] =
-    Substitute[Post](
-      need.bindings
-        .map(b => (b.get: Expr[Post]) -> (const[Post](0): Expr[Post])).toMap
-    ).dispatch(
+    atZero(need)(
       if (need.guards.isEmpty)
         body
       else
@@ -356,7 +374,26 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         Inhale(all(view, resource = false)(viewValue === hostValue(from))),
         Exhale(all(from, resource = true)(triggered(from, from.amount)))(blame),
       ))
-    // The stream has a part: the rest moves
+    // The stream has the same part everywhere, e.g. it reads what it now
+    // writes: the rest moves
+    val have = new Variable[Post](TRational())(o.where(name = "have"))
+    val setHave = assignLocal[Post](
+      have.get,
+      Select[Post](
+        atZero(view)(foldAnd(view.guards)),
+        atZero(view)(held(view.loc)),
+        NoPerm[Post](),
+      ),
+    )
+    val uniform = {
+      val rest: Expr[Post] = Minus[Post](view.amount, have.get)
+      Block[Post](Seq(
+        Inhale(all(view, resource = true)(triggered(view, rest))),
+        Inhale(all(view, resource = false)(viewValue === hostValue(host))),
+        Exhale(all(host, resource = true)(triggered(host, rest)))(blame),
+      ))
+    }
+    // The stream has different parts: the rest moves
     val before = new LabelDecl[Post]()(o.where(name = "before_give"))
     val lack =
       Old[Post](
@@ -378,7 +415,7 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         )),
       ))),
     ))
-    Branch[Post](
+    val branches = Branch[Post](
       Seq[(Expr[Post], Statement[Post])](
         (cond(view)(holds), check(view)(holds))
       ) ++
@@ -387,9 +424,29 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
           (cond(from)(holds), Block(Seq(check(from)(holds), whole(from))))
         ) ++ Seq[(Expr[Post], Statement[Post])](
           (cond(view)(none), Block(Seq(check(view)(none), whole(host)))),
+          (cond(view)(_ === have.get), uniform),
           (tt, part),
         )
     )
+    Scope(Seq(have), Block(Seq(setHave, branches)))
+  }
+
+  private def dependsOnMemory(need: Need): Boolean = {
+    def reads(n: Node[Post]): Boolean =
+      n.exists {
+        case _: PointerSubscript[Post] | _: DerefPointer[Post] |
+            _: HeapDeref[Post] | _: Applicable[Post] | _: Invocation[Post] =>
+          true
+        case _ => false
+      }
+    def index(p: Expr[Post]): Boolean =
+      p match {
+        case PointerAdd(inner, i) => reads(i) || index(inner)
+        case AddrOf(PointerSubscript(inner, i)) => reads(i) || index(inner)
+        case AddrOf(DerefPointer(inner)) => index(inner)
+        case other => reads(other)
+      }
+    index(pointer(need.loc)) || need.guards.exists(reads) || reads(need.amount)
   }
 
   /** Work that has less than write permission to a location leaves its value as
@@ -474,12 +531,30 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         }).toMap ++ givenSubs
       )
     }
-    def substitute(need: Need, sub: Substitute[Post]): Need =
+    // The need for the pointers of `sub`. Memory that is only read to say
+    // which locations are needed (as b in a[b[i]]) is always that of the
+    // stream: it has the values that the work will see.
+    def substitute(need: Need, sub: Substitute[Post]): Need = {
+      def base(p: Expr[Post]): Expr[Post] =
+        p match {
+          case add @ PointerAdd(inner, i) =>
+            PointerAdd[Post](base(inner), toView.dispatch(i))(add.blame)
+          case AddrOf(at @ PointerSubscript(inner, i)) =>
+            PointerAdd[Post](base(inner), toView.dispatch(i))(PanicBlame(
+              "The permission is there."
+            ))
+          case AddrOf(DerefPointer(inner)) => base(inner)
+          case other => sub.dispatch(other)
+        }
       need.copy(
-        guards = need.guards.map(sub.dispatch),
-        loc = sub.dispatch(need.loc),
-        amount = sub.dispatch(need.amount),
+        guards = need.guards.map(toView.dispatch),
+        loc =
+          PointerLocation[Post](base(pointer(need.loc)))(PanicBlame(
+            "The permission is there."
+          )),
+        amount = toView.dispatch(need.amount),
       )
+    }
     val allNeeds = requires.filter(_.t == TResource[Post]())
       .flatMap(needs(inv, _))
     val gives = allNeeds.map(n =>
@@ -490,7 +565,9 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         call,
       )
     )
-    val reads = allNeeds.filter(_.amount != WritePerm[Post]())
+    // Without needs whose location depends on memory: the work may change that
+    val reads = allNeeds
+      .filter(n => n.amount != WritePerm[Post]() && !dependsOnMemory(n))
       .map(substitute(_, toView))
     val before = new LabelDecl[Post]()(o.where(name = "before_work"))
     val label =

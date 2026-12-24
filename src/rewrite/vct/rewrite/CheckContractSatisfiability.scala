@@ -271,7 +271,12 @@ case class CheckContractSatisfiability[Pre <: Generation](
   override def dispatch(
       contract: ApplicableContract[Pre]
   ): ApplicableContract[Post] = {
-    if (doCheck) {
+    val dontCare =
+      contract.blame match {
+        case _: UnsafeDontCare[_] => true
+        case _ => false
+      }
+    if (doCheck && !dontCare) {
       currentApplicable.topOption.foreach(app => {
 
         checkSatisfiability(contract, app)

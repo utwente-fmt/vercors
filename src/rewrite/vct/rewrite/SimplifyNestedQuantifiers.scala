@@ -1051,7 +1051,7 @@ case class SimplifyNestedQuantifiers[Pre <: Generation]()
       introducePatterns.foreach(p =>
         if (allowedInTrigger(p, checkArithmetic = true))
           throw Unreachable(
-            "We are wrongly removing structure in a trigger. " +
+            s"We are wrongly removing structure in a trigger: $p. " +
               "Update getPatterns in SimplifyNestedQuantifiers if this occurs."
           )
       )
@@ -1257,6 +1257,7 @@ case class SimplifyNestedQuantifiers[Pre <: Generation]()
       case FunctionInvocation(_, args, Seq(), given, _, _) =>
         args.flatMap(getPatterns) ++ given.flatMap(g => getPatterns(g._2))
       case DerefPointer(p) => getPatterns(p)
+      case StreamView(stream, p) => getPatterns(stream) ++ getPatterns(p)
       case e: Expr[Pre] => Seq(e)
       case _ => Seq()
     }

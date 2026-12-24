@@ -1,0 +1,331 @@
+package vct.test.integration.examples
+
+import vct.test.integration.helper.VercorsSpec
+
+/** Asynchronous work on CUDA streams, see [[vct.rewrite.EncodeStreams]]. */
+class CudaStreamsSpec extends VercorsSpec {
+
+  // Kernels: b = a + 1, a = a + 1, and that for 64 elements
+  private val kernels = """#include <cuda_runtime.h>
+#include <stdlib.h>
+
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 128;
+  context_everywhere b != NULL && \pointer_length(b) == 128;
+  context Perm({:a[\gtid]:}, 1\2);
+  context Perm({:b[\gtid]:}, write);
+  ensures {:b[\gtid]:} == a[\gtid] + 1;
+@*/
+__global__ void inc(/*@unique<1>*/ int *a, /*@unique<2>*/ int *b) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  b[i] = a[i] + 1;
+}
+
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 128;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == \old(a[\gtid]) + 1;
+@*/
+__global__ void bump(/*@unique<1>*/ int *a) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  a[i] = a[i] + 1;
+}
+
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere a != NULL && \pointer_length(a) >= 64;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void bump_half(/*@unique<1>*/ int *a) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  a[i] = a[i] + 1;
+}
+
+// Stops the program when a call failed
+//@ ensures status == 0;
+void check(cudaError_t status) {
+  if (status != cudaSuccess) exit(1);
+}
+"""
+
+  private val assumeSuccess = """/*@
+  requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed();
+  requires cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
+@*/
+"""
+
+  // h and g are on the host, and a and b on the device; h[i] == i
+  private val setup = """
+int main() {
+  int *h;
+  int *g;
+  /*@unique<1>*/ int *a;
+  /*@unique<2>*/ int *b;
+  check(cudaMallocHost(&h, 128 * sizeof(int)));
+  check(cudaMallocHost(&g, 128 * sizeof(int)));
+  check(cudaMalloc(&a, 128 * sizeof(int)));
+  check(cudaMalloc(&b, 128 * sizeof(int)));
+  /*@
+    loop_invariant 0 <= i && i <= 128;
+    loop_invariant (\forall* int j; 0 <= j && j < 128; Perm({:h[j]:}, write));
+    loop_invariant (\forall int j; 0 <= j && j < i; {:h[j]:} == j);
+  @*/
+  for (int i = 0; i < 128; i++) h[i] = i;
+  cudaStream_t s;
+  check(cudaStreamCreate(&s));
+  cudaStream_t t;
+  check(cudaStreamCreate(&t));
+"""
+
+  private def program(body: String): String =
+    kernels + assumeSuccess + setup + body + "  return 0;\n}\n"
+
+  // Calls may fail
+  private def failingProgram(body: String): String =
+    kernels + setup + body + "  return 0;\n}\n"
+
+  // The copies and the kernel of a stream are ordered: no synchronisation is
+  // needed in between, and the values are known afterwards
+  vercors should verify using silicon in "Work on one stream" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  //@ assert h[5] == 5;
+  cudaStreamSynchronize(s);
+  //@ assert (\forall int j; 0 <= j && j < 128; {:g[j]:} == j + 1);
+  h[0] = 1;
+  g[0] = 1;
+  cudaStreamDestroy(s);
+  cudaStreamDestroy(t);
+  cudaFree(a);
+  cudaFree(b);
+  cudaFreeHost(h);
+  cudaFreeHost(g);
+""")
+
+  // The same program does not verify vacuously
+  vercors should fail withCode "assertFailed:false" using silicon in "Work on one stream does not verify false" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  cudaStreamSynchronize(s);
+  //@ assert false;
+""")
+
+  // Without the assumptions, the check of the synchronisation is enough: it
+  // returns the errors of the earlier work
+  vercors should verify using silicon in "Work on one stream, where calls may fail" cuda failingProgram("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  check(cudaStreamSynchronize(s));
+  //@ assert g[7] == 8;
+  h[0] = 1;
+""")
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "Synchronisation that may have failed" cuda failingProgram("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  cudaStreamSynchronize(s);
+  h[0] = 1;
+""")
+
+  // The host may read the source of a copy (see above), but not write it
+  vercors should fail withCode "assignFieldFailed" using silicon in "Writing the source of a copy that is not done" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  h[0] = 1;
+  cudaStreamSynchronize(s);
+""")
+
+  // What later work does not need stays with the stream
+  vercors should fail withCode "assignFieldFailed" using silicon in "Writing the source of a copy after later work" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  h[0] = 1;
+  cudaStreamSynchronize(s);
+""")
+
+  vercors should fail withCode "ptrPerm" using silicon in "Reading a result without synchronisation" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  int x = g[0];
+""")
+
+  vercors should fail withCode "ptrPerm" using silicon in "Synchronisation with another stream" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  cudaStreamSynchronize(t);
+  int x = g[0];
+""")
+
+  // The kernel runs before the copy that gives it its input
+  vercors should fail withCode "assertFailed:false" using silicon in "Work in the wrong order" cuda program("""  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  cudaStreamSynchronize(s);
+  //@ assert g[7] == 8;
+""")
+
+  vercors should fail withCode "preFailed:perm" using silicon in "Two streams that use the same memory" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, t>>>(a, b);
+""")
+
+  vercors should verify using silicon in "Two streams that use the same memory, with synchronisation" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaStreamSynchronize(s);
+  inc<<<4, 32, 0, t>>>(a, b);
+  h[0] = 9;
+  cudaDeviceSynchronize();
+  //@ assert b[7] == 8;
+""")
+
+  vercors should verify using silicon in "Two streams that read the same memory" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaStreamSynchronize(s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpyAsync(g, a, 128 * sizeof(int), cudaMemcpyDeviceToHost, t);
+  cudaStreamSynchronize(t);
+  //@ assert g[7] == 7;
+  cudaStreamSynchronize(s);
+  //@ assert b[7] == 8;
+""")
+
+  vercors should verify using silicon in "Two streams that each use a half of an array" cuda program("""  bump_half<<<2, 32, 0, s>>>(a);
+  bump_half<<<2, 32, 0, t>>>(a + 64);
+  cudaStreamSynchronize(s);
+  cudaStreamSynchronize(t);
+  cudaFree(a);
+""")
+
+  vercors should fail withCode "preFailed:perm" using silicon in "Two streams that use overlapping parts of an array" cuda program("""  bump_half<<<2, 32, 0, s>>>(a);
+  bump_half<<<2, 32, 0, t>>>(a + 32);
+""")
+
+  // \stream_view(s, a) is a as the stream has it
+  vercors should verify using silicon in "Launches in a loop" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  /*@
+    loop_invariant 0 <= k && k <= 10;
+    loop_invariant Perm(s, write) ** Perm(t, write) ** cuda_stream(s);
+    loop_invariant (\forall* int j; 0 <= j && j < 128; Perm({:\stream_view(s, a)[j]:}, write));
+    loop_invariant (\forall int j; 0 <= j && j < 128; {:\stream_view(s, a)[j]:} == j + k);
+  @*/
+  for (int k = 0; k < 10; k++) bump<<<4, 32, 0, s>>>(a);
+  check(cudaStreamSynchronize(s));
+  //@ assert a[3] == 13;
+""")
+
+  vercors should fail withCode "ptrFreePerm" using silicon in "Freeing memory that a stream uses" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaFreeHost(h);
+""")
+
+  vercors should fail withCode "preFailed:perm" using silicon in "A launch on a stream that is destroyed" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaStreamDestroy(s);
+  bump<<<4, 32, 0, s>>>(a);
+""")
+
+  // The host cannot wait for the stream any more
+  vercors should fail withCode "assignFieldFailed" using silicon in "Destroying a stream does not synchronise" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaStreamDestroy(s);
+  h[0] = 1;
+""")
+
+  vercors should fail withCode "streamUsesLocal" using silicon in "A local array that goes out of scope while a stream uses it" cuda program("""  {
+    int l[128];
+    cudaMemcpyAsync(l, a, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  }
+  cudaStreamSynchronize(s);
+""")
+
+  vercors should verify using silicon in "A local array that is synchronised before it goes out of scope" cuda program("""  {
+    int l[128];
+    cudaMemcpyAsync(l, a, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+    cudaStreamSynchronize(s);
+    l[0] = 1;
+  }
+""")
+
+  vercors should verify using silicon in "Setting memory on a stream, and synchronising with the device" cuda program("""  cudaMemsetAsync(a, 0, 128 * sizeof(int), s);
+  bump<<<4, 32, 0, s>>>(a);
+  cudaDeviceSynchronize();
+  //@ assert a[7] == 1;
+""")
+
+  // In a program with streams, the default stream is asynchronous too. A
+  // cudaMemcpy is work of the default stream, that the host waits for
+  vercors should verify using silicon in "Work on the default stream" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice);
+  inc<<<4, 32>>>(a, b);
+  cudaMemcpy(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost);
+  //@ assert g[7] == 8;
+  h[0] = 3;
+""")
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "Work on the default stream without synchronisation" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice);
+  inc<<<4, 32>>>(a, b);
+  h[0] = 3;
+""")
+
+  // Events: the host waits for the work before the event, and the stream goes on
+  vercors should verify using silicon in "Waiting for an event" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  bump<<<4, 32, 0, s>>>(a);
+  cudaEventSynchronize(e);
+  h[0] = 1;
+  cudaStreamSynchronize(s);
+  //@ assert a[7] == 8;
+""")
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "Waiting for an event that was recorded too early" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaEventRecord(e, s);
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventSynchronize(e);
+  h[0] = 1;
+""")
+
+  vercors should fail withCode "preFailed:perm" using silicon in "An event does not wait for later work" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  bump<<<4, 32, 0, s>>>(a);
+  cudaEventSynchronize(e);
+  bump<<<4, 32, 0, t>>>(a);
+""")
+
+  vercors should verify using silicon in "A stream that waits for an event of another stream" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  cudaStreamWaitEvent(t, e);
+  inc<<<4, 32, 0, t>>>(a, b);
+  cudaStreamSynchronize(t);
+  //@ assert b[7] == 8;
+""")
+
+  vercors should fail withCode "preFailed:perm" using silicon in "A stream that does not wait for the event of another stream" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  inc<<<4, 32, 0, t>>>(a, b);
+""")
+
+  vercors should verify using silicon in "An event that is done" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  if (cudaEventQuery(e) == cudaSuccess) {
+    h[0] = 1;
+  }
+""")
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "An event that is not done" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  if (cudaEventQuery(e) == cudaErrorNotReady) {
+    h[0] = 1;
+  }
+""")
+}

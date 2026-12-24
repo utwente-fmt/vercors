@@ -227,7 +227,12 @@ cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);
 #define cudaStream_t int
 #define cudaStreamDefault 0
 #define cudaStreamNonBlocking 1
-//@ resource cuda_stream(int stream);
+/*@
+  ensures \result != NULL && \pointer_length(\result) >= 1;
+  pure bool* cuda_stream_token(int stream);
+  // (A permission, so that two streams that exist are different)
+  inline resource cuda_stream(int stream) = Perm(cuda_stream_token(stream)[0], write);
+@*/
 
 //@ context s != 0 ==> cuda_stream(s);
 void __vercors_cuda_stream_use(cudaStream_t s);
@@ -277,11 +282,16 @@ cudaError_t cudaMemsetAsync(void* devPtr, int value, size_t count, cudaStream_t 
 //
 // An event e exists as long as there is permission to cuda_event_stream(e)[0],
 // which is the stream that recorded it last, or -1 before that. In
-// specifications, \stream_view(-1 - e, p) is what the event holds.
+// specifications, \stream_view(cuda_event(e), p) is the memory at p as the event
+// holds it.
 #define cudaEvent_t int
 /*@
   ensures \result != NULL && \pointer_length(\result) >= 1;
   pure int* cuda_event_stream(int event);
+
+  // The view of an event has a negative number, which no stream has
+  ensures \result == -1 - event;
+  pure int cuda_event(int event);
 @*/
 
 //@ context Perm(cuda_event_stream(event)[0], write);

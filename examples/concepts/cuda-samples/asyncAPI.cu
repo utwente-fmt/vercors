@@ -33,11 +33,10 @@
 /* From NVIDIA/cuda-samples, cpp/0_Introduction/asyncAPI/asyncAPI.cu, with
  * VerCors annotations.
  *
- * Changed: the asynchronous copies are synchronous (cudaMemcpy), as VerCors
- * does not model streams. The overlap of CPU and GPU, which the sample
- * shows, is therefore not part of what is verified.
- *
- * Verified: memory safety and race freedom of the kernel and the host code.
+ * Verified: memory safety and race freedom of the kernel and the host code,
+ * where the CPU works while the GPU does: the host does not use a and d_a
+ * before the event stop is done. The sample does not check whether giving the
+ * copies and the kernel to the GPU succeeds, so that is assumed in main.
  */
 
 /*
@@ -99,6 +98,8 @@ bool correct_output(int *data, const int n, const int x)
 // argv holds argc arguments
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+// The GPU accepts the copies and the kernel
+//@ requires cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
 int main(int argc, char *argv[])
 {
     int            devID;
@@ -147,10 +148,9 @@ int main(int argc, char *argv[])
     checkCudaErrors(cudaProfilerStart());
     sdkStartTimer(&timer);
     cudaEventRecord(start, 0);
-    // Changed: synchronous
-    cudaMemcpy(d_a, a, nbytes, cudaMemcpyHostToDevice);
+    cudaMemcpyAsync(d_a, a, nbytes, cudaMemcpyHostToDevice, 0);
     increment_kernel<<<blocks, threads>>>(d_a, value);
-    cudaMemcpy(a, d_a, nbytes, cudaMemcpyDeviceToHost);
+    cudaMemcpyAsync(a, d_a, nbytes, cudaMemcpyDeviceToHost, 0);
     cudaEventRecord(stop, 0);
     sdkStopTimer(&timer);
     checkCudaErrors(cudaProfilerStop());
@@ -160,9 +160,12 @@ int main(int argc, char *argv[])
 
     /*@
       loop_invariant a != NULL && \pointer_length(a) == N();
-      loop_invariant (\forall* int i; 0 <= i && i < N(); Perm(a[i], write));
+      // the event stop holds the permissions: the work before it uses a and d_a
+      loop_invariant Perm(cuda_event_stream(start)[0], write);
+      loop_invariant Perm(cuda_event_stream(stop)[0], write);
+      loop_invariant (\forall* int i; 0 <= i && i < N(); Perm({:\stream_view(cuda_event(stop), a)[i]:}, write));
       loop_invariant d_a != NULL && \pointer_length(d_a) == N();
-      loop_invariant (\forall* int i; 0 <= i && i < N(); Perm(d_a[i], write));
+      loop_invariant (\forall* int i; 0 <= i && i < N(); Perm({:\stream_view(cuda_event(stop), d_a)[i]:}, write));
       // the locals whose address is taken (so they are on the heap)
       loop_invariant Perm(start, write) ** Perm(stop, write) ** Perm(timer, write);
       loop_invariant Perm(gpu_time, write);
