@@ -2,6 +2,8 @@ package vct.test.integration.examples
 
 import vct.test.integration.helper.VercorsSpec
 
+import java.nio.file.{Files, Paths}
+
 /** Asynchronous work on CUDA streams, see [[vct.rewrite.EncodeStreams]]. */
 class CudaStreamsSpec extends VercorsSpec {
 
@@ -116,6 +118,7 @@ int main() {
   cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
   cudaStreamSynchronize(s);
   //@ assert false;
+  if (g[7] == 8) return 1;
 """)
 
   // Without the assumptions, the check of the synchronisation is enough: it
@@ -167,6 +170,7 @@ int main() {
   cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
   cudaStreamSynchronize(s);
   //@ assert g[7] == 8;
+  if (g[7] != 8) return 1;
 """)
 
   vercors should fail withCode "preFailed:perm" using silicon in "Two streams that use the same memory" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
@@ -328,4 +332,25 @@ int main() {
     h[0] = 1;
   }
 """)
+
+  // Transfer-compute overlap: the GPU computes on one buffer while the next
+  // chunk is copied to the other
+  vercors should verify using silicon example "concepts/gpgpu/cuda_double_buffer.cu"
+
+  private lazy val doubleBuffer: String = Files
+    .readString(Paths.get("examples/concepts/gpgpu/cuda_double_buffer.cu"))
+
+  private def changed(from: String, to: String): String = {
+    assert(doubleBuffer.contains(from))
+    doubleBuffer.replace(from, to)
+  }
+
+  vercors should fail withCode "preFailed:perm" using silicon in "Double buffering that copies to the buffer in use" cuda
+    changed("cudaMemcpyAsync(next,", "cudaMemcpyAsync(current,")
+
+  vercors should fail withCode "notMaintained:perm" using silicon in "Double buffering that does not wait for the copy" cuda
+    changed("    check(cudaStreamSynchronize(copy));\n", "")
+
+  vercors should fail withCode "notMaintained:perm" using silicon in "Double buffering that does not wait for the kernel" cuda
+    changed("    check(cudaStreamSynchronize(compute));\n", "")
 }

@@ -1829,7 +1829,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           "__vercors_cuda_stream_status",
           Block(
             cudaUseStream(inv, rw.dispatch(stream), inv.blame).toSeq :+
-              cudaSynchronize(inv, rw.dispatch(stream))
+              cudaSynchronize(inv, Some(stream))
           ),
         )
       // Success means that all work of the stream is done; under no assumption
@@ -1839,7 +1839,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         return cudaQuery(
           cudaUseStream(inv, rw.dispatch(stream), inv.blame).toSeq,
           cudaStatus(),
-          cudaSynchronize(inv, rw.dispatch(stream)),
+          cudaSynchronize(inv, Some(stream)),
         )
       case (CPPLocal("cudaStreamDestroy", Seq()), Seq(stream))
           if cudaUsesStreams =>
@@ -1951,9 +1951,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           if cudaUsesStreams && cudaErrorVar.nonEmpty =>
         return With(
           Block(
-            (cudaVisibleStreams(inv) ++
-              cudaVisibleEvents(inv, eventMayHold(inv, _))
-                .map(eventView(inv, _))).map(s => giveBack(inv, s))
+            cudaVisibleStreams(inv).map { case (key, s) =>
+              giveBack(inv, s, key)
+            } ++ cudaVisibleEvents(inv, eventMayHold(inv, _))
+              .map(e => giveBack(inv, eventView(inv, e)))
           ),
           cudaErrorVar.top.get,
         )
@@ -4023,7 +4024,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       stream match {
         case None if cudaUsesStreams =>
           // The copy is work of the default stream, that the host waits for
-          Block(Seq(cudaSynchronize(inv, cudaStream(None)), Eval(copy)))
+          Block(Seq(cudaSynchronize(inv, None), Eval(copy)))
         case _ => cudaOnStream(inv, stream, copy, inv.blame)
       }
     cudaMayFail(
@@ -4304,17 +4305,53 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     else
       Block(Nil)
 
-  private def giveBack(inv: Node[Pre], stream: Expr[Post])(
-      implicit o: Origin
-  ): Statement[Post] = {
-    val (pointers, more) = streamPointers(inv)
+  /** Which stream an expression is, as far as that is known without proof. */
+  private sealed trait StreamKey {
+    def mayBe(other: StreamKey): Boolean =
+      this == other || this == AnyStream || other == AnyStream
+  }
+  private case object AnyStream extends StreamKey
+  private case object DefaultStream extends StreamKey
+  private case class LocalStream(ref: CPPNameTarget[Pre]) extends StreamKey
+
+  private def streamKey(stream: Option[Expr[Pre]]): StreamKey = {
+    val body = currentHostFunction.top.body
+    stream.map(stripCasts) match {
+      case None => DefaultStream
+      case Some(CIntegerValue(v, _)) if v == 0 => DefaultStream
+      // A stream that waits for an event gets what another stream had
+      case _ if body.exists {
+            case CPPInvocation(CPPLocal("cudaStreamWaitEvent", _), _, _, _) =>
+              true
+          } =>
+        AnyStream
+      case Some(l: CPPLocal[Pre]) =>
+        l.ref match {
+          case Some(ref @ RefCPPLocalDeclaration(decl, idx))
+              if decl.decl.inits(idx).init.isEmpty &&
+                !body.exists { case PreAssignExpression(target, _) =>
+                  sameLocal(target, l)
+                } =>
+            LocalStream(ref)
+          case _ => AnyStream
+        }
+      case _ => AnyStream
+    }
+  }
+
+  private def giveBack(
+      inv: Node[Pre],
+      stream: Expr[Post],
+      key: StreamKey = AnyStream,
+  )(implicit o: Origin): Statement[Post] = {
+    val (pointers, more) = streamPointers(inv, key)
     StreamSynchronize[Post](stream, giveBack = true, pointers, more)
   }
 
   private def transfer(inv: Node[Pre], from: Expr[Post], to: Expr[Post])(
       implicit o: Origin
   ): Statement[Post] = {
-    val (pointers, more) = streamPointers(inv)
+    val (pointers, more) = streamPointers(inv, AnyStream)
     StreamTransfer[Post](from, to, pointers, more)
   }
 
@@ -4326,14 +4363,19 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     * what can be verified: a synchronisation without a pointer that is needed
     * does not give back its permissions.)
     */
-  private def streamPointers(
-      inv: Node[Pre]
-  )(implicit o: Origin): (Seq[Expr[Post]], Boolean) = {
+  private def streamPointers(inv: Node[Pre], key: StreamKey)(
+      implicit o: Origin
+  ): (Seq[Expr[Post]], Boolean) = {
     val func = currentHostFunction.top
     def isPointer(e: Expr[Pre]): Boolean =
       CPP.unwrappedType(e.t) match {
         case _: TPointer[Pre] | _: TNonNullPointer[Pre] | _: CPPTArray[Pre] =>
           true
+        case _ => false
+      }
+    def isLocal(e: Expr[Pre]): Boolean =
+      stripCasts(e) match {
+        case _: CPPLocal[Pre] => true
         case _ => false
       }
     // None: not (an offset from) a local
@@ -4351,23 +4393,25 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case AddrOf(AmbiguousSubscript(a, _)) => base(a)
         case _ => None
       }
+    def on(stream: Option[Expr[Pre]]): Boolean = streamKey(stream).mayBe(key)
     val uses: PartialFunction[Node[Pre], Seq[Expr[Pre]]] = {
-      case launch: CPPCudaKernelLaunch[Pre] => launch.args.filter(isPointer)
+      case launch: CPPCudaKernelLaunch[Pre] if on(launch.stream) =>
+        launch.args.filter(isPointer)
       case CPPInvocation(
             CPPLocal("cudaMemcpyAsync", _),
-            Seq(dst, src, _*),
+            Seq(dst, src, _, _, stream @ _*),
             _,
             _,
-          ) =>
+          ) if on(stream.headOption) =>
         Seq(dst, src)
       case CPPInvocation(
             CPPLocal("cudaMemsetAsync" | "cudaMemset", _),
-            Seq(p, _*),
+            Seq(p, _, _, stream @ _*),
             _,
             _,
-          ) =>
+          ) if on(stream.headOption) =>
         Seq(p)
-      case StreamView(_, p) => Seq(p)
+      case StreamView(stream, p) if on(Some(stream)) => Seq(p)
       case call: CPPInvocation[Pre] if call.ref.exists {
             case RefCPPFunctionDefinition(f) => mentionsStreams(f.contract)
             case _ => false
@@ -4376,30 +4420,66 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
     val given = (func.contract.collect(uses) ++ func.body.collect(uses)).flatten
     val bases = given.map(base)
-    val locals =
-      bases.flatten.foldLeft(Seq[CPPLocal[Pre]]())((ls, l) =>
-        if (ls.exists(sameLocal(_, l)))
-          ls
-        else
-          ls :+ l
-      )
-    val assigned = func.body.exists {
-      case PreAssignExpression(l, _) => locals.exists(sameLocal(_, l))
-      case PostAssignExpression(l, _) => locals.exists(sameLocal(_, l))
-      case Assign(l: Expr[Pre], _) => locals.exists(sameLocal(_, l))
+    // Assignments between pointers, such as the swap of two buffers
+    val assignments: Seq[(Option[CPPNameTarget[Pre]], Expr[Pre])] =
+      func.body.collect {
+        case PreAssignExpression(target, value) if isPointer(target) =>
+          Seq((base(target).filter(_ => isLocal(target)).flatMap(_.ref), value))
+        case decls: CPPLocalDeclaration[Pre] =>
+          decls.decl.inits.zipWithIndex.collect {
+            case (CPPInit(_, Some(value)), idx) if isPointer(value) =>
+              (
+                Some(RefCPPLocalDeclaration(decls, idx): CPPNameTarget[Pre]),
+                value,
+              )
+          }
+      }.flatten
+    // The given pointers, and those that are assigned from or to them: any
+    // memory of a stream that the program can still reach is reached with one
+    // of these, unless a pointer goes to or comes from another place
+    var refs = bases.flatten.flatMap(_.ref).toSet
+    var elsewhere = bases.exists(_.isEmpty)
+    var changed = true
+    while (changed) {
+      changed = false
+      assignments.foreach { case (target, value) =>
+        val from = base(value).flatMap(_.ref)
+        val related = target.exists(refs.contains) || from.exists(refs.contains)
+        if (related) {
+          (target ++ from).foreach { r =>
+            if (!refs.contains(r)) {
+              refs += r
+              changed = true
+            }
+          }
+          // A new pointer (or null) points to no memory of a stream
+          val fresh =
+            stripCasts(value) match {
+              case CIntegerValue(_, _) | Null() => true
+              case CPPInvocation(CPPLocal("__vercors_malloc", _), _, _, _) =>
+                true
+              case _ => false
+            }
+          if (target.isEmpty || (from.isEmpty && !fresh))
+            elsewhere = true
+        }
+      }
     }
     val visible =
       cudaVisible(inv, Null[Post]()) {
-        case l: CPPLocal[Pre] if locals.exists(_ eq l) => Seq(l)
+        case l: CPPLocal[Pre] if l.ref.exists(refs.contains) => Seq(l)
       }
-    (visible, assigned || bases.exists(_.isEmpty) || visible.size < locals.size)
+    (visible.map(_._2), elsewhere)
   }
 
   /** The host waits for a stream: also for the events that it recorded. */
-  private def cudaSynchronize(inv: Node[Pre], stream: Expr[Post])(
+  private def cudaSynchronize(inv: Node[Pre], stream: Option[Expr[Pre]])(
       implicit o: Origin
   ): Statement[Post] =
-    Block((stream +: cudaRecordedViews(inv, stream)).map(giveBack(inv, _)))
+    Block(
+      giveBack(inv, cudaStream(stream), streamKey(stream)) +:
+        cudaRecordedViews(inv, cudaStream(stream)).map(giveBack(inv, _))
+    )
 
   /** Work of a stream, or synchronous work without a stream. */
   private def cudaOnStream(
@@ -4529,8 +4609,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     */
   private def cudaVisibleStreams(
       inv: Node[Pre]
-  )(implicit o: Origin): Seq[Expr[Post]] =
-    c_const[Post](0) +: cudaVisible(inv, noStream) {
+  )(implicit o: Origin): Seq[(StreamKey, Expr[Post])] =
+    (DefaultStream, c_const[Post](0)) +: cudaVisible(inv, noStream) {
       case launch: CPPCudaKernelLaunch[Pre] => launch.stream.toSeq
       case CPPInvocation(
             CPPLocal("cudaMemcpyAsync", _),
@@ -4554,7 +4634,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           ) =>
         Seq(s)
       case StreamView(s, _) => Seq(s)
-    }
+    }.map { case (l, s) => (streamKey(Some(l)), s) }
 
   /** The events that are recorded in this function, or are said to exist by a
     * specification (cuda_event_stream(e)), in locals and parameters.
@@ -4567,7 +4647,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         Seq(e).filter(filter)
       case CPPInvocation(CPPLocal("cuda_event_stream", _), Seq(e), _, _) =>
         Seq(e).filter(filter)
-    }
+    }.map(_._2)
 
   /** The locals and parameters that are in scope at inv, out of those that
     * `uses` gives for a node of the current function; `none` for those that
@@ -4575,7 +4655,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     */
   private def cudaVisible(inv: Node[Pre], none: Expr[Post])(
       uses: PartialFunction[Node[Pre], Seq[Expr[Pre]]]
-  )(implicit o: Origin): Seq[Expr[Post]] = {
+  )(implicit o: Origin): Seq[(CPPLocal[Pre], Expr[Post])] = {
     val func = currentHostFunction.top
     val used = mutable.LinkedHashMap[CPPNameTarget[Pre], CPPLocal[Pre]]()
     def use(n: Node[Pre]): Unit =
@@ -4653,8 +4733,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         e
     }
     used.toSeq.collect {
-      case (ref: RefCPPParam[Pre], l) => read(ref, l)
-      case (ref, l) if declared.contains(ref) => read(ref, l)
+      case (ref: RefCPPParam[Pre], l) => (l, read(ref, l))
+      case (ref, l) if declared.contains(ref) => (l, read(ref, l))
     }
   }
 
