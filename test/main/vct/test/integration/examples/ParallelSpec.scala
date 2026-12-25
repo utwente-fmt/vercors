@@ -37,4 +37,46 @@ class ParallelSpec extends VercorsSpec {
   // https://github.com/utwente-fmt/vercors/issues/791
   // vercors should verify using silicon example "concepts/parallel/zero_matrix_ic.pvl"
   vercors should verify using silicon example "concepts/parallel/ZeroArrayIC.java"
+
+  // See BarrierUniformity
+  vercors should fail withCode "parNotInjective" using silicon in "Barrier contract with a local in a parallel block" pvl
+"""
+class C {
+  int f;
+  requires Perm(f, write);
+  void m() {
+    par b1 (int t = 0 .. 2)
+      requires t == 0 ==> Perm(f, write);
+    {
+      int x = t;
+      barrier(b1) {
+        requires t == 0 ==> Perm(f, write);
+        ensures t == x ==> Perm(f, write);
+      }
+      f = x;
+    }
+  }
+}
+"""
+
+  vercors should error withCode "divergentBarrier" in "Barrier that not all threads of a parallel block reach" pvl
+"""
+class C {
+  int f;
+  requires Perm(f, write);
+  void m() {
+    par b1 (int t = 0 .. 2)
+      requires t == 0 ==> Perm(f, write);
+    {
+      if (t == 1) {
+        barrier(b1) {
+          requires t == 0 ==> Perm(f, write);
+          ensures t == 1 ==> Perm(f, write);
+        }
+        f = 3;
+      }
+    }
+  }
+}
+"""
 }

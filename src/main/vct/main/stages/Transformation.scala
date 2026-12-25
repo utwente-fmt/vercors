@@ -30,6 +30,7 @@ import vct.result.VerificationError.SystemError
 import vct.col.rewrite._
 import vct.rewrite.adt.{EncodeBitVectors, ImportSetCompat}
 import vct.rewrite.{
+  CheckParBlocks,
   CTypeConversions,
   CheckInvariantSatisfiability,
   CheckLockInvariantSatisfiability,
@@ -430,6 +431,9 @@ case class SilverTransformation(
         Disambiguate, // Resolve overloaded operators (+, subscript, etc.)
         DisambiguateLocation, // Resolve location type
         DisambiguatePredicateExpression,
+
+        // Before ParBlockEncoder, and while locals are still locals
+        CheckParBlocks,
 
         // VeyMont choreography encoding
         BranchToIfElse,
