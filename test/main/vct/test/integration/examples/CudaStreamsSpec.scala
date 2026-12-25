@@ -576,7 +576,7 @@ void again(cudaEvent_t e, cudaStream_t t) {
 @*/
 int main() {
   int* h;
-  int* a;
+  /*@unique<1>*/ int* a;
   cudaMallocHost(&h, 32 * sizeof(int));
   cudaMalloc(&a, 32 * sizeof(int));
   h[0] = 1;
@@ -591,6 +591,32 @@ int main() {
   again(e, t);
   cudaEventSynchronize(e);
   h[0] = 1;
+  return 0;
+}
+"""
+
+  // More than write must not become an inconsistent state, where all verifies
+  vercors should fail withCode "preFailed:false" using silicon in "A launch that needs more than there can be" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context_everywhere f > 0;
+  context Perm({:a[\gtid]:}, f * write);
+@*/
+__global__ void k(/*@unique<1>*/ int* a, int f) { }
+
+/*@
+  requires cuda_assume_alloc_succeeds() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
+@*/
+int main() {
+  /*@unique<1>*/ int* a;
+  cudaMalloc(&a, 32 * sizeof(int));
+  cudaStream_t s;
+  cudaStreamCreate(&s);
+  k<<<1, 32, 0, s>>>(a, 2);
   return 0;
 }
 """

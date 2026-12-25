@@ -166,6 +166,8 @@ int main(int argc, char *argv[])
       // the event stop holds the permissions: the work before it uses a and d_a
       loop_invariant Perm(cuda_event_record(start)[0], write);
       loop_invariant Perm(cuda_event_record(stop)[0], write);
+      loop_invariant cuda_record_stream(cuda_event(start)) == 0 && cuda_record_event(cuda_event(start)) == start;
+      loop_invariant cuda_record_stream(cuda_event(stop)) == 0 && cuda_record_event(cuda_event(stop)) == stop;
       loop_invariant (\forall* int i; 0 <= i && i < N(); Perm({:\stream_view(cuda_event(stop), a)[i]:}, write));
       loop_invariant d_a != NULL && \pointer_length(d_a) == N();
       loop_invariant (\forall* int i; 0 <= i && i < N(); Perm({:\stream_view(cuda_event(stop), d_a)[i]:}, write));

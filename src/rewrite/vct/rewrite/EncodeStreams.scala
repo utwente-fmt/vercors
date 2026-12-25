@@ -69,6 +69,11 @@ case object EncodeStreams extends RewriterBuilder {
     override def blame(error: ExhaleFailed): Unit =
       call.blame.blame(PreconditionFailed(Nil, error.failure, call))
   }
+  private case class GivesTooMuch(call: ProcedureInvocation[_])
+      extends Blame[AssertFailed] {
+    override def blame(error: AssertFailed): Unit =
+      call.blame.blame(PreconditionFailed(Nil, error.failure, call))
+  }
   private case class ReadForStream(call: ProcedureInvocation[_])
       extends Blame[PointerSubscriptError] {
     override def blame(error: PointerSubscriptError): Unit =
@@ -418,15 +423,26 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         )),
       ))),
     ))
+    // Some of the moves inhale before they exhale, so more than write must be
+    // excluded first (for constants, the contract would not be satisfiable)
+    val atMostWrite =
+      if (view.amount.exists { case Local(_) => true })
+        Seq(
+          Assert[Post](
+            all(view, resource = false)(view.amount <= WritePerm[Post]())
+          )(GivesTooMuch(call))
+        )
+      else
+        Nil
     if (sources.nonEmpty)
-      return giveFromSources(host, view, sources, call)
+      return Block(atMostWrite :+ giveFromSources(host, view, sources, call))
     val branches = Branch[Post](Seq[(Expr[Post], Statement[Post])](
       (cond(view)(holds), check(view)(holds)),
       (cond(view)(none), Block(Seq(check(view)(none), whole(host)))),
       (cond(view)(_ === have.get), uniform),
       (tt, part),
     ))
-    Scope(Seq(have), Block(Seq(setHave, branches)))
+    Scope(Seq(have), Block(atMostWrite ++ Seq(setHave, branches)))
   }
 
   /** As give, when what the stream does not have may also be in the views of
