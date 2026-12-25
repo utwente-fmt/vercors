@@ -9,6 +9,7 @@ import vct.col.rewrite.{Generation, Rewriter, RewriterBuilderArg}
 import vct.col.util.AstBuildHelpers._
 import vct.col.util.{Substitute, SuccessionMap}
 import vct.result.VerificationError.UserError
+import vct.rewrite.util.BarrierUniformity
 
 import scala.collection.immutable.ListMap
 import scala.collection.mutable
@@ -172,18 +173,6 @@ case object EncodeGpuKernels extends RewriterBuilderArg[Option[(Int, Int)]] {
       barrier.blame(KernelBarrierConditionWritable(read))
   }
 
-  case class DivergentBarrier(barrier: Node[_], cause: Node[_])
-      extends UserError {
-    override def code: String = "divergentBarrier"
-    override def text: String =
-      vct.result.Message.messagesInContext(
-        barrier.o ->
-          "Every thread of a block must reach this barrier (or warp vote with the full mask), or none of them, ...",
-        cause.o ->
-          "... but whether a thread gets here may depend on the thread, through this. (Only conditions on constants, parameters, blockIdx, blockDim, gridDim and locals computed from them count as the same for all threads.)",
-      )
-  }
-
   case class GpuIndexOutsideKernel(e: Expr[_]) extends UserError {
     override def code: String = "gpuIndexOutsideKernel"
     override def text: String =
@@ -262,6 +251,18 @@ case object EncodeGpuKernels extends RewriterBuilderArg[Option[(Int, Int)]] {
       extends Blame[CallableFailure] {
     override def blame(error: CallableFailure): Unit =
       kernel.blame.blame(KernelCallableFailure(error))
+  }
+
+  private case class KernelBarrierAssertFailed(barrier: GpgpuBarrier[_])
+      extends Blame[AssertFailed] {
+    override def blame(error: AssertFailed): Unit =
+      barrier.blame.blame(KernelBarrierNotEstablished(error.failure, barrier))
+  }
+
+  private case class ParBarrierAssertFailed(barrier: ParBarrier[_])
+      extends Blame[AssertFailed] {
+    override def blame(error: AssertFailed): Unit =
+      barrier.blame.blame(ParBarrierNotEstablished(error.failure, barrier))
   }
 
   private case class KernelBarrierFailure(barrier: GpgpuBarrier[_])
@@ -468,20 +469,16 @@ case class EncodeGpuKernels[Pre <: Generation](
     }
   }
 
-  /** A barrier must be reached by all threads of a block or by none of them.
-    * Decision: a static check. Every condition around a barrier (if, loop,
-    * switch), and every return, break or continue before it that may skip it,
-    * must be the same for all threads of the block: built from constants,
-    * parameters, blockIdx, blockDim, gridDim and locals that are only assigned
-    * such values (in such places). Memory reads and calls are taken to differ
-    * between threads.
-    */
   // Memory reads in conditions around barriers that must be read-only for the
-  // thread that evaluates them (see checkBarrierUniformity), by the
+  // thread that evaluates them (see BarrierUniformity), by the
   // statement whose condition reads them
   private val readOnlyObligations
       : mutable.Map[Statement[Pre], (Seq[Expr[Pre]], GpgpuBarrier[Pre])] =
     mutable.Map()
+
+  // The contracts of barriers, where locals of the thread are replaced
+  private val barrierContracts
+      : mutable.Map[Node[Pre], BarrierUniformity.Contract[Pre]] = mutable.Map()
 
   /** `assert perm(read) < write` for each read: the thread holds at most read
     * permission, so no thread can write the location.
@@ -547,173 +544,54 @@ case class EncodeGpuKernels[Pre <: Generation](
       fullMaskVotes(body).isEmpty
     )
       return
-    val nonUniform = mutable.Set[Variable[Pre]]()
-    def isRead(n: Node[Pre]): Boolean =
-      n match {
-        case _: Deref[Pre] | _: DerefPointer[Pre] | _: PointerSubscript[Pre] |
-            _: ArraySubscript[Pre] =>
-          true
-        case _ => false
-      }
-    // The first part of e that may differ between threads. A memory read at
-    // a place that is the same for all threads is the same for all threads
-    // too, if no thread can write it: that is a proof obligation (see
-    // readOnlyObligations).
-    def varying(e: Node[Pre]): Option[Node[Pre]] =
-      e match {
-        case n: GpuThreadIdx[Pre] => Some(n)
-        case n @ GpuLinearId(_, _) => Some(n)
-        case n @ Local(Ref(v)) if nonUniform.contains(v) => Some(n)
-        case n: AmbiguousSubscript[Pre] => Some(n)
-        case n: ProcedureInvocation[Pre] => Some(n)
-        case n: MethodInvocation[Pre] => Some(n)
-        case n: GpgpuAtomicUpdate[Pre] => Some(n)
-        case other =>
-          other.subnodes.iterator.map(varying).collectFirst { case Some(n) =>
-            n
-          }
-      }
-    // The memory reads that e depends on (also through locals)
-    val readDeps = mutable.Map[Variable[Pre], Set[Expr[Pre]]]()
-    def reads(e: Node[Pre]): Set[Expr[Pre]] =
-      e match {
-        case r: Expr[Pre] if isRead(r) => Set(r) ++ r.subnodes.flatMap(reads)
-        case Local(Ref(v)) => readDeps.getOrElse(v, Set.empty)
-        case other => other.subnodes.flatMap(reads).toSet
-      }
-    def guardsBarrier(n: Node[Pre]): Boolean =
-      n.collectFirst { case b: GpgpuBarrier[Pre] => b }.isDefined ||
-        fullMaskVotes(n).nonEmpty
-    var changed = true
-    var check = false
-    // A return that only some threads take: the barriers after it are not
-    // reached by those threads
-    var divergentReturn: Option[Node[Pre]] = None
-    // A condition that guards a barrier, and is the same for all threads:
-    // the reads in it must be read-only for every thread that evaluates it
-    def obligation(
-        at: Statement[Pre],
-        cond: Expr[Pre],
-        guarded: Node[Pre],
-    ): Unit =
-      if (check && varying(cond).isEmpty && guardsBarrier(guarded)) {
-        val rs = reads(cond)
-        if (rs.nonEmpty)
-          guarded.collectFirst { case b: GpgpuBarrier[Pre] => b } match {
-            case Some(barrier) =>
-              val old = readOnlyObligations.get(at).map(_._1).getOrElse(Nil)
-              readOnlyObligations(at) = (old ++ rs.toSeq, barrier)
-            // Only warp votes: memory reads are taken to differ
-            case None =>
-              throw DivergentBarrier(fullMaskVotes(guarded).head, rs.head)
-          }
-      }
-    def assigned(
-        v: Variable[Pre],
-        value: Expr[Pre],
-        ctx: Option[Node[Pre]],
-    ): Unit =
-      if (
-        !nonUniform.contains(v) && (ctx.isDefined || varying(value).isDefined)
-      ) {
-        nonUniform += v
-        changed = true
-      } else if (!nonUniform.contains(v)) {
-        val rs = readDeps.getOrElse(v, Set.empty) ++ reads(value)
-        if (rs != readDeps.getOrElse(v, Set.empty)) {
-          readDeps(v) = rs
-          changed = true
-        }
-      }
-    // ctx: the reason the current place may differ between threads, if any
-    def walk(s: Statement[Pre], ctx: Option[Node[Pre]]): Unit = {
-      // Assignments (and warp votes) in the expressions of this statement
-      s.subnodes.foreach {
-        case e: Expr[Pre] =>
-          if (check)
-            fullMaskVotes(e).headOption.foreach(v =>
-              ctx.orElse(divergentReturn)
-                .foreach(c => throw DivergentBarrier(v, c))
-            )
-          e.foreach {
-            case PreAssignExpression(Local(Ref(v)), value) =>
-              assigned(v, value, ctx)
-            case PostAssignExpression(Local(Ref(v)), value) =>
-              assigned(v, value, ctx)
-            case _ =>
-          }
-        case _ =>
-      }
-      s match {
-        case b: GpgpuBarrier[Pre] =>
-          if (check)
-            ctx.orElse(divergentReturn)
-              .foreach(c => throw DivergentBarrier(b, c))
-        case r: Return[Pre] =>
-          if (check && ctx.isDefined && divergentReturn.isEmpty)
-            divergentReturn = Some(r)
-        case Assign(Local(Ref(v)), value) => assigned(v, value, ctx)
-        case b @ Branch(branches) =>
-          var c = ctx
-          branches.foreach { case (cond, stat) =>
-            obligation(b, cond, b)
-            c = c.orElse(varying(cond))
-            walk(stat, c)
-          }
-        case IndetBranch(branches) =>
-          branches.foreach(b => walk(b, ctx.orElse(Some(s))))
-        case sw @ Switch(expr, body) =>
-          obligation(sw, expr, body)
-          walk(body, ctx.orElse(varying(expr)))
-        case loop @ Loop(init, cond, update, _, body) =>
-          obligation(loop, cond, body)
-          walk(init, ctx)
-          val inner = ctx.orElse(varying(cond))
-          // A break or continue that only some threads take makes the
-          // threads leave the loop (or an iteration) at different points, so
-          // the barriers in the loop count as in a varying place
-          val loopExit =
-            if (
-              check &&
-              body.collectFirst { case b: GpgpuBarrier[Pre] => b }.isDefined
-            )
-              divergentExit(body, inner)
-            else
-              None
-          walk(body, inner.orElse(loopExit))
-          walk(update, inner.orElse(loopExit))
-        case other =>
-          other.subnodes.foreach {
-            case st: Statement[Pre] => walk(st, ctx)
-            case _ =>
-          }
-      }
+    val uniformity =
+      new BarrierUniformity[Pre](
+        body,
+        {
+          case b: GpgpuBarrier[Pre] => Some((b.requires, b.ensures))
+          case _ => None
+        },
+        {
+          case _: GpuThreadIdx[Pre] | _: GpuLinearId[Pre] |
+              _: LocalThreadId[Pre] | _: GlobalThreadId[Pre] =>
+            true
+          case _ => false
+        },
+        mayRead = true,
+        fullMaskVotes,
+      )
+    uniformity.readOnly.foreach { case (stat, (reads, barrier)) =>
+      readOnlyObligations(stat) =
+        (reads, barrier.asInstanceOf[GpgpuBarrier[Pre]])
     }
-    // A break or continue in s (not in a nested loop) in a varying place
-    def divergentExit(
-        s: Statement[Pre],
-        ctx: Option[Node[Pre]],
-    ): Option[Node[Pre]] =
-      s match {
-        case b: Break[Pre] => ctx.map(_ => b)
-        case c: Continue[Pre] => ctx.map(_ => c)
-        case _: Loop[Pre] => None
-        case Branch(branches) =>
-          var c = ctx
-          branches.flatMap { case (cond, stat) =>
-            c = c.orElse(varying(cond))
-            divergentExit(stat, c)
-          }.headOption
-        case Switch(expr, body) =>
-          divergentExit(body, ctx.orElse(varying(expr)))
-        case other =>
-          other.subnodes.collect { case st: Statement[Pre] => st }
-            .flatMap(divergentExit(_, ctx)).headOption
-      }
-    while (changed) { changed = false; walk(body, None) }
-    check = true
-    walk(body, None)
+    barrierContracts ++= uniformity.contracts
   }
+
+  /** The same check for the barriers of parallel blocks (in PVL). */
+  private def checkBarrierUniformity(region: ParRegion[Pre]): Unit =
+    region match {
+      case ParParallel(regions) => regions.foreach(checkBarrierUniformity)
+      case ParSequential(regions) => regions.foreach(checkBarrierUniformity)
+      case block: ParBlock[Pre] =>
+        val indices = block.iters.map(_.variable).toSet
+        val uniformity =
+          new BarrierUniformity[Pre](
+            block.content,
+            {
+              case b @ ParBarrier(Ref(decl), _, _, _, _)
+                  if decl == block.decl =>
+                Some((b.requires, b.ensures))
+              case _ => None
+            },
+            {
+              case Local(Ref(v)) => indices.contains(v)
+              case _ => false
+            },
+            mayRead = false,
+            _ => Nil,
+          )
+        barrierContracts ++= uniformity.contracts
+    }
 
   private def checkKernelDim(kernel: GpuKernel[Pre]): Unit = {
     val uses =
@@ -1444,17 +1322,52 @@ case class EncodeGpuKernels[Pre <: Generation](
       case None => dispatchStatement(stat)
     }
 
+  /** The clauses about locals of the thread hold for the thread itself: they
+    * are not part of the check of the barrier for all threads.
+    */
+  private def withOwnClauses(
+      contract: BarrierUniformity.Contract[Pre],
+      blame: Blame[AssertFailed],
+  )(
+      barrier: (Expr[Post], Expr[Post]) => Statement[Post]
+  )(implicit o: Origin): Statement[Post] = {
+    val stat = barrier(dispatch(contract.requires), dispatch(contract.ensures))
+    if (contract.assertBefore.isEmpty)
+      stat
+    else
+      Block(
+        contract.assertBefore.map(e => Assert(dispatch(e))(blame)) ++
+          (stat +: contract.keptAfter.map(e => Inhale(dispatch(e))))
+      )
+  }
+
   private def dispatchStatement(stat: Statement[Pre]): Statement[Post] =
     stat match {
       case barrier: GpgpuBarrier[Pre] =>
         implicit val o: Origin = barrier.o
-        ParBarrier[Post](
-          block = currentBlock.top.ref,
-          invs = Nil,
-          requires = dispatch(barrier.requires),
-          ensures = dispatch(barrier.ensures),
-          content = Block(Nil),
-        )(KernelBarrierFailure(barrier))
+        withOwnClauses(
+          barrierContracts(barrier),
+          KernelBarrierAssertFailed(barrier),
+        )((requires, ensures) =>
+          ParBarrier[Post](
+            block = currentBlock.top.ref,
+            invs = Nil,
+            requires = requires,
+            ensures = ensures,
+            content = Block(Nil),
+          )(KernelBarrierFailure(barrier))
+        )
+      case barrier: ParBarrier[Pre] if barrierContracts.contains(barrier) =>
+        implicit val o: Origin = barrier.o
+        withOwnClauses(
+          barrierContracts(barrier),
+          ParBarrierAssertFailed(barrier),
+        )((requires, ensures) =>
+          barrier.rewrite(requires = requires, ensures = ensures)
+        )
+      case par @ ParStatement(region) =>
+        checkBarrierUniformity(region)
+        par.rewriteDefault()
       case atomic: GpgpuAtomic[Pre] =>
         implicit val o: Origin = atomic.o
         if (currentInvariant.isEmpty)
