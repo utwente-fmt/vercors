@@ -282,40 +282,46 @@ cudaError_t cudaMemsetAsync(void* devPtr, int value, size_t count, cudaStream_t 
 //  - cudaEventSynchronize gives them back to the host. So do cudaEventQuery and
 //    cudaEventElapsedTime when they return cudaSuccess, and waiting for the
 //    stream or the device.
-//  - cudaStreamWaitEvent gives them to another stream, whose later work waits
-//    for the event. Decision: it gives all of them, so an event can be waited
-//    for once.
+//  - Later work of a stream that waits for the event (cudaStreamWaitEvent) can
+//    take what it needs. Several streams can wait for one event.
 //  - Later work on the stream itself can take back what it needs.
 // In other programs, recording and waiting do nothing.
 //
-// An event e exists as long as there is permission to cuda_event_stream(e)[0],
-// which is the stream that recorded it last, or -1 before that. In
-// specifications, \stream_view(cuda_event(e), p) is the memory at p as the event
-// holds it.
+// Every record of an event is a new point in a stream, with its own number. An
+// event e exists as long as there is permission to cuda_event_record(e)[0], the
+// number of its last record, or -1 before that. In specifications,
+// \stream_view(cuda_event(e), p) is the memory at p as the last record of e
+// holds it, and cuda_record_stream(cuda_event(e)) is the stream of that record.
 #define cudaEvent_t int
 /*@
   ensures \result != NULL && \pointer_length(\result) >= 1;
-  pure int* cuda_event_stream(int event);
+  pure int* cuda_event_record(int event);
 
-  // The view of an event has a negative number, which no stream has
-  ensures \result == -1 - event;
-  pure int cuda_event(int event);
+  // (These do not change: each record has a new number, which is negative, so it
+  // is not the number of a stream.)
+  ensures record >= -1 ==> \result == -1;
+  pure int cuda_record_stream(int record);
+  pure int cuda_record_event(int record);
+
+  inline pure int cuda_event(int event) = cuda_event_record(event)[0];
 @*/
 
-//@ context Perm(cuda_event_stream(event)[0], write);
-//@ ensures cuda_event_stream(event)[0] == \old(cuda_event_stream(event)[0]);
+//@ context Perm(cuda_event_record(event)[0], write);
+//@ ensures cuda_event_record(event)[0] == \old(cuda_event_record(event)[0]);
 void __vercors_cuda_event_use(cudaEvent_t event);
-//@ context Perm(cuda_event_stream(event)[0], write);
-//@ ensures cuda_event_stream(event)[0] == s;
+//@ context Perm(cuda_event_record(event)[0], write);
+//@ ensures cuda_event_record(event)[0] < -1 && cuda_event_record(event)[0] < \old(cuda_event_record(event)[0]);
+//@ ensures cuda_record_stream(cuda_event_record(event)[0]) == s;
+//@ ensures cuda_record_event(cuda_event_record(event)[0]) == event;
 void __vercors_cuda_event_record(cudaEvent_t event, cudaStream_t s);
 
 //@ context event != NULL ** \pointer_length(event) >= 1 ** Perm(event[0], write);
-//@ ensures \result == 0 ==> event[0] > 0 ** Perm(cuda_event_stream(event[0])[0], write) ** cuda_event_stream(event[0])[0] == -1;
+//@ ensures \result == 0 ==> event[0] > 0 ** Perm(cuda_event_record(event[0])[0], write) ** cuda_event_record(event[0])[0] == -1;
 //@ ensures \result != 0 ==> event[0] == \old(event[0]);
 //@ ensures cuda_assume_streams_succeed() ==> \result == 0;
 cudaError_t cudaEventCreate(cudaEvent_t* event);
 //@ context event != NULL ** \pointer_length(event) >= 1 ** Perm(event[0], write);
-//@ ensures \result == 0 ==> event[0] > 0 ** Perm(cuda_event_stream(event[0])[0], write) ** cuda_event_stream(event[0])[0] == -1;
+//@ ensures \result == 0 ==> event[0] > 0 ** Perm(cuda_event_record(event[0])[0], write) ** cuda_event_record(event[0])[0] == -1;
 //@ ensures \result != 0 ==> event[0] == \old(event[0]);
 //@ ensures cuda_assume_streams_succeed() ==> \result == 0;
 cudaError_t cudaEventCreateWithFlags(cudaEvent_t* event, unsigned int flags);
@@ -323,7 +329,7 @@ cudaError_t cudaEventRecord(cudaEvent_t event, cudaStream_t stream = 0);
 cudaError_t cudaEventSynchronize(cudaEvent_t event);
 cudaError_t cudaEventQuery(cudaEvent_t event);
 cudaError_t cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event, unsigned int flags = 0);
-//@ requires Perm(cuda_event_stream(event)[0], write);
+//@ requires Perm(cuda_event_record(event)[0], write);
 void __vercors_cuda_event_destroy(cudaEvent_t event);
 cudaError_t cudaEventDestroy(cudaEvent_t event);
 //@ context ms != NULL ** \pointer_length(ms) >= 1 ** Perm(ms[0], write);

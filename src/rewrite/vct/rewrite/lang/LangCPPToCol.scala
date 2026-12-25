@@ -1233,12 +1233,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case _ =>
     }
 
-  // cuda_event and cuda_event_stream from cuda_runtime.h
+  // cuda_event_record and cuda_record_stream from cuda_runtime.h
   private val cudaFunctions: mutable.Map[String, Function[Pre]] = mutable.Map()
 
   def storeIfCudaFunction(f: Function[Pre]): Unit =
     f.o.find[SourceName].map(_.name)
-      .filter(Set("cuda_event", "cuda_event_stream").contains)
+      .filter(Set("cuda_event_record", "cuda_record_stream").contains)
       .foreach(cudaFunctions(_) = f)
 
   private def cudaFunction(name: String, node: Node[Pre], arg: Expr[Post])(
@@ -1898,10 +1898,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             more = true,
           ),
         )
-      // Recording an event moves all that the stream holds to the view of the
-      // event; what an earlier record left there goes back to its stream.
-      // (Later work of the stream can still take it from the event, see
-      // cudaRecordedViews.)
+      // Every record of an event has its own view. Recording moves all that the
+      // stream holds to that view. What is left in the view of the previous
+      // record goes back to its stream. (Later work of the stream, and of
+      // streams that wait for the event, can take it from the view of the
+      // record, see cudaRecordedViews.)
       case (CPPLocal("cudaEventRecord", Seq()), event +: stream)
           if cudaUsesStreams =>
         val s = cudaStream(stream.headOption)
@@ -1912,17 +1913,17 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           Block(
             cudaUseStream(inv, s, inv.blame).toSeq ++ Seq(
               cudaUseEvent(inv, e),
-              cudaTransferEvent(inv, event, eventStream(inv, e)),
-              if (workMayPrecede(inv) && !isFinalEvent(event))
-                transfer(inv, s, eventView(inv, e))
-              else
-                Block[Post](Nil),
+              cudaReturnRecord(inv, event),
               Eval(cudaGhostCall(
                 inv,
                 "__vercors_cuda_event_record",
                 Seq(e, s),
                 inv.blame,
               )),
+              if (workMayPrecede(inv) && !isFinalEvent(event))
+                transfer(inv, s, eventView(inv, e))
+              else
+                Block[Post](Nil),
             )
           ),
         )
@@ -1958,7 +1959,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           ),
           Block(events.map(cudaSynchronizeEvent(inv, _))),
         )
-      // The later work of the stream waits for the event
+      // The later work of the stream waits for the event. It takes what it needs
+      // from the view of the record when it is given to the stream, so several
+      // streams can wait for one event. (See cudaRecordedViews.)
       case (CPPLocal("cudaStreamWaitEvent", Seq()), Seq(stream, event, _*))
           if cudaUsesStreams =>
         val s = rw.dispatch(stream)
@@ -1968,7 +1971,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           "__vercors_cuda_stream_status",
           Block(
             cudaUseStream(inv, s, inv.blame).toSeq ++
-              Seq(cudaUseEvent(inv, e), cudaTransferEvent(inv, event, s))
+              (cudaUseEvent(inv, e) +:
+                cudaWaitVars.topOption.flatMap(_.find(_._1 eq inv)).toSeq
+                  .flatMap { case (_, stream, record) =>
+                    Seq(
+                      assignLocal[Post](stream.get, s),
+                      assignLocal[Post](record.get, eventView(inv, e)),
+                    )
+                  })
           ),
         )
       case (CPPLocal("cudaEventDestroy", Seq()), Seq(event))
@@ -1977,7 +1987,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         return With(
           Block(Seq(
             cudaUseEvent(inv, e),
-            cudaTransferEvent(inv, event, eventStream(inv, e)),
+            cudaReturnRecord(inv, event),
             Eval(cudaGhostCall(
               inv,
               "__vercors_cuda_event_destroy",
@@ -2002,8 +2012,25 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             if (cudaUsesStreams)
               cudaVisibleStreams(inv).map { case (key, s) =>
                 giveBack(inv, s, key)
-              } ++ cudaVisibleEvents(inv, eventMayHold(inv, _))
-                .map(e => giveBack(inv, eventView(inv, e)))
+              } ++ cudaVisibleEvents(inv, eventMayHold(inv, _)).map(e =>
+                giveBack(
+                  inv,
+                  Select[Post](
+                    CurPerm[Post](AmbiguousLocation(eventView(inv, e))) >
+                      NoPerm[Post](),
+                    eventView(inv, e),
+                    noStream,
+                  ),
+                )
+              ) ++ // Records that were waited for, of events that are gone
+                cudaWaitVars.topOption.toSeq.flatten.collect {
+                  case (
+                        wait @ CPPInvocation(_, Seq(_, event, _*), _, _),
+                        _,
+                        record,
+                      ) if isBefore(wait, inv) && eventMayHold(wait, event) =>
+                    giveBack(inv, record.get)
+                }
             else
               Nil
           ),
@@ -4026,14 +4053,39 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           cudaHelperCall(func, "__vercors_cuda_launch_status"),
       )
     }
+    val waits =
+      if (cudaUsesStreams)
+        func.body.collect {
+          case inv @ CPPInvocation(
+                CPPLocal("cudaStreamWaitEvent", _),
+                _,
+                _,
+                _,
+              ) =>
+            (
+              inv: Node[Pre],
+              new Variable[Post](cudaInt())(o.where(name = "wait_stream")),
+              new Variable[Post](cudaInt())(o.where(name = "wait_record")),
+            )
+        }
+      else
+        Nil
+    val initWaits = waits.flatMap { case (_, s, r) =>
+      Seq(assignLocal(s.get, noStream), assignLocal(r.get, noStream))
+    }
     val rewritten =
-      cudaErrorVar.having(err) {
-        pending match {
-          case Some(p) => cudaPendingErrorVar.having(p) { body }
-          case None => body
+      cudaWaitVars.having(waits) {
+        cudaErrorVar.having(err) {
+          pending match {
+            case Some(p) => cudaPendingErrorVar.having(p) { body }
+            case None => body
+          }
         }
       }
-    Scope(vars, Block(init :+ rewritten))
+    Scope(
+      vars ++ waits.flatMap(w => Seq(w._2, w._3)),
+      Block((init ++ initWaits) :+ rewritten),
+    )
   }
 
   /** `cudaMemcpy(dst, src, n * sizeof(T), kind)` copies n elements of T,
@@ -4185,47 +4237,108 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     */
   private def eventView(inv: Node[Pre], event: Expr[Post])(
       implicit o: Origin
-  ): Expr[Post] = cudaFunction("cuda_event", inv, event)
+  ): Expr[Post] =
+    AmbiguousSubscript[Post](
+      cudaFunction("cuda_event_record", inv, event),
+      const[Post](0),
+    )(PanicBlame("The permission is checked before."))
 
-  // No stream and no event. The view of both is that of -1, which is never
-  // given any permission.
+  // No stream and no event. The view of -1 is never given any permission.
   private def noStream(implicit o: Origin): Expr[Post] = c_const[Post](-1)
   private def noEvent(implicit o: Origin): Expr[Post] = c_const[Post](0)
 
-  /** The location cuda_event_stream(event)[0]: the stream that recorded it. */
+  /** The stream that recorded an event last. */
   private def eventStream(inv: Node[Pre], event: Expr[Post])(
       implicit o: Origin
-  ): Expr[Post] = {
-    AmbiguousSubscript[Post](
-      cudaFunction("cuda_event_stream", inv, event),
-      const[Post](0),
-    )(PanicBlame("The permission is checked before."))
-  }
+  ): Expr[Post] = cudaFunction("cuda_record_stream", inv, eventView(inv, event))
 
-  /** The view of an event if stream recorded it (last), or no view. */
+  /** The view of the last record of an event if it is on stream, or no view. */
   private def recordedBy(inv: Node[Pre], event: Expr[Post], stream: Expr[Post])(
       implicit o: Origin
   ): Expr[Post] =
-    eventView(
-      inv,
-      Select[Post](
-        (CurPerm[Post](AmbiguousLocation(eventStream(inv, event))) >
-          NoPerm[Post]()) && (eventStream(inv, event) === stream),
-        event,
-        noEvent,
-      ),
+    Select[Post](
+      (CurPerm[Post](AmbiguousLocation(eventView(inv, event))) >
+        NoPerm[Post]()) && (eventStream(inv, event) === stream),
+      eventView(inv, event),
+      noStream,
     )
 
-  /** Later work of a stream can use what the events hold that it recorded. */
+  /** The calls of cudaStreamWaitEvent in the current host function, each with
+    * two ghost locals: the stream that waits, and the record that it waits for,
+    * for the last time that the call was executed. (-1 before that.)
+    */
+  private val cudaWaitVars
+      : ScopedStack[Seq[(Node[Pre], Variable[Post], Variable[Post])]] =
+    ScopedStack()
+
+  /** Whether a is before b in the code. */
+  private def isBefore(a: Node[Pre], b: Node[Pre]): Boolean = {
+    def search(n: Node[Pre]): Option[Boolean] =
+      if (n eq a)
+        Some(true)
+      else if (n eq b)
+        Some(false)
+      else {
+        n.subnodes.foreach(sub => search(sub).foreach(r => return Some(r)))
+        None
+      }
+    search(currentHostFunction.top.body).getOrElse(false)
+  }
+
+  /** The stream of a call that gives work to a stream, or that synchronises. */
+  private def streamOf(inv: Node[Pre]): StreamKey =
+    inv match {
+      case launch: CPPCudaKernelLaunch[Pre] => streamKey(launch.stream)
+      case CPPInvocation(CPPLocal("cudaMemcpyAsync", _), args, _, _) =>
+        streamKey(args.lift(4))
+      case CPPInvocation(CPPLocal("cudaMemsetAsync", _), args, _, _) =>
+        streamKey(args.lift(3))
+      case CPPInvocation(
+            CPPLocal("cudaStreamSynchronize" | "cudaStreamQuery", _),
+            Seq(s),
+            _,
+            _,
+          ) =>
+        streamKey(Some(s))
+      case _ => AnyStream
+    }
+
+  /** Whether event may be recorded on a stream. */
+  private def mayRecord(stream: StreamKey, event: Expr[Pre]): Boolean =
+    !isLocalEvent(event) || currentHostFunction.top.body.exists {
+      case CPPInvocation(CPPLocal("cudaEventRecord", _), e +: s, _, _) =>
+        (!isLocalEvent(e) || sameLocal(e, event)) && streamKey(s.headOption)
+          .mayBe(stream)
+      case _ => false
+    }
+
+  /** The views of records that are done before new work of a stream: those that
+    * the stream recorded, and those that it waits for.
+    */
   private def cudaRecordedViews(inv: Node[Pre], stream: Expr[Post])(
       implicit o: Origin
   ): Seq[Expr[Post]] =
-    cudaVisibleEvents(inv, eventMayHold(inv, _)).map(recordedBy(inv, _, stream))
+    cudaVisibleEvents(
+      inv,
+      e => eventMayHold(inv, e) && mayRecord(streamOf(inv), e),
+    ).map(recordedBy(inv, _, stream)) ++
+      cudaWaitVars.topOption.toSeq.flatten.collect {
+        case (wait @ CPPInvocation(_, Seq(s, event, _*), _, _), waiting, record)
+            if isBefore(wait, inv) && eventMayHold(wait, event) &&
+              streamKey(Some(s)).mayBe(streamOf(inv)) =>
+          Select[Post](waiting.get === stream, record.get, noStream)
+      }
 
   private def mentionsStreams(contract: ApplicableContract[Pre]): Boolean =
     contract.exists {
       case _: StreamView[Pre] => true
-      case CPPInvocation(CPPLocal("cuda_event_stream", _), _, _, _) => true
+      case CPPInvocation(
+            CPPLocal("cuda_event" | "cuda_event_record", _),
+            _,
+            _,
+            _,
+          ) =>
+        true
     }
 
   /** Whether a node that satisfies `is` may be executed before inv (or after
@@ -4339,7 +4452,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }) && uses(body) == body.collect {
       case CPPInvocation(CPPLocal(name, _), args, _, _)
           if name.startsWith("cudaEvent") || name == "cudaStreamWaitEvent" ||
-            name == "cuda_event" || name == "cuda_event_stream" =>
+            name == "cuda_event" || name == "cuda_event_record" =>
         args.map(a =>
           stripCasts(a) match {
             case AddrOf(l) if sameLocal(l, event) => 1
@@ -4390,18 +4503,34 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     else
       Block(Nil)
 
-  /** What an event holds goes to a stream: back to the one that recorded it, or
-    * to one that waits for it.
+  /** What is left in the view of the last record of an event goes back to the
+    * stream that recorded it. Decision: not when another stream may wait for
+    * it, and the event is destroyed: that stream can still take it.
     */
-  private def cudaTransferEvent(
-      inv: CPPInvocation[Pre],
-      event: Expr[Pre],
-      stream: Expr[Post],
-  )(implicit o: Origin): Statement[Post] =
-    if (eventMayHold(inv, event))
-      transfer(inv, eventView(inv, rw.dispatch(event)), stream)
-    else
+  private def cudaReturnRecord(inv: CPPInvocation[Pre], event: Expr[Pre])(
+      implicit o: Origin
+  ): Statement[Post] = {
+    val destroyed =
+      inv.applicable match {
+        case CPPLocal("cudaEventDestroy", _) => true
+        case _ => false
+      }
+    val awaited =
+      mayExecute(inv, after = false) {
+        case CPPInvocation(
+              CPPLocal("cudaStreamWaitEvent", _),
+              Seq(_, e, _*),
+              _,
+              _,
+            ) =>
+          !isLocalEvent(event) || !isLocalEvent(e) || sameLocal(e, event)
+      }
+    if (eventMayHold(inv, event) && !(destroyed && awaited)) {
+      val e = rw.dispatch(event)
+      transfer(inv, eventView(inv, e), eventStream(inv, e))
+    } else
       Block(Nil)
+  }
 
   /** Which stream an expression is, as far as that is known without proof. */
   private sealed trait StreamKey {
@@ -4417,12 +4546,6 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     stream.map(stripCasts) match {
       case None => DefaultStream
       case Some(CIntegerValue(v, _)) if v == 0 => DefaultStream
-      // A stream that waits for an event gets what another stream had
-      case _ if body.exists {
-            case CPPInvocation(CPPLocal("cudaStreamWaitEvent", _), _, _, _) =>
-              true
-          } =>
-        AnyStream
       case Some(l: CPPLocal[Pre]) =>
         l.ref match {
           case Some(ref @ RefCPPLocalDeclaration(decl, idx))
@@ -4747,7 +4870,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }.map { case (l, s) => (streamKey(Some(l)), s) }
 
   /** The events that are recorded in this function, or are said to exist by a
-    * specification (cuda_event_stream(e)), in locals and parameters.
+    * specification (cuda_event_record(e)), in locals and parameters.
     */
   private def cudaVisibleEvents(inv: Node[Pre], filter: Expr[Pre] => Boolean)(
       implicit o: Origin
@@ -4755,7 +4878,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     cudaVisible(inv, noEvent) {
       case CPPInvocation(CPPLocal("cudaEventRecord", _), e +: _, _, _) =>
         Seq(e).filter(filter)
-      case CPPInvocation(CPPLocal("cuda_event_stream", _), Seq(e), _, _) =>
+      case CPPInvocation(
+            CPPLocal("cuda_event" | "cuda_event_record", _),
+            Seq(e),
+            _,
+            _,
+          ) =>
         Seq(e).filter(filter)
     }.map(_._2)
 

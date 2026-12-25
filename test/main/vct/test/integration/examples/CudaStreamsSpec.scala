@@ -343,6 +343,60 @@ int main() {
   }
 """)
 
+  // The permissions are divided when the streams need them
+  vercors should verify using silicon in "Two streams that wait for one event and read the same memory" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  cudaStreamWaitEvent(t, e);
+  inc<<<4, 32, 0, t>>>(a, b);
+  cudaMemcpyAsync(g, a, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  cudaStreamSynchronize(t);
+  cudaStreamSynchronize(s);
+  //@ assert b[7] == 8 && g[7] == 7;
+""")
+
+  // The wait is not needed, but does no harm
+  vercors should verify using silicon in "A stream that waits for an event but does not use the memory" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  cudaStreamWaitEvent(t, e);
+  bump<<<4, 32, 0, s>>>(a);
+  cudaStreamSynchronize(s);
+  //@ assert a[7] == 8;
+""")
+
+  vercors should fail withCode "preFailed:perm" using silicon in "Two streams that wait for one event and write the same memory" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  cudaStreamWaitEvent(t, e);
+  bump<<<4, 32, 0, t>>>(a);
+  bump<<<4, 32, 0, s>>>(a);
+""")
+
+  // The event now marks a point in t, so the copy need not be done
+  vercors should fail withCode "assignFieldFailed" using silicon in "Waiting for an event that another stream recorded again" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  cudaEventRecord(e, t);
+  cudaEventSynchronize(e);
+  h[0] = 1;
+""")
+
+  vercors should verify using silicon in "An event that is recorded again by another stream" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  cudaStreamWaitEvent(t, e);
+  cudaEventRecord(e, t);
+  cudaEventSynchronize(e);
+  cudaStreamSynchronize(s);
+  h[0] = 1;
+""")
+
   // Another pointer to the array is given to the stream
   vercors should fail withCode "streamUsesLocal" using silicon in "A local array that a stream uses through another pointer" cuda program("""  {
     int l[128];
@@ -499,6 +553,44 @@ int main() {
   cudaMallocManaged(&m, 64 * sizeof(int));
   cudaMemcpy(m, m + 32, 32 * sizeof(int), cudaMemcpyHostToDevice);
   int x = m[0];
+  return 0;
+}
+"""
+
+  // The caller cannot keep what it knew about the event
+  vercors should fail withCode "assignFieldFailed" using silicon in "An event that a called function records again" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+/*@
+  requires cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+  context t > 0 ** cuda_stream(t) ** e > 0;
+  context Perm(cuda_event_record(e)[0], write);
+@*/
+void again(cudaEvent_t e, cudaStream_t t) {
+  cudaEventRecord(e, t);
+}
+
+/*@
+  requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+@*/
+int main() {
+  int* h;
+  int* a;
+  cudaMallocHost(&h, 32 * sizeof(int));
+  cudaMalloc(&a, 32 * sizeof(int));
+  h[0] = 1;
+  cudaStream_t s;
+  cudaStreamCreate(&s);
+  cudaStream_t t;
+  cudaStreamCreate(&t);
+  cudaEvent_t e;
+  cudaEventCreate(&e);
+  cudaMemcpyAsync(a, h, 32 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  again(e, t);
+  cudaEventSynchronize(e);
+  h[0] = 1;
   return 0;
 }
 """

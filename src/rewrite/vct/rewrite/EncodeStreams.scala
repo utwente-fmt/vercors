@@ -30,6 +30,9 @@ import scala.collection.mutable
   *     That is sound because everything the host did before happens before the
   *     work. The host cannot use the memory any more, nor give it to another
   *     stream.
+  *   - What is in the view of a record of an event also moves to the stream
+  *     when its work requires it, if the stream recorded that record or waits
+  *     for it (see giveFromSources).
   *   - Permissions only go back to the host at a synchronisation
   *     ([[StreamSynchronize]], encoded by
   *     [[vct.col.rewrite.adt.ImportPointer]]), after which all work is done.
@@ -415,20 +418,137 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         )),
       ))),
     ))
-    val branches = Branch[Post](
-      Seq[(Expr[Post], Statement[Post])](
-        (cond(view)(holds), check(view)(holds))
-      ) ++
-        // An event that the stream recorded has it
-        sources.map(from =>
-          (cond(from)(holds), Block(Seq(check(from)(holds), whole(from))))
-        ) ++ Seq[(Expr[Post], Statement[Post])](
-          (cond(view)(none), Block(Seq(check(view)(none), whole(host)))),
-          (cond(view)(_ === have.get), uniform),
-          (tt, part),
-        )
-    )
+    if (sources.nonEmpty)
+      return giveFromSources(host, view, sources, call)
+    val branches = Branch[Post](Seq[(Expr[Post], Statement[Post])](
+      (cond(view)(holds), check(view)(holds)),
+      (cond(view)(none), Block(Seq(check(view)(none), whole(host)))),
+      (cond(view)(_ === have.get), uniform),
+      (tt, part),
+    ))
     Scope(Seq(have), Block(Seq(setHave, branches)))
+  }
+
+  /** As give, when what the stream does not have may also be in the views of
+    * records of events (`sources`): those that the stream recorded, or that it
+    * waits for. Each of them gives what the stream still lacks, as far as it
+    * has it, and the host gives the rest.
+    */
+  private def giveFromSources(
+      host: Need,
+      view: Need,
+      sources: Seq[Need],
+      call: ProcedureInvocation[Post],
+  ): Statement[Post] = {
+    implicit val o: Origin = LangCPPToCol.cudaRuntimeBranch(call.o)
+    val blame = GiveToStream(call)
+    val panic = PanicBlame("What moves is not more than there is.")
+    val none = NoPerm[Post]()
+    def min(a: Expr[Post], b: Expr[Post]): Expr[Post] =
+      Select[Post](a <= b, a, b)
+    def loc(n: Need): Location[Post] =
+      InLinePatternLocation(location(n.loc), InlinePattern[Post](value(n.loc)))
+    def viewValue = InlinePattern[Post](value(view.loc))
+    def hostValue = value(host.loc, ReadForStream(call))
+    def first(n: Need): Expr[Post] =
+      Select[Post](atZero(n)(foldAnd(n.guards)), atZero(n)(held(n.loc)), none)
+    def rational(name: String) =
+      new Variable[Post](TRational())(o.where(name = name))
+
+    // The same amount for all values of the bindings
+    val have = rational("have")
+    val available = sources.map(_ => rational("available"))
+    val take = rational("take")
+    def moveSame(
+        from: Need,
+        fromValue: => Expr[Post],
+        amount: Expr[Post],
+        b: Blame[ExhaleFailed],
+    ): Seq[Statement[Post]] =
+      Seq(
+        Inhale(all(view, resource = true)(Perm[Post](loc(view), amount))),
+        Inhale(all(view, resource = false)(viewValue === fromValue)),
+        Exhale(all(from, resource = true)(Perm[Post](loc(from), amount)))(b),
+      )
+    val same = Block[Post](
+      sources.zip(available).map { case (from, a) =>
+        Branch[Post](Seq((
+          (a.get > none) && (have.get < view.amount),
+          Block(
+            Seq[Statement[Post]](assignLocal(
+              take.get,
+              min(Minus[Post](view.amount, have.get), a.get),
+            )) ++ moveSame(from, value(from.loc), take.get, panic) :+
+              assignLocal(have.get, Plus[Post](have.get, take.get))
+          ),
+        )))
+      } :+ Branch[Post](Seq((
+        have.get < view.amount,
+        Block(
+          moveSame(host, hostValue, Minus[Post](view.amount, have.get), blame)
+        ),
+      )))
+    )
+
+    // Another amount for each value of the bindings
+    val each = Block[Post](
+      (sources.map(from => (from, true)) :+ ((host, false)))
+        .flatMap { case (from, isSource) =>
+          val label = new LabelDecl[Post]()(o.where(name = "before_give"))
+          def old(e: Expr[Post]): Expr[Post] =
+            Old[Post](e, Some(label.ref))(PanicBlame("The label is reached."))
+          def lack: Expr[Post] =
+            Select[Post](
+              GreaterEq[Post](held(view.loc), view.amount),
+              none,
+              Minus[Post](view.amount, held(view.loc)),
+            )
+          def amount: Expr[Post] =
+            old(
+              if (isSource)
+                min(lack, held(from.loc))
+              else
+                lack
+            )
+          Seq[Statement[Post]](
+            labelStatement(label),
+            Exhale(all(from, resource = true)(Perm[Post](loc(from), amount)))(
+              if (isSource)
+                panic
+              else
+                blame
+            ),
+            Inhale(all(view, resource = true)(Perm[Post](loc(view), amount))),
+            Inhale(all(view, resource = false)(
+              Greater[Post](amount, none) ==>
+                (viewValue === old(
+                  if (isSource)
+                    value(from.loc)
+                  else
+                    hostValue
+                ))
+            )),
+          )
+        }
+    )
+
+    val bindings = view.bindings.toSet
+    val oneAmount =
+      !view.amount.exists { case Local(Ref(v)) => bindings.contains(v) }
+    if (oneAmount) {
+      val init =
+        assignLocal[Post](have.get, first(view)) +: sources.zip(available).map {
+          case (n, a) => assignLocal[Post](a.get, first(n))
+        }
+      val isSame = foldAnd[Post](((view, have) +: sources.zip(available)).map {
+        case (n, v) => all(n, resource = false)(CurPerm[Post](loc(n)) === v.get)
+      })
+      Scope(
+        (have +: available) :+ take,
+        Block(init :+ Branch[Post](Seq((isSame, same), (tt[Post], each)))),
+      )
+    } else
+      each
   }
 
   private def dependsOnMemory(need: Need): Boolean = {

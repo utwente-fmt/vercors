@@ -164,8 +164,8 @@ int main(int argc, char *argv[])
       loop_invariant Perm(gpu_time, write);
       loop_invariant a != NULL && \pointer_length(a) == N();
       // the event stop holds the permissions: the work before it uses a and d_a
-      loop_invariant Perm(cuda_event_stream(start)[0], write);
-      loop_invariant Perm(cuda_event_stream(stop)[0], write);
+      loop_invariant Perm(cuda_event_record(start)[0], write);
+      loop_invariant Perm(cuda_event_record(stop)[0], write);
       loop_invariant (\forall* int i; 0 <= i && i < N(); Perm({:\stream_view(cuda_event(stop), a)[i]:}, write));
       loop_invariant d_a != NULL && \pointer_length(d_a) == N();
       loop_invariant (\forall* int i; 0 <= i && i < N(); Perm({:\stream_view(cuda_event(stop), d_a)[i]:}, write));
