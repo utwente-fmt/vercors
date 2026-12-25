@@ -964,6 +964,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   // Whether the program gives work to streams. Then the default stream (0) is
   // asynchronous too: launches without a stream, cudaMemset, etc.
   private var cudaUsesStreams: Boolean = false
+  // Kernels that the program launches, and the functions that they call. They
+  // must terminate, see rewriteCudaKernel.
+  private val cudaLaunched: mutable.Set[CPPFunctionDefinition[Pre]] = mutable
+    .Set()
+
+  private def addCudaLaunched(func: CPPFunctionDefinition[Pre]): Unit =
+    if (cudaLaunched.add(func))
+      func.body.foreach {
+        case inv: CPPInvocation[Pre] =>
+          inv.ref.foreach {
+            case RefCPPFunctionDefinition(f) => addCudaLaunched(f)
+            case _ =>
+          }
+        case _ =>
+      }
   // Whether the program may create a stream that does not wait for the default
   // stream (cudaStreamNonBlocking). Then the order between cudaMemcpy, which is
   // work of the default stream, and later work of that stream matters.
@@ -1199,6 +1214,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           cudaStreamCalls.contains(name)
         case _ => false
       }
+    cppUnit.foreach {
+      case CPPCudaKernelLaunch(local: CPPLocal[Pre], _, _, _, _, _, _, _) =>
+        local.ref.foreach {
+          case RefCPPFunctionDefinition(func) => addCudaLaunched(func)
+          case _ =>
+        }
+      case _ =>
+    }
     cppUnit.declarations.foreach(rw.dispatch)
   }
 
@@ -1385,7 +1408,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 body = Some(withCudaError(func, info.name == "main") {
                   rw.dispatch(func.body)
                 }),
-                contract = rewrittenContract,
+                contract =
+                  if (cudaLaunched.contains(func))
+                    terminating(rewrittenContract)
+                  else
+                    rewrittenContract,
                 inline = func.specs.exists(_.isInstanceOf[CPPInline[Pre]]),
                 pure = func.specs.exists(_.isInstanceOf[CPPPure[Pre]]),
               )(func.blame)(namedO)
@@ -1413,6 +1440,18 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         e.collectFirst { case _: CPPLocal[Pre] => () }.isEmpty
       case UMinus(inner) => isLiteral(inner)
       case _ => false
+    }
+
+  /** With `decreases;`, when the contract has no decreases clause yet. */
+  private def terminating(
+      contract: ApplicableContract[Post]
+  ): ApplicableContract[Post] =
+    contract.decreases match {
+      case Some(_) => contract
+      case None =>
+        contract.copy(decreases =
+          Some(DecreasesClauseNoRecursion[Post]()(contract.o))
+        )(contract.blame)(contract.o)
     }
 
   def rewriteGlobalDecl(decl: CPPGlobalDeclaration[Pre]): Unit = {
@@ -1460,7 +1499,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                   outArgs = Nil,
                   typeArgs = Nil,
                   body = None,
-                  contract = rw.dispatch(decl.decl.contract),
+                  // Without a body, the contract is trusted, also that the
+                  // function terminates (launched kernels must terminate)
+                  contract = terminating(rw.dispatch(decl.decl.contract)),
                   inline =
                     decl.decl.specs.collectFirst { case CPPInline() => () }
                       .nonEmpty,
@@ -5791,12 +5832,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           try { rw.dispatch(func.contract.requires) }
           finally { rw.c.inRequiresOfKernel = false }
         })
+        // The host continues after a launch, and uses the postcondition of the
+        // kernel before the kernel is done. That is only sound when the kernel
+        // terminates, so for launched kernels this is checked: a loop in the
+        // kernel needs a decreases clause.
+        val kernelContract =
+          if (cudaLaunched.contains(func))
+            terminating(contract)
+          else
+            contract
         rw.labelDecls.scope {
           new GpuKernel[Post](
             params = params,
             sharedMemory = sharedMemory,
             body = Some(rw.dispatch(body)),
-            contract = contract,
+            contract = kernelContract,
             extractBody = func.specs
               .exists(_.isInstanceOf[CPPGpuExtractBody[Pre]]),
             kernelDim = kernelDim,

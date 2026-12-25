@@ -81,6 +81,7 @@ __global__ void matMulTiled(UNIQUE_A const float *A, UNIQUE_B const float *B, UN
     loop_invariant Perm({:C[row * N() + col]:}, write);
     loop_invariant Perm({:As[ty * TILE() + tx]:}, write) ** Perm({:2:Bs[ty * TILE() + tx]:}, write);
     loop_invariant sum == dot(_A, _B, row, col, t * TILE());
+    decreases N() / TILE() - t;
   @*/
   for (int t = 0; t < N / TILE; t++) {
     As[ty * TILE + tx] = A[row * n + t * TILE + tx];
@@ -98,7 +99,7 @@ __global__ void matMulTiled(UNIQUE_A const float *A, UNIQUE_B const float *B, UN
     @*/
     __syncthreads();
 
-    //@ extract
+    //@ extract(decreases)
     /*@
       loop_invariant 0 <= k && k <= TILE();
       loop_invariant As != NULL && Bs != NULL && \pointer_length(As) == TILE() * TILE() && \pointer_length(Bs) == TILE() * TILE();
@@ -113,6 +114,7 @@ __global__ void matMulTiled(UNIQUE_A const float *A, UNIQUE_B const float *B, UN
       loop_invariant (\forall int j; 0 <= j && j < TILE(); {:As[ty * TILE() + j]:} == _A[row * N() + t * TILE() + j]);
       loop_invariant (\forall int j; 0 <= j && j < TILE(); {:Bs[j * TILE() + tx]:} == _B[(t * TILE() + j) * N() + col]);
       loop_invariant sum == dot(_A, _B, row, col, t * TILE() + k);
+      decreases TILE() - k;
     @*/
     for (int k = 0; k < TILE; k++) {
       sum = sum + As[ty * TILE + k] * Bs[k * TILE + tx];

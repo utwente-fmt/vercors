@@ -2074,4 +2074,43 @@ __global__ void add(const float *A, const float *B, float *C, int N) {
   // vercors should verify using silicon example "concepts/gpgpu/opencl.c"
   // vercors should verify using silicon example "concepts/gpgpu/opencl_incr.c"
   // vercors should verify using silicon example "concepts/gpgpu/simple-ltid.cu"
+
+  // A return ends the thread, which must then satisfy its postcondition
+  vercors should fail withCode "postFailed:perm" using silicon in "A return in a kernel does not skip the postcondition" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 2 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 2;
+  requires Perm(a[threadIdx.x], write) ** a[threadIdx.x] == 1;
+  ensures Perm(a[0], 1\2) ** Perm(a[1], 1\2) ** (a[0] == 1 || a[1] == 1);
+@*/
+__global__ void k(int* a) { a[threadIdx.x] = 0; return; }
+"""
+
+  vercors should verify using silicon in "Early returns in a kernel" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[\gtid]:}, write);
+  ensures \gtid < n ==> {:a[\gtid]:} == 5;
+@*/
+__global__ void k(int* a, int n) {
+  if (threadIdx.x >= n) return;
+  /*@
+    loop_invariant 0 <= i && i <= 10;
+    loop_invariant Perm(a[\gtid], write);
+    loop_invariant a[\gtid] == (i == 0 ? 0 : 5) || i == 0;
+  @*/
+  for (int i = 0; i < 10; i++) {
+    a[threadIdx.x] = 5;
+    if (i == 7) return;
+  }
+}
+"""
 }

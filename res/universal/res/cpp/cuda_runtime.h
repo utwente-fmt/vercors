@@ -232,6 +232,12 @@ cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);
 // synchronous. Decision: streams are independent, also of the default stream.
 // (In CUDA, the default stream synchronises with most other streams; VerCors
 // does not use that, so a program that relies on it does not verify.)
+//
+// The host continues after a launch, and already uses the postcondition of the
+// kernel. A kernel that is launched must therefore terminate: a loop in it needs
+// a clause such as `decreases n - i;`, and an extracted part in it needs
+// `extract(decreases)`. The same holds for the functions that it calls. With
+// `decreases assume;`, termination is assumed.
 #define cudaStream_t int
 #define cudaStreamDefault 0
 #define cudaStreamNonBlocking 1

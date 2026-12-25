@@ -621,6 +621,87 @@ int main() {
 }
 """
 
+  // The host uses the postcondition before the kernel is done, so launched
+  // kernels must terminate
+  vercors should fail withCode "loopTerminationFailed" using silicon in "A launched kernel with a loop that may not terminate" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int* a) {
+  /*@
+    loop_invariant 0 <= i && i <= 10;
+    loop_invariant Perm(a[\gtid], write);
+  @*/
+  for (int i = 0; i < 10; i++) a[threadIdx.x] = i;
+}
+
+/*@
+  requires cuda_assume_alloc_succeeds() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
+@*/
+int main() {
+  int* a;
+  cudaMalloc(&a, 32 * sizeof(int));
+  cudaStream_t s;
+  cudaStreamCreate(&s);
+  k<<<1, 32, 0, s>>>(a);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "A launched kernel with a loop that terminates" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int* a) {
+  /*@
+    loop_invariant 0 <= i && i <= 10;
+    loop_invariant Perm(a[\gtid], write);
+    decreases 10 - i;
+  @*/
+  for (int i = 0; i < 10; i++) a[threadIdx.x] = i;
+}
+
+/*@
+  requires cuda_assume_alloc_succeeds() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
+@*/
+int main() {
+  int* a;
+  cudaMalloc(&a, 32 * sizeof(int));
+  cudaStream_t s;
+  cudaStreamCreate(&s);
+  k<<<1, 32, 0, s>>>(a);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "A kernel that is not launched does not have to terminate" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int* a) {
+  /*@
+    loop_invariant 0 <= i && i <= 10;
+    loop_invariant Perm(a[\gtid], write);
+  @*/
+  for (int i = 0; i < 10; i++) a[threadIdx.x] = i;
+}
+"""
+
   vercors should error withCode "streamUsesLocal" in "The address of a parameter that is given to a stream" cuda
 """
 #include <cuda_runtime.h>

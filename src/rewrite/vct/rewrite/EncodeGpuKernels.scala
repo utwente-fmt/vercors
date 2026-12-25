@@ -1234,6 +1234,29 @@ case class EncodeGpuKernels[Pre <: Generation](
     }
   }
 
+  /** Where a return in the body of a kernel jumps to: the end of the body of
+    * the thread. A return from the procedure would skip the proof that the
+    * thread satisfies its postcondition.
+    */
+  private val returnTarget: ScopedStack[LabelDecl[Post]] = ScopedStack()
+
+  private def dispatchBody(
+      impl: Statement[Pre]
+  )(implicit o: Origin): Statement[Post] =
+    if (impl.collectFirst { case ret: Return[Pre] => ret }.isEmpty)
+      dispatch(impl)
+    else {
+      val end = new LabelDecl[Post]()(o.where(name = "end_of_thread"))
+      Block(Seq(
+        returnTarget.having(end) { dispatch(impl) },
+        Label[Post](
+          end,
+          Block(Nil),
+          LoopInvariant(tt, None)(PanicBlame("There is no loop.")),
+        ),
+      ))
+    }
+
   private def encodeBody(
       kernel: GpuKernel[Pre],
       impl: Statement[Pre],
@@ -1309,14 +1332,14 @@ case class EncodeGpuKernels[Pre <: Generation](
                   sub.dispatch(dispatch(contractEnsures)),
                 )
                 Extract(
-                  FramedProof(pre, dispatch(impl), post)(
+                  FramedProof(pre, dispatchBody(impl), post)(
                     ExtractedGPUBodyContractFail(kernel)
                   ),
                   contract.decreases.map(dispatch),
                 )(PanicBlame(
                   "The decrease clause should fail on the kernel, not the extracted body"
                 ))
-              } else { dispatch(impl) }
+              } else { dispatchBody(impl) }
 
             val innerContent = ParStatement(
               ParBlock(
@@ -1446,6 +1469,8 @@ case class EncodeGpuKernels[Pre <: Generation](
             dispatch(atomic.after),
           )),
         )(atomic.blame)
+      case ret: Return[Pre] if returnTarget.nonEmpty =>
+        Goto[Post](returnTarget.top.ref)(ret.o)
       case other => other.rewriteDefault()
     }
 

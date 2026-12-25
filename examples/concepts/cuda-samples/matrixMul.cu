@@ -146,6 +146,7 @@ __global__ void MatrixMulCUDA(/*@unique<1>*/ float *C, /*@unique<2>*/ float *A, 
       loop_invariant (\forall* int i; 0 <= i && i < WB() * WA(); Perm({:B[i]:}, 1\THREADS()));
       loop_invariant Perm({:C[(by * BLOCK_SIZE + ty) * WB() + bx * BLOCK_SIZE + tx]:}, write);
       loop_invariant Perm({:As[ty][tx]:}, write) ** Perm({:2:Bs[ty][tx]:}, write);
+      decreases aBegin + WA() - a;
     @*/
     for (int a = aBegin, b = bBegin; a <= aEnd; a += aStep, b += bStep) {
         // Declaration of the shared memory array As used to
@@ -180,6 +181,7 @@ __global__ void MatrixMulCUDA(/*@unique<1>*/ float *C, /*@unique<2>*/ float *A, 
           loop_invariant tx == threadIdx.x && ty == threadIdx.y;
           loop_invariant (\forall* int j; 0 <= j && j < BLOCK_SIZE; Perm({:As[ty][j]:}, 1\BLOCK_SIZE));
           loop_invariant (\forall* int j; 0 <= j && j < BLOCK_SIZE; Perm({:2:Bs[j][tx]:}, 1\BLOCK_SIZE));
+          decreases BLOCK_SIZE - k;
         @*/
         for (int k = 0; k < BLOCK_SIZE; ++k) {
             Csub += As[ty][k] * Bs[k][tx];

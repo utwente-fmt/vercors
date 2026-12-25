@@ -35,6 +35,7 @@ import vct.col.ast.{
   InvocationStatement,
   InvokeConstructor,
   InvokeMethod,
+  DecreasesClauseNoRecursion,
   InvokeProcedure,
   InvokingNode,
   IterationContract,
@@ -939,6 +940,7 @@ case class EncodePointerArrays[Pre <: Generation]()
             } else { basePerms }
           UnitAccountedPredicate(fullPerms)
         },
+        decreases = Some(DecreasesClauseNoRecursion[Post]()),
       )(o.where(name =
         s"create_${if (isConst)
             "const_"

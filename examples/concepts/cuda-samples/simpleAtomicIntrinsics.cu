@@ -199,6 +199,8 @@ __global__ void cas_atomic(/*@unique<1>*/ int *g)
 
         int old = g[i];
         int assumed;
+        // The exchange fails only when another thread succeeded
+        //@ decreases assume;
         do {
             assumed = old;
             old     = atomicCAS(&g[i], assumed, assumed + 1);
