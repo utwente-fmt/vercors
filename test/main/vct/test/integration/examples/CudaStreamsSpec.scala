@@ -761,4 +761,38 @@ void f(cudaStream_t s, /*@ device @*/ int* d, int v) {
   cudaMemcpyAsync(d, &v, 1 * sizeof(int), cudaMemcpyHostToDevice, s);
 }
 """
+
+  // The locations are only different because of the sizes of the blocks
+  vercors should verify using silicon in "A kernel with two dimensions on a stream" cuda """
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 2;
+  context blockDim.x == 8 && blockDim.y == 8 && gridDim.x == 4 && gridDim.y == 2;
+  context_everywhere a != NULL && \pointer_length(a) == 512;
+  context Perm({:a[(blockIdx.y * 8 + threadIdx.y) * 32 + blockIdx.x * 8 + threadIdx.x]:}, write);
+@*/
+__global__ void fill(int *a) {
+  int x = blockIdx.x * 8 + threadIdx.x;
+  int y = blockIdx.y * 8 + threadIdx.y;
+  a[y * 32 + x] = 0;
+}
+
+/*@
+  requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed();
+  requires cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
+@*/
+int main() {
+  int *a;
+  cudaStream_t s;
+  cudaMalloc(&a, 512 * sizeof(int));
+  cudaStreamCreate(&s);
+  dim3 threads(8, 8);
+  dim3 grid(4, 2);
+  fill<<<grid, threads, 0, s>>>(a);
+  fill<<<grid, threads, 0, s>>>(a);
+  cudaStreamSynchronize(s);
+  cudaFree(a);
+  return 0;
+}
+"""
 }

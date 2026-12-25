@@ -265,6 +265,52 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     }
   }
 
+  private def conjuncts(e: Expr[Post]): Seq[Expr[Post]] =
+    e match {
+      case And(l, r) => conjuncts(l) ++ conjuncts(r)
+      case other => Seq(other)
+    }
+
+  /** An equality between parameters and constants, e.g. blockDim.x == 16. */
+  private def isSize(e: Expr[Post]): Boolean =
+    (e match {
+      case Eq(_, _) => true
+      case _ => false
+    }) && e.collect { case sub: Expr[Post] => sub }.forall {
+      case Local(_) | IntegerValue(_) | Eq(_, _) | Plus(_, _) | Minus(_, _) |
+          Mult(_, _) | FloorDiv(_, _) | TruncDiv(_, _) =>
+        true
+      case inv: FunctionInvocation[Post] => inv.args.isEmpty
+      case _ => false
+    }
+
+  /** With more than one dimension, the sizes are needed to see that the
+    * locations of a quantified permission are different. The quantifiers for
+    * the moves are not in the contract, so they get these sizes as conditions.
+    * If a size is wrong then nothing moves, and the precondition of the work
+    * fails.
+    */
+  private def withSizes(need: Need, sizes: Seq[Expr[Post]]): Need =
+    if (need.bindings.size <= 2)
+      need
+    else {
+      def locals(n: Node[Post]): Set[Variable[Post]] =
+        n.collect { case Local(Ref(v)) => v }.toSet
+      val used = (need.loc +: need.amount +: need.guards).flatMap(locals(_))
+        .toSet
+      val relevant = sizes.filter(s => locals(s).intersect(used).nonEmpty)
+      // Constants are easier for the backend than variables, e.g. in products
+      val values = Substitute[Post](relevant.collect {
+        case Eq(l @ Local(_), value) if locals(value).isEmpty =>
+          (l: Expr[Post]) -> value
+      }.toMap)
+      need.copy(
+        guards = relevant ++ need.guards.map(values.dispatch),
+        loc = values.dispatch(need.loc),
+        amount = values.dispatch(need.amount),
+      )
+    }
+
   private def pointer(loc: Location[Post]): Expr[Post] =
     loc match {
       case InLinePatternLocation(inner, _) => pointer(inner)
@@ -393,14 +439,25 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         NoPerm[Post](),
       ),
     )
-    val uniform = {
-      val rest: Expr[Post] = Minus[Post](view.amount, have.get)
-      Block[Post](Seq(
-        Inhale(all(view, resource = true)(triggered(view, rest))),
-        Inhale(all(view, resource = false)(viewValue === hostValue(host))),
-        Exhale(all(host, resource = true)(triggered(host, rest)))(blame),
-      ))
-    }
+    val rest = new Variable[Post](TRational())(o.where(name = "rest"))
+    // (nothing moves when `rest` is none; that is not another branch, since the
+    // backend may not see which of the branches is possible)
+    val uniform = Block[Post](Seq(
+      assignLocal(
+        rest.get,
+        Select[Post](
+          holds(have.get),
+          NoPerm[Post](),
+          Minus[Post](view.amount, have.get),
+        ),
+      ),
+      Inhale(all(view, resource = true)(triggered(view, rest.get))),
+      Inhale(all(view, resource = false)(Implies[Post](
+        Greater[Post](rest.get, NoPerm[Post]()),
+        viewValue === hostValue(host),
+      ))),
+      Exhale(all(host, resource = true)(triggered(host, rest.get)))(blame),
+    ))
     // The stream has different parts: the rest moves
     val before = new LabelDecl[Post]()(o.where(name = "before_give"))
     val lack =
@@ -436,10 +493,25 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         Nil
     if (sources.nonEmpty)
       return Block(atMostWrite :+ giveFromSources(host, view, sources, call))
+    val bindings = view.bindings.toSet
+    val oneAmount =
+      !view.amount.exists { case Local(Ref(v)) => bindings.contains(v) }
+    if (oneAmount)
+      return Scope(
+        Seq(have, rest),
+        Block(
+          atMostWrite ++ Seq(
+            setHave,
+            Branch[Post](Seq[(Expr[Post], Statement[Post])](
+              (cond(view)(_ === have.get), uniform),
+              (tt, part),
+            )),
+          )
+        ),
+      )
     val branches = Branch[Post](Seq[(Expr[Post], Statement[Post])](
       (cond(view)(holds), check(view)(holds)),
       (cond(view)(none), Block(Seq(check(view)(none), whole(host)))),
-      (cond(view)(_ === have.get), uniform),
       (tt, part),
     ))
     Scope(Seq(have), Block(atMostWrite ++ Seq(setHave, branches)))
@@ -691,8 +763,9 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         amount = toView.dispatch(need.amount),
       )
     }
+    val sizes = requires.flatMap(conjuncts).filter(isSize)
     val allNeeds = requires.filter(_.t == TResource[Post]())
-      .flatMap(needs(inv, _))
+      .flatMap(needs(inv, _)).map(withSizes(_, sizes))
     val gives = allNeeds.map(n =>
       give(
         substitute(n, toHost),

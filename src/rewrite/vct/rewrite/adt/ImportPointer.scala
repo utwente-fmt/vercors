@@ -477,7 +477,7 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
           target: Expr[Post] => Expr[Post],
           triggerOnField: Boolean,
           // Instead of the permission that the source holds, when that is
-          // the same (and not none) for all values
+          // the same for all values
           uniform: Option[Expr[Post]] = None,
       ): Seq[Statement[Post]] = {
         val viewField = field(element, Some(unique))
@@ -511,10 +511,7 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
             Inhale(Forall[Post](
               Seq(i2),
               trigger(i2.get),
-              (if (uniform.isDefined)
-                 range(i2.get)
-               else
-                 range(i2.get) && (held(i2.get) > NoPerm[Post]())) ==>
+              (range(i2.get) && (held(i2.get) > NoPerm[Post]())) ==>
                 (SilverDeref(place(i2.get), f)(panic) ===
                   SilverDeref(source(i2.get), viewField)(panic)),
             )),
@@ -552,16 +549,39 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
         if (!views.contains((element, view)))
           Nil
         else {
-          def ptr: Expr[Post] = unwrapOption(p, PanicBlame("It is not null."))
+          // A pointer that may be null has no locations then. This is a condition
+          // of the quantifiers and not a branch: the backend may not see that
+          // it is not null, and would then verify the rest twice.
+          val mayBeNull =
+            p.t match {
+              case TPointer(_, _) => true
+              case _ => false
+            }
+          def pointerType: Type[Post] = TAxiomatic(pointerAdt.ref, Nil)
+          val base = new Variable[Post](pointerType)(o.where(name = "base"))
+          val anyBase =
+            new Variable[Post](pointerType)(o.where(name = "any_base"))
+          def ptr: Expr[Post] =
+            if (mayBeNull)
+              base.get
+            else
+              dispatch(p)
           def viewOf(stream: Expr[Post]): Expr[Post] =
             functionInvocation(
               PanicBlame("ptr_view requires nothing."),
               pointerView.ref,
               Seq(stream, ptr),
             )
+          def notNull(e: Expr[Post]): Expr[Post] =
+            if (mayBeNull)
+              Not[Post](OptEmpty(dispatch(p))) && e
+            else
+              e
           def range(i: Expr[Post]): Expr[Post] =
-            (const[Post](0) <= offsetOf(ptr) + i) &&
-              (offsetOf(ptr) + i < blockLengthOf(ptr))
+            notNull(
+              (const[Post](0) <= offsetOf(ptr) + i) &&
+                (offsetOf(ptr) + i < blockLengthOf(ptr))
+            )
           def source(i: Expr[Post]): Expr[Post] = derefOf(add(viewOf(s.get), i))
           def held(i: Expr[Post]): Expr[Post] =
             CurPerm[Post](
@@ -593,7 +613,7 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
                 assignLocal(
                   have.get,
                   Select[Post](
-                    const[Post](0) < blockLengthOf(ptr),
+                    notNull(const[Post](0) < blockLengthOf(ptr)),
                     held(const[Post](0) - offsetOf(ptr)),
                     NoPerm[Post](),
                   ),
@@ -605,10 +625,7 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
                       Seq(Seq(source(i.get))),
                       range(i.get) ==> (held(i.get) === have.get),
                     ),
-                    Branch[Post](Seq((
-                      have.get > NoPerm[Post](),
-                      Block(movesOf(Some(have.get))),
-                    ))),
+                    Block(movesOf(Some(have.get))),
                   ),
                   (tt[Post], Block(movesOf(None))),
                 )),
@@ -619,11 +636,22 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
               uniformMoves
             else
               movesOf(None)
-          p.t match {
-            case TPointer(_, _) =>
-              Seq(Branch[Post](Seq((Not(OptEmpty(dispatch(p))), Block(moves)))))
-            case _ => moves
-          }
+          if (mayBeNull)
+            Seq(Scope[Post](
+              Seq(base, anyBase),
+              Block(
+                assignLocal(
+                  base.get,
+                  Select[Post](
+                    Not(OptEmpty(dispatch(p))),
+                    unwrapOption(p, PanicBlame("It is not null.")),
+                    anyBase.get,
+                  ),
+                ) +: moves
+              ),
+            ))
+          else
+            moves
         }
       }
       val moreMoves =
