@@ -74,7 +74,7 @@ case object Parsing {
       cSystemInclude = options.cIncludePath,
       cOtherIncludes = Nil,
       cDefines = options.cDefine,
-      targetString = options.targetString,
+      targetString = options.platform,
       runSROA = options.pallasRunSroa,
     )
 }

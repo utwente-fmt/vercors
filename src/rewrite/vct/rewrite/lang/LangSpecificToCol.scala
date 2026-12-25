@@ -434,9 +434,9 @@ case class LangSpecificToCol[Pre <: Generation](
       case launch: CPPCudaKernelLaunch[Pre] => cpp.cudaKernelLaunch(launch)
       case cast: CPPCast[Pre] => cpp.cast(cast)
       case local: LocalThreadId[Pre] =>
-        GpuLinearId[Post](global = false, TCInt())(local.o)
+        GpuLinearId[Post](global = false, cpp.cudaInt())(local.o)
       case global: GlobalThreadId[Pre] =>
-        GpuLinearId[Post](global = true, TCInt())(global.o)
+        GpuLinearId[Post](global = true, cpp.cudaInt())(global.o)
       case kernel: GpgpuCudaKernelInvocation[Pre] =>
         c.cudaKernelInvocation(kernel)
       case cast: CCast[Pre] => c.cast(cast)

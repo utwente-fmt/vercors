@@ -177,7 +177,8 @@ cudaError_t cudaPeekAtLastError();
 const char* cudaGetErrorString(cudaError_t error);
 
 // Devices. VerCors models one device whose properties are unknown: a query
-// gives an unknown value (and status).
+// gives an unknown value (and status). Programs that use several GPUs are not
+// supported: cudaSetDevice can be called once, before the GPU is used.
 cudaError_t cudaSetDevice(int dev);
 
 //@ context dev != NULL ** \pointer_length(dev) >= 1 ** Perm(dev[0], write);

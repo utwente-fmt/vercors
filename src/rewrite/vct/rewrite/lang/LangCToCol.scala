@@ -449,6 +449,15 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  // The type of sizes and thread indices: an int, with a known size for the bounds
+  // checks
+  private def sizeType: TCInt[Post] = {
+    val t = TCInt[Post]()
+    t.storedBits = TypeSize.Exact(32)
+    t.signed = true
+    t
+  }
+
   def sizeOf(t: Type[Pre], sizeOfOrigin: Origin): Expr[Post] = {
     implicit val o: Origin = t.o
     t.bits match {
@@ -457,7 +466,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         // Special casing arrays with runtime size
         t match {
           case CTArray(Some(size), innerType) =>
-            val sizeVar = new Variable[Post](TCInt())
+            val sizeVar = new Variable[Post](sizeType)
             functionInvocation(
               TrueSatisfiable,
               sizeOfFunctions.getOrElseUpdate(
@@ -467,7 +476,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                       function[Post](
                         AbstractApplicable,
                         TrueSatisfiable,
-                        TCInt(),
+                        sizeType,
                         args = Seq(sizeVar),
                         ensures = UnitAccountedPredicate(innerType.bits match {
                           case TypeSize.Unknown() => tt
@@ -492,7 +501,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                       function[Post](
                         AbstractApplicable,
                         TrueSatisfiable,
-                        TCInt(),
+                        sizeType,
                         ensures = UnitAccountedPredicate(b match {
                           case TypeSize.Unknown() => tt
                           case TypeSize.Minimally(size) =>
@@ -1674,10 +1683,10 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           case RefCudaVecZ(_) => 2
         }
       dim.vec match {
-        case RefCudaThreadIdx() => GpuThreadIdx[Post](d, TCInt())
-        case RefCudaBlockIdx() => GpuBlockIdx[Post](d, TCInt())
-        case RefCudaBlockDim() => GpuBlockDim[Post](d, TCInt())
-        case RefCudaGridDim() => GpuGridDim[Post](d, TCInt())
+        case RefCudaThreadIdx() => GpuThreadIdx[Post](d, sizeType)
+        case RefCudaBlockIdx() => GpuBlockIdx[Post](d, sizeType)
+        case RefCudaBlockDim() => GpuBlockDim[Post](d, sizeType)
+        case RefCudaGridDim() => GpuGridDim[Post](d, sizeType)
       }
     }
 
@@ -2117,16 +2126,16 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
 
     (e.name, arg) match {
-      case ("get_local_id", Some(i)) => GpuThreadIdx[Post](i, TCInt())
-      case ("get_group_id", Some(i)) => GpuBlockIdx[Post](i, TCInt())
-      case ("get_local_size", Some(i)) => GpuBlockDim[Post](i, TCInt())
+      case ("get_local_id", Some(i)) => GpuThreadIdx[Post](i, sizeType)
+      case ("get_group_id", Some(i)) => GpuBlockIdx[Post](i, sizeType)
+      case ("get_local_size", Some(i)) => GpuBlockDim[Post](i, sizeType)
       case ("get_global_size", Some(i)) =>
-        GpuGridDim[Post](i, TCInt()) * GpuBlockDim[Post](i, TCInt())
-      case ("get_num_groups", Some(i)) => GpuGridDim[Post](i, TCInt())
+        GpuGridDim[Post](i, sizeType) * GpuBlockDim[Post](i, sizeType)
+      case ("get_num_groups", Some(i)) => GpuGridDim[Post](i, sizeType)
       case ("get_global_id", Some(i)) =>
-        GpuBlockDim[Post](i, TCInt()) * GpuBlockIdx[Post](i, TCInt()) +
-          GpuThreadIdx[Post](i, TCInt())
-      case ("get_work_dim", None) if args.isEmpty => GpuWorkDim[Post](TCInt())
+        GpuBlockDim[Post](i, sizeType) * GpuBlockIdx[Post](i, sizeType) +
+          GpuThreadIdx[Post](i, sizeType)
+      case ("get_work_dim", None) if args.isEmpty => GpuWorkDim[Post](sizeType)
       case _ =>
         ProcedureInvocation[Post](
           cFunctionDeclSuccessor.ref((decls, initIdx)),

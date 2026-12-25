@@ -389,7 +389,7 @@ case object Options {
         ),
       opt[Unit]("check-integer-bounds")
         .action((_, c) => c.copy(checkIntegerBounds = true)).text(
-          "Check for integer bounds, currently only C is supported. Make sure to set the target so that sizes are known"
+          "Check that signed integers do not overflow, in C, OpenCL and CUDA. Set the target so that sizes are known (for OpenCL and CUDA, the default is x86_64-linux-unknown)"
         ),
       note(""),
       note("VeyMont Mode"),
@@ -664,6 +664,19 @@ case class Options(
     * a build of a commit with a version tag, without uncommitted changes.
     */
   def isReleaseMode: Boolean = releaseMode.getOrElse(Options.isReleaseBuild)
+
+  /** The platform that determines the sizes of integers. The integer bounds
+    * cannot be checked without it. nvcc uses the sizes of the host for the GPU
+    * too, so for GPU programs the default is a 64-bit Linux: int has 32 bits,
+    * and long, size_t and pointers have 64 bits.
+    */
+  def platform: Option[String] =
+    targetString.orElse(
+      Option.when(
+        checkIntegerBounds && inputs.map(_.fileName)
+          .exists(f => f.endsWith(".cu") || f.endsWith(".cl"))
+      )("x86_64-linux-unknown")
+    )
 
   /** Whether the internal consistency checks run only because this is not a
     * release build, i.e. neither --release-mode nor --debug-mode was given.

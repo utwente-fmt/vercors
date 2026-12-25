@@ -80,7 +80,7 @@ case object Resolution {
       options.generatePermissions,
       options.cc,
       options.cIncludePath,
-      options.targetString,
+      options.platform,
     )
 }
 

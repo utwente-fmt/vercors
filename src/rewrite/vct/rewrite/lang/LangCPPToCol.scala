@@ -249,6 +249,17 @@ case object LangCPPToCol {
       }
   }
 
+  case class CudaSeveralDevices(choice: Node[_], before: Node[_])
+      extends UserError {
+    override def code: String = "cudaSeveralDevices"
+    override def text: String =
+      Message.messagesInContext(
+        choice.o ->
+          "Programs that use several GPUs are not supported: a program may only choose its GPU once, before it uses it, ...",
+        before.o -> "... but the program may already use a GPU here.",
+      )
+  }
+
   case class CudaLaunchNotAKernel(launch: CPPCudaKernelLaunch[_])
       extends UserError {
     override def code: String = "launchNotAKernel"
@@ -946,7 +957,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   // cudaSuccess after a launch that failed.
   // A C int of the runtime model (32 bits, signed, as int on the targets of
   // nvcc), so that --check-integer-bounds knows its size
-  private def cudaInt(): TCInt[Post] = {
+  def cudaInt(): TCInt[Post] = {
     val t = TCInt[Post]()
     t.storedBits = TypeSize.Exact(32)
     t.signed = true
@@ -1177,7 +1188,56 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     None
   }
 
+  // Calls that do not use the memory or streams of a device
+  private val cudaDeviceQueries = Set(
+    "cudaSetDevice",
+    "cudaSetDeviceFlags",
+    "cudaGetDevice",
+    "cudaGetDeviceCount",
+    "cudaGetDeviceProperties",
+    "cudaDeviceGetAttribute",
+    "cudaGetErrorString",
+    "cudaGetLastError",
+    "cudaPeekAtLastError",
+  )
+
+  /** Decision: a program uses one GPU. On another GPU, the memory and streams
+    * of the first cannot be used just like that, and cudaDeviceSynchronize does
+    * not wait for the first. So a program may choose its GPU once, before it
+    * uses it.
+    */
+  private def checkOneDevice(cppUnit: CPPTranslationUnit[Pre]): Unit = {
+    def calls(n: Node[Pre]): Seq[Node[Pre]] =
+      n.collect {
+        case inv @ CPPInvocation(CPPLocal(name, _), _, _, _)
+            if name.startsWith("cuda") =>
+          inv
+        case launch: CPPCudaKernelLaunch[Pre] => launch
+      }
+    def name(n: Node[Pre]): String =
+      n match {
+        case CPPInvocation(CPPLocal(name, _), _, _, _) => name
+        case _ => "launch"
+      }
+    val choices = calls(cppUnit).filter(name(_) == "cudaSetDevice")
+    if (choices.size > 1)
+      throw CudaSeveralDevices(choices(1), choices.head)
+    cppUnit.collect { case loop: Loop[Pre] => loop }.foreach(loop =>
+      calls(loop).find(name(_) == "cudaSetDevice")
+        .foreach(c => throw CudaSeveralDevices(c, loop))
+    )
+    cppUnit.collect { case func: CPPFunctionDefinition[Pre] => func }.foreach {
+      func =>
+        val (before, after) = calls(func.body).span(name(_) != "cudaSetDevice")
+        after.headOption.foreach(choice =>
+          before.find(c => !cudaDeviceQueries.contains(name(c)))
+            .foreach(use => throw CudaSeveralDevices(choice, use))
+        )
+    }
+  }
+
   def rewriteUnit(cppUnit: CPPTranslationUnit[Pre]): Unit = {
+    checkOneDevice(cppUnit)
     // Without main, streams may come from code that is not here
     val hasMain = cppUnit.declarations.exists {
       case func: CPPFunctionDefinition[Pre] =>
@@ -5977,10 +6037,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case RefCudaVecZ(_) => 2
       }
     dim.vec match {
-      case RefCudaThreadIdx() => GpuThreadIdx[Post](d, TCInt())
-      case RefCudaBlockIdx() => GpuBlockIdx[Post](d, TCInt())
-      case RefCudaBlockDim() => GpuBlockDim[Post](d, TCInt())
-      case RefCudaGridDim() => GpuGridDim[Post](d, TCInt())
+      case RefCudaThreadIdx() => GpuThreadIdx[Post](d, cudaInt())
+      case RefCudaBlockIdx() => GpuBlockIdx[Post](d, cudaInt())
+      case RefCudaBlockDim() => GpuBlockDim[Post](d, cudaInt())
+      case RefCudaGridDim() => GpuGridDim[Post](d, cudaInt())
     }
   }
 
@@ -5988,7 +6048,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     shared.pointer match {
       case local: CPPLocal[Pre]
           if local.ref.exists(cudaDynamicSharedMem.contains) =>
-        GpuSharedMemSize[Post](cppNameSuccessor.ref(local.ref.get), TCInt())(
+        GpuSharedMemSize[Post](cppNameSuccessor.ref(local.ref.get), cudaInt())(
           shared.o
         )
       case _ => throw CudaNotDynamicSharedMem(shared)

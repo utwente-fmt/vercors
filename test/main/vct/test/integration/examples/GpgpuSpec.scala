@@ -2429,4 +2429,117 @@ class C {
   }
 }
 """
+
+  // For a .cu file on the command line, this target is the default
+
+  vercors should verify using silicon flags("--check-integer-bounds", "--target", "x86_64-linux-unknown") in "Overflow check: value of an array element is bounded by the contract" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 128;
+  context Perm({:a[\gtid]:}, write);
+  requires {:a[\gtid]:} < 1000;
+@*/
+__global__ void k(int *a, int n) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  a[i] = a[i] + 1;
+}
+"""
+
+  vercors should fail withCode "overflow" using silicon flags("--check-integer-bounds", "--target", "x86_64-linux-unknown") in "Overflow check: value of an array element can be the largest int" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 128;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int *a, int n) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  a[i] = a[i] + 1;
+}
+"""
+
+  vercors should fail withCode "overflow" using silicon flags("--check-integer-bounds", "--target", "x86_64-linux-unknown") in "Overflow check: array with a unique qualifier" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 128;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(/*@unique<1>*/ int *a, int n) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  a[i] = a[i] + 1;
+}
+"""
+
+  vercors should fail withCode "underflow" using silicon flags("--check-integer-bounds", "--target", "x86_64-linux-unknown") in "Overflow check: value of an array element can be the smallest int" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 128;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int *a, int n) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  a[i] = a[i] - 1;
+}
+"""
+
+  vercors should fail withCode "overflow" using silicon flags("--check-integer-bounds", "--target", "x86_64-linux-unknown") in "Overflow check: minus the smallest int" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 128;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(int *a, int n) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  a[i] = -a[i];
+}
+"""
+
+  vercors should verify using silicon in "GPU chosen before it is used" cuda
+"""
+#include <cuda_runtime.h>
+int main() {
+  int *a;
+  cudaSetDevice(1);
+  cudaMalloc(&a, 128 * sizeof(int));
+  return 0;
+}
+"""
+
+  vercors should error withCode "cudaSeveralDevices" in "GPU chosen after a GPU is used" cuda
+"""
+// vercors-only
+#include <cuda_runtime.h>
+int main() {
+  int *a;
+  cudaMalloc(&a, 128 * sizeof(int));
+  cudaSetDevice(1);
+  return 0;
+}
+"""
+
+  vercors should error withCode "cudaSeveralDevices" in "Two GPUs chosen" cuda
+"""
+// vercors-only
+#include <cuda_runtime.h>
+int main() {
+  int *a;
+  cudaSetDevice(0);
+  cudaSetDevice(1);
+  return 0;
+}
+"""
 }

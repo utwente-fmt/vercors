@@ -200,7 +200,7 @@ object Transformation extends LazyLogging {
             options.veymontPermissionStratificationMode,
           opaqueBitwiseOperators = options.opaqueBitwiseOperators,
           checkIntegerBounds = options.checkIntegerBounds,
-          unsetTarget = options.targetString.isEmpty,
+          unsetTarget = options.platform.isEmpty,
           cudaComputeCapability = options.cudaComputeCapability,
         )
     }

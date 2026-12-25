@@ -99,26 +99,28 @@ case class CTypeConversions[Pre <: Generation](
       case _ => false
     }
 
+  /** The integers of type `i`, with their bounds. */
+  private def checkedInt(i: TCInt[Pre]): Type[Post] =
+    i.storedBits match {
+      case TypeSize.Unknown() =>
+        throw Unreachable("Unknown size should never appear")
+      case TypeSize.Exact(size) =>
+        if (i.signed) {
+          TCheckedInt(
+            -BigInt(2).pow(size.intValue - 1),
+            BigInt(2).pow(size.intValue - 1),
+          )(globalBlame.top)
+        } else {
+          TCheckedInt(BigInt(0), BigInt(2).pow(size.intValue))(globalBlame.top)
+        }
+      case TypeSize.Minimally(size) => throw MinimalSize()
+    }
+
   override def postCoerce(t: Type[Pre]): Type[Post] =
     t match {
       case i @ TCInt()
           if inPure.isEmpty && checkIntegerBounds && !unsetTarget =>
-        i.storedBits match {
-          case TypeSize.Unknown() =>
-            throw Unreachable("Unknown size should never appear")
-          case TypeSize.Exact(size) =>
-            if (i.signed) {
-              TCheckedInt(
-                -BigInt(2).pow(size.intValue - 1),
-                BigInt(2).pow(size.intValue - 1),
-              )(globalBlame.top)
-            } else {
-              TCheckedInt(BigInt(0), BigInt(2).pow(size.intValue))(
-                globalBlame.top
-              )
-            }
-          case TypeSize.Minimally(size) => throw MinimalSize()
-        }
+        checkedInt(i)
       case TCInt() => TInt()
       // This is wrong, but since we translate to rationals anyways, this does not matter.
       // Getting everything to type check otherwise is a pain, since in "coerce" we always coerce
@@ -584,6 +586,19 @@ case class CTypeConversions[Pre <: Generation](
     }
   }
 
+  /** In specifications, integers have no bounds. The parameters of functions
+    * do, so arguments are cast to them. This only serves to keep the types
+    * correct: the pass EncodeBoundsChecks drops these casts.
+    */
+  private def pureArgs(inv: Invocation[Pre]): Seq[Expr[Post]] =
+    inv.args.zip(inv.ref.decl.args).map { case (arg, param) =>
+      param.t match {
+        case t: TCInt[Pre] =>
+          Cast(dispatch(arg), TypeValue(checkedInt(t))(arg.o))(arg.o)
+        case _ => dispatch(arg)
+      }
+    }
+
   override def postCoerce(e: Expr[Pre]): Expr[Post] =
     e match {
       case UncheckedMath(inner) =>
@@ -619,6 +634,15 @@ case class CTypeConversions[Pre <: Generation](
           case TypeSize.Minimally(size) => throw MinimalSize()
         }
       case CIntegerValue(v, _) => IntegerValue(v)(e.o)
+      case inv: FunctionInvocation[Pre]
+          if inPure.nonEmpty && checkIntegerBounds && !unsetTarget =>
+        inv.rewrite(args = pureArgs(inv))
+      case inv: InstanceFunctionInvocation[Pre]
+          if inPure.nonEmpty && checkIntegerBounds && !unsetTarget =>
+        inv.rewrite(args = pureArgs(inv))
+      case inv: ProcedureInvocation[Pre]
+          if inPure.nonEmpty && checkIntegerBounds && !unsetTarget =>
+        inv.rewrite(args = pureArgs(inv))
       case asserting @ Asserting(condition, _) =>
         asserting.rewrite(condition = inPure.having(()) { dispatch(condition) })
       case assuming @ Assuming(assn, _) =>

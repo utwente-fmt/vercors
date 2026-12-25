@@ -107,6 +107,8 @@ case class EncodeBoundsChecks[Pre <: Generation]()
   import EncodeBoundsChecks._
 
   private val inPure: ScopedStack[Unit] = ScopedStack()
+  // Set for the operands of a check: they are code, but already checked themselves
+  private val inCheck: ScopedStack[Unit] = ScopedStack()
   private val inLocation: ScopedStack[Unit] = ScopedStack()
   private val currentVars: mutable.HashMap[Variable[Pre], (BigInt, BigInt)] =
     mutable.HashMap()
@@ -140,7 +142,7 @@ case class EncodeBoundsChecks[Pre <: Generation]()
         e.t match {
           case i @ TCheckedInt(gte, lt) if gte < 0 =>
             Asserting[Post](
-              const[Post](gte) <= inPure.having(()) { dispatch(e) },
+              const[Post](gte) < operand { dispatch(e) },
               UMinus(dispatch(e)),
             )(OverflowBlame(e, i.blame, lt))
           case _ => UMinus(dispatch(e))
@@ -218,16 +220,14 @@ case class EncodeBoundsChecks[Pre <: Generation]()
             )
           case _ => super.dispatch(e)
         }
-      case DerefPointer(p) if inLocation.isEmpty =>
-        p.t.asPointer.get.element match {
-          case TCheckedInt(gte, lt) =>
-            let(
-              dispatch(p.t.asPointer.get.element),
-              super.dispatch(e),
-              x => Assuming(x >= const(gte) && x < const(lt), x),
-            )
-          case _ => super.dispatch(e)
-        }
+      case DerefPointer(p) if inLocation.isEmpty => assumeInBounds(p, e)
+      // In specifications, reads are often triggers, so they stay as they are
+      case PointerSubscript(p, _) if inLocation.isEmpty && inCode =>
+        assumeInBounds(p, e)
+      case AmbiguousSubscript(p, _)
+          if inLocation.isEmpty && inCode && p.t.asPointer.isDefined =>
+        assumeInBounds(p, e)
+      case AddrOf(inner) => AddrOf(dispatchTarget(inner))
       case asserting @ Asserting(condition, _) =>
         asserting.rewrite(condition = inPure.having(()) { dispatch(condition) })
       case assuming @ Assuming(assn, _) =>
@@ -247,14 +247,56 @@ case class EncodeBoundsChecks[Pre <: Generation]()
             currentVars(v) = (gte, lt)
           case _ =>
         }
-        super.dispatch(a)
+        a match {
+          case pre: PreAssignExpression[Pre] =>
+            pre.rewrite(target = dispatchTarget(pre.target))
+          case post: PostAssignExpression[Pre] =>
+            post.rewrite(target = dispatchTarget(post.target))
+        }
       case _ => super.dispatch(e)
     }
   }
 
+  /** The value that `read` has in memory is in the range of its type. */
+  private def assumeInBounds(pointer: Expr[Pre], read: Expr[Pre])(
+      implicit o: Origin
+  ): Expr[Post] =
+    unqualified(pointer.t.asPointer.get.element) match {
+      case t @ TCheckedInt(gte, lt) =>
+        let(
+          dispatch(t),
+          super.dispatch(read),
+          x => Assuming(x >= const(gte) && x < const(lt), x),
+        )
+      case _ => super.dispatch(read)
+    }
+
+  @tailrec
+  private def unqualified(t: Type[Pre]): Type[Pre] =
+    t match {
+      case TUnique(inner, _) => unqualified(inner)
+      case TConst(inner) => unqualified(inner)
+      case other => other
+    }
+
+  /** The target of an assignment is not read, so there are no bounds to assume.
+    */
+  private def dispatchTarget(target: Expr[Pre]): Expr[Post] =
+    target match {
+      case _: Deref[Pre] | _: DerefPointer[Pre] | _: PointerSubscript[Pre] |
+          _: AmbiguousSubscript[Pre] =>
+        target.rewriteDefault()
+      case other => dispatch(other)
+    }
+
   override def dispatch(l: Location[Pre]): Location[Post] = {
     inLocation.having(()) { super.dispatch(l) }
   }
+
+  private def inCode: Boolean = inPure.isEmpty || inCheck.nonEmpty
+
+  private def operand(e: => Expr[Post]): Expr[Post] =
+    inCheck.having(()) { inPure.having(()) { e } }
 
   private def checkPost(op: BinExpr[Pre])(implicit o: Origin): Expr[Post] = {
     if (op.isVectorOp)
@@ -262,9 +304,9 @@ case class EncodeBoundsChecks[Pre <: Generation]()
     op.t match {
       case i @ TCheckedInt(gte, lt) =>
         Asserting(
-          inPure.having(()) { super.dispatch(op) } >= const(gte),
+          operand { super.dispatch(op) } >= const(gte),
           Asserting(
-            inPure.having(()) { super.dispatch(op) } < const(lt),
+            operand { super.dispatch(op) } < const(lt),
             super.dispatch(op),
           )(OverflowBlame(op, i.blame, lt)),
         )(UnderflowBlame(op, i.blame, gte))
@@ -277,8 +319,9 @@ case class EncodeBoundsChecks[Pre <: Generation]()
     e.t match {
       case i @ TCheckedInt(gte, lt) if gte < 0 =>
         Asserting(
-          inPure.having(()) { dispatch(e.left) } > const(gte) ||
-            inPure.having(()) { dispatch(e.right) } >= const(0),
+          operand { dispatch(e.left) } > const(gte) || operand {
+            dispatch(e.right)
+          } >= const(0),
           super.dispatch(e),
         )(OverflowBlame(e, i.blame, lt))
       case _ => super.dispatch(e)
@@ -304,8 +347,11 @@ case class EncodeBoundsChecks[Pre <: Generation]()
     decl match {
       case c: ContractApplicable[Pre] =>
         havingVars(c.args ++ c.contract.givenArgs ++ c.contract.yieldsArgs) {
-          val checkedArgs = (c.args ++ c.contract.givenArgs)
-            .map(a => a.get(a.o))
+          val checkedArgs =
+            if (isAbstractFunction(c))
+              Nil
+            else
+              (c.args ++ c.contract.givenArgs).map(a => a.get(a.o))
           var checkedRets =
             Result[Pre](c.ref)(c.o) +:
               c.contract.yieldsArgs.map(a => a.get(a.o))
@@ -337,6 +383,14 @@ case class EncodeBoundsChecks[Pre <: Generation]()
             }
           allScopes.anySucceed(c, res)
         }
+
+      // As for other contracts: arithmetic in specifications is mathematical
+      case kernel: GpuKernel[Pre] =>
+        allScopes.anySucceed(
+          kernel,
+          kernel
+            .rewrite(contract = inPure.having(()) { dispatch(kernel.contract) }),
+        )
 
       case p: Predicate[Pre] if p.body.isDefined =>
         havingVars(p.args) {
@@ -416,6 +470,8 @@ case class EncodeBoundsChecks[Pre <: Generation]()
         (vars ++ body.collect { case LocalDecl(v) => v })
           .foreach(currentVars.remove)
         res
+      case barrier: GpgpuBarrier[Pre] =>
+        inPure.having(()) { super.dispatch(barrier) }
       case assert @ Assert(res) =>
         assert.rewrite(res = inPure.having(()) { dispatch(res) })
       case exhale @ Exhale(res) =>
@@ -430,7 +486,12 @@ case class EncodeBoundsChecks[Pre <: Generation]()
             currentVars(v) = (gte, lt)
           case _ =>
         }
-        super.dispatch(a)
+        a match {
+          case assign: Assign[Pre] =>
+            assign.rewrite(target = dispatchTarget(assign.target))
+          case init: AssignInitial[Pre] =>
+            init.rewrite(target = dispatchTarget(init.target))
+        }
       case _ => super.dispatch(stat)
     }
 
@@ -459,19 +520,31 @@ case class EncodeBoundsChecks[Pre <: Generation]()
       }
     }
 
+  /** An abstract function computes nothing, so its arguments do not have to be
+    * in range. These functions are often used in specifications.
+    */
+  private def isAbstractFunction(c: ContractApplicable[Pre]): Boolean =
+    c match {
+      case f: AbstractFunction[Pre] => f.body.isEmpty
+      case _ => false
+    }
+
   private def getInvocationArgs(
       inv: Node[Pre],
       args: Seq[Expr[Pre]],
       givenMap: Seq[(Ref[Pre, Variable[Pre]], Expr[Pre])],
       c: ContractApplicable[Pre],
   ): Seq[(Variable[Pre], Expr[Pre])] =
-    c.args.zip(args) ++ c.contract.givenArgs.map(v =>
-      (
-        v,
-        givenMap.find { case (Ref(r), e) => r == v }
-          .getOrElse(throw MissingGiven(inv, v))._2,
+    if (isAbstractFunction(c))
+      Nil
+    else
+      c.args.zip(args) ++ c.contract.givenArgs.map(v =>
+        (
+          v,
+          givenMap.find { case (Ref(r), e) => r == v }
+            .getOrElse(throw MissingGiven(inv, v))._2,
+        )
       )
-    )
 
   override def dispatch(t: Type[Pre]): Type[Post] =
     t match {
