@@ -397,6 +397,43 @@ int main() {
   h[0] = 1;
 """)
 
+  // The stream only waits for the first record, so not for the kernel
+  vercors should fail withCode "preFailed:perm" using silicon in "A stream that waited for an earlier record of an event" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  cudaStreamWaitEvent(t, e);
+  bump<<<4, 32, 0, s>>>(a);
+  cudaEventRecord(e, s);
+  bump<<<4, 32, 0, t>>>(a);
+""")
+
+  vercors should verify using silicon in "A stream that waits for both records of an event" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  cudaStreamWaitEvent(t, e);
+  bump<<<4, 32, 0, s>>>(a);
+  cudaEventRecord(e, s);
+  cudaStreamWaitEvent(t, e);
+  bump<<<4, 32, 0, t>>>(a);
+""")
+
+  // A GPU can read the source of a small copy before the earlier work of the
+  // default stream is done, also when s is a blocking stream
+  vercors should fail withCode "preFailed:perm" using silicon in "A copy from memory that the default stream still writes" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaStreamSynchronize(s);
+  cudaMemcpyAsync(h, a, 128 * sizeof(int), cudaMemcpyDeviceToHost, 0);
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+""")
+
+  vercors should verify using silicon in "A copy from memory that the default stream wrote" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaStreamSynchronize(s);
+  cudaMemcpyAsync(h, a, 128 * sizeof(int), cudaMemcpyDeviceToHost, 0);
+  cudaStreamSynchronize(0);
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+""")
+
   // Another pointer to the array is given to the stream
   vercors should fail withCode "streamUsesLocal" using silicon in "A local array that a stream uses through another pointer" cuda program("""  {
     int l[128];
