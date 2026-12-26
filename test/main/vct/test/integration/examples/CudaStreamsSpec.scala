@@ -134,7 +134,8 @@ int main() {
 """)
 
   // Only cudaGetLastError reports that a launch has failed
-  vercors should fail withCode "assertFailed:false" using silicon in "A launch that may have failed" cuda failingProgram("""  check(cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s));
+  vercors should fail withCode "assertFailed:false" using silicon in "A launch that may have failed" cuda failingProgram("""  // vercors-only: the launch succeeds on a GPU
+  check(cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s));
   inc<<<4, 32, 0, s>>>(a, b);
   check(cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, s));
   check(cudaStreamSynchronize(s));
@@ -355,6 +356,70 @@ int main() {
   cudaStreamSynchronize(t);
   cudaStreamSynchronize(s);
   //@ assert b[7] == 8 && g[7] == 7;
+""")
+
+  // Annotations that say where the permissions of the next work come from
+  vercors should verify using silicon in "Annotations that say where permissions come from" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  //@ ghost cuda_from_host(a);
+  //@ ghost cuda_from_host(h);
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaEventRecord(e, s);
+  cudaStreamWaitEvent(t, e);
+  //@ ghost cuda_from_event(a);
+  //@ ghost cuda_from_host(b);
+  inc<<<4, 32, 0, t>>>(a, b);
+  //@ ghost cuda_from_stream(b);
+  cudaMemcpyAsync(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost, t);
+  cudaStreamSynchronize(t);
+  //@ assert g[7] == 8;
+""")
+
+  // A wrong annotation is not used as a fact: the work is rejected
+  vercors should fail withCode "preFailed:perm" using silicon in "An annotation that the host has what a stream has" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  //@ ghost cuda_from_host(a);
+  inc<<<4, 32, 0, s>>>(a, b);
+""")
+
+  vercors should fail withCode "preFailed:perm" using silicon in "An annotation that a stream has what the host has" cuda program("""  //@ ghost cuda_from_stream(a);
+  inc<<<4, 32, 0, s>>>(a, b);
+""")
+
+  vercors should fail withCode "preFailed:perm" using silicon in "An annotation that an event has what the host has" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  cudaMemsetAsync(b, 0, 128 * sizeof(int), s);
+  cudaEventRecord(e, s);
+  cudaStreamWaitEvent(t, e);
+  //@ ghost cuda_from_event(a);
+  inc<<<4, 32, 0, t>>>(a, b);
+""")
+
+  vercors should error withCode "streamAnnotationUnused" in "An annotation about a pointer that the work does not have" cuda program("""  // vercors-only: an error in a specification
+  //@ ghost cuda_from_host(g);
+  inc<<<4, 32, 0, s>>>(a, b);
+""")
+
+  vercors should error withCode "streamWithoutEvent" in "An annotation about an event when there is none" cuda program("""  // vercors-only: an error in a specification
+  //@ ghost cuda_from_event(a);
+  inc<<<4, 32, 0, s>>>(a, b);
+""")
+
+  // The synchronisation may have failed: then the stream still has the memory,
+  // and otherwise the host has it. In both cases the kernel can use it.
+  vercors should verify using silicon in "Work after a synchronisation that may have failed" cuda failingProgram("""  check(cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s));
+  cudaStreamSynchronize(s);
+  inc<<<4, 32, 0, s>>>(a, b);
+""")
+
+  // The two halves of an array are given to one stream one by one
+  vercors should verify using silicon in "Memory of which a stream has a part" cuda program("""  bump_half<<<2, 32, 0, s>>>(a);
+  bump<<<4, 32, 0, s>>>(a);
+""")
+
+  vercors should verify using silicon in "Memory that a stream keeps in a branch" cuda program("""  if (h[3] == 3) {
+    bump<<<4, 32, 0, s>>>(a);
+  }
+  bump<<<4, 32, 0, s>>>(a);
 """)
 
   // The wait is not needed, but does no harm

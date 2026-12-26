@@ -239,6 +239,15 @@ cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);
 // a clause such as `decreases n - i;`, and an extracted part in it needs
 // `extract(decreases)`. The same holds for the functions that it calls. With
 // `decreases assume;`, termination is assumed.
+//
+// Work for a stream needs the permissions of its precondition. For each pointer
+// that is an argument, VerCors finds out whether these come from the host, from
+// earlier work of the stream, or from an event that the stream recorded or waits
+// for. The program can also say it, just before the work, which can be faster:
+//   //@ ghost cuda_from_event(a);
+//   //@ ghost cuda_from_host(b);
+//   inc<<<4, 32, 0, s>>>(a, b);
+// When the permissions are not there, the precondition of the work fails.
 #define cudaStream_t int
 #define cudaStreamDefault 0
 #define cudaStreamNonBlocking 1
@@ -280,6 +289,13 @@ cudaError_t cudaStreamDestroy(cudaStream_t stream);
 // work may still fail later; then cudaStreamSynchronize returns the error.
 cudaError_t cudaMemcpyAsync(void* dst, void* src, size_t count, int kind, cudaStream_t stream = 0);
 cudaError_t cudaMemsetAsync(void* devPtr, int value, size_t count, cudaStream_t stream = 0);
+
+//@ decreases;
+void cuda_from_host(void* p);
+//@ decreases;
+void cuda_from_stream(void* p);
+//@ decreases;
+void cuda_from_event(void* p);
 
 
 // Events. Recording an event on a stream marks the work given to the stream

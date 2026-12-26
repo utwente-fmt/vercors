@@ -386,6 +386,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case node: CPPInit[Pre] => node
       case node: CPPExprOrTypeSpecifier[Pre] => node
       case node: GpuMemoryFence[Pre] => node
+      case node: StreamPlace[Pre] => node
       case node: GpuSharedMemory[Pre] => coerce(node)
       case node: JavaModifier[Pre] => node
       case node: JavaImport[Pre] => node
@@ -5173,6 +5174,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
         )
       case StreamTransfer(from, to, pointers, more) =>
         StreamTransfer(int(from), int(to), pointers.map(pointer(_)._1), more)
+      case StreamTakeFrom(p, place) => StreamTakeFrom(pointer(p)._1, place)
       case Havoc(loc) => Havoc(loc)
       case IndetBranch(branches) => IndetBranch(branches)
       case Inhale(assn) => Inhale(res(assn))
@@ -5823,6 +5825,15 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case GpuStaticSharedMemory(variable, init) =>
         GpuStaticSharedMemory(variable, coerce(init, variable.t))
       case mem: GpuDynamicSharedMemory[Pre] => mem
+    }
+  }
+
+  def coerce(node: StreamPlace[Pre]): StreamPlace[Pre] = {
+    implicit val o: Origin = node.o
+    node match {
+      case StreamFromHost() => StreamFromHost()
+      case StreamFromStream() => StreamFromStream()
+      case StreamFromEvent() => StreamFromEvent()
     }
   }
 

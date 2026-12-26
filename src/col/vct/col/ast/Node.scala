@@ -3326,6 +3326,32 @@ final case class StreamTransfer[G](
     with PurelySequentialStatement[G]
     with StreamTransferImpl[G]
 
+/** Says where the next work for a GPU stream gets its permission to the memory
+  * that `pointer` points to. Without it, that is found out during verification.
+  * This only guides the proof: when the permission is not there, the work is
+  * rejected.
+  */
+final case class StreamTakeFrom[G](pointer: Expr[G], place: StreamPlace[G])(
+    implicit val o: Origin
+) extends NormallyCompletingStatement[G]
+    with PurelySequentialStatement[G]
+    with StreamTakeFromImpl[G]
+
+@family
+sealed trait StreamPlace[G] extends NodeFamily[G] with StreamPlaceImpl[G]
+
+/** The host has all permission that the work needs, and gives it. */
+final case class StreamFromHost[G]()(implicit val o: Origin)
+    extends StreamPlace[G] with StreamFromHostImpl[G]
+
+/** Earlier work of the stream left the permission there. */
+final case class StreamFromStream[G]()(implicit val o: Origin)
+    extends StreamPlace[G] with StreamFromStreamImpl[G]
+
+/** An event that the stream waits for, or recorded, has all permission. */
+final case class StreamFromEvent[G]()(implicit val o: Origin)
+    extends StreamPlace[G] with StreamFromEventImpl[G]
+
 final case class GpuThreadIdx[G](dim: Int, t: Type[G])(implicit val o: Origin)
     extends Expr[G] with GpuThreadIdxImpl[G]
 final case class GpuBlockIdx[G](dim: Int, t: Type[G])(implicit val o: Origin)

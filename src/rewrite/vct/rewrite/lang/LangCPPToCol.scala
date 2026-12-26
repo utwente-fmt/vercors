@@ -2137,6 +2137,29 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           ),
         )
       // The last error, see cudaErrorVar
+      // Where the next work for a stream gets its permission from. Without
+      // streams, a launch is a call: there is nothing to say.
+      case (
+            CPPLocal(
+              name @ ("cuda_from_host" | "cuda_from_stream" |
+              "cuda_from_event"),
+              Seq(),
+            ),
+            Seq(p),
+          ) =>
+        val place: StreamPlace[Post] =
+          name match {
+            case "cuda_from_host" => StreamFromHost()
+            case "cuda_from_stream" => StreamFromStream()
+            case _ => StreamFromEvent()
+          }
+        return With(
+          if (cudaUsesStreams)
+            StreamTakeFrom[Post](rw.dispatch(p), place)
+          else
+            Block(Nil),
+          Void(),
+        )
       case (CPPLocal("cudaGetLastError", Seq()), Seq())
           if cudaErrorVar.nonEmpty =>
         val err = cudaErrorVar.top

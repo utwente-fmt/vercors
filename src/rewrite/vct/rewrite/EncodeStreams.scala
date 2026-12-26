@@ -103,6 +103,7 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
   /** The parameters that are views in the contract being copied. */
   private val viewParams: ScopedStack[Set[Variable[Pre]]] = ScopedStack()
   private val currentCall: ScopedStack[Node[Pre]] = ScopedStack()
+  private val ownership: ScopedStack[StreamOwnership[Pre]] = ScopedStack()
 
   private val streamProcedures: mutable.Map[Procedure[Pre], Procedure[Post]] =
     mutable.Map()
@@ -164,6 +165,11 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
           v,
           new Variable[Post](StreamViews.viewType(dispatch(v.t)))(v.o),
         )
+      case proc: Procedure[Pre]
+          if viewParams.isEmpty && proc.body.exists(_.exists {
+            case _: StreamInvocation[Pre] => true
+          }) =>
+        ownership.having(StreamOwnership(proc)) { super.dispatch(proc) }
       case other => super.dispatch(other)
     }
 
@@ -199,6 +205,13 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
       }
     }
 
+  override def dispatch(stat: Statement[Pre]): Statement[Post] =
+    stat match {
+      // Used by StreamOwnership
+      case take: StreamTakeFrom[Pre] => Block[Post](Nil)(take.o)
+      case other => other.rewriteDefault()
+    }
+
   override def dispatch(loc: Location[Pre]): Location[Post] = {
     checkMemory(loc)
     loc.rewriteDefault()
@@ -208,8 +221,16 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     implicit val o: Origin = e.o
     checkMemory(e)
     e match {
-      case StreamInvocation(stream, sources, inv: ProcedureInvocation[Pre]) =>
-        currentCall.having(inv) { encode(stream, sources, inv) }
+      case work @ StreamInvocation(
+            stream,
+            sources,
+            inv: ProcedureInvocation[Pre],
+          ) =>
+        val said = ownership.topOption.map(_.annotations(work))
+          .getOrElse(Map.empty)
+        val fromHost = ownership.topOption.map(_.givenByHost(work))
+          .getOrElse(Set.empty)
+        currentCall.having(inv) { encode(stream, sources, inv, fromHost, said) }
       case inv: FunctionInvocation[Pre]
           if viewParams.nonEmpty && inv.args.exists(isView) =>
         val views =
@@ -414,6 +435,70 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         Implies[Post](foldAnd(need.guards), body)
     )
 
+  /** Some of the moves inhale before they exhale, so more than write must be
+    * excluded first (for constants, the contract would not be satisfiable).
+    */
+  private def checkAtMostWrite(view: Need, call: ProcedureInvocation[Post])(
+      implicit o: Origin
+  ): Seq[Statement[Post]] =
+    if (view.amount.exists { case Local(_) => true })
+      Seq(
+        Assert[Post](
+          all(view, resource = false)(view.amount <= WritePerm[Post]())
+        )(GivesTooMuch(call))
+      )
+    else
+      Nil
+
+  /** The parameter that a location is an offset from. */
+  private def baseParam(loc: Location[Post]): Option[Variable[Post]] = {
+    def base(p: Expr[Post]): Option[Variable[Post]] =
+      p match {
+        case Local(Ref(v)) => Some(v)
+        case PointerAdd(inner, _) => base(inner)
+        case AddrOf(PointerSubscript(inner, _)) => base(inner)
+        case AddrOf(DerefPointer(inner)) => base(inner)
+        case InlinePattern(inner, _, _) => base(inner)
+        case _ => None
+      }
+    base(pointer(loc))
+  }
+
+  /** Moves all of a need from the host (or from an event) to the stream,
+    * without a comparison with what the stream has. When the stream does have a
+    * part of it already, the host gives more than is needed, or fails to give
+    * it. The host loses its permission first, so this is always sound.
+    */
+  private def giveAll(
+      host: Need,
+      view: Need,
+      call: ProcedureInvocation[Post],
+  ): Statement[Post] = {
+    implicit val o: Origin = LangCPPToCol.cudaRuntimeBranch(call.o)
+    def perm(n: Need): Expr[Post] =
+      all(n, resource = true)(Perm[Post](
+        InLinePatternLocation(
+          location(n.loc),
+          InlinePattern[Post](value(n.loc)),
+        ),
+        n.amount,
+      ))
+    val before = new LabelDecl[Post]()(o.where(name = "before_give"))
+    Block(
+      checkAtMostWrite(view, call) ++ Seq(
+        labelStatement(before),
+        Exhale(perm(host))(GiveToStream(call)),
+        Inhale(perm(view)),
+        Inhale(all(view, resource = false)(
+          InlinePattern[Post](value(view.loc)) ===
+            Old[Post](value(host.loc, ReadForStream(call)), Some(before.ref))(
+              PanicBlame("The label is reached.")
+            )
+        )),
+      )
+    )
+  }
+
   /** Moves the part of a need that the stream does not have from the host to
     * the stream. `host` and `view` are the same need, for the pointers of the
     * host and for the views of the stream.
@@ -499,17 +584,7 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         )),
       ))),
     ))
-    // Some of the moves inhale before they exhale, so more than write must be
-    // excluded first (for constants, the contract would not be satisfiable)
-    val atMostWrite =
-      if (view.amount.exists { case Local(_) => true })
-        Seq(
-          Assert[Post](
-            all(view, resource = false)(view.amount <= WritePerm[Post]())
-          )(GivesTooMuch(call))
-        )
-      else
-        Nil
+    val atMostWrite = checkAtMostWrite(view, call)
     if (sources.nonEmpty)
       return Block(atMostWrite :+ giveFromSources(host, view, sources, call))
     val bindings = view.bindings.toSet
@@ -698,6 +773,10 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
       stream: Expr[Pre],
       sources: Seq[Expr[Pre]],
       inv: ProcedureInvocation[Pre],
+      // The parameters for which all permission comes from the host
+      fromHost: Set[Variable[Pre]],
+      // What the program says about that
+      said: Map[Variable[Pre], StreamTakeFrom[Pre]],
   )(implicit o: Origin): Expr[Post] = {
     val proc = inv.ref.decl
     if (inv.outArgs.nonEmpty || inv.typeArgs.nonEmpty)
@@ -785,14 +864,28 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     val sizes = requires.flatMap(conjuncts).filter(isSize)
     val allNeeds = requires.filter(_.t == TResource[Post]())
       .flatMap(needs(inv, _)).map(withSizes(_, sizes))
-    val gives = allNeeds.map(n =>
-      give(
-        substitute(n, toHost),
-        substitute(n, toView),
-        toSources.map(substitute(n, _)),
-        call,
-      )
-    )
+    val params = copy.args.zip(proc.args).toMap
+    val gives = allNeeds.map { n =>
+      val host = substitute(n, toHost)
+      val view = substitute(n, toView)
+      val from = toSources.map(substitute(n, _))
+      val param = baseParam(n.loc).flatMap(params.get)
+      param.flatMap(said.get) match {
+        case Some(StreamTakeFrom(_, StreamFromHost())) =>
+          giveAll(host, view, call)
+        case Some(StreamTakeFrom(_, StreamFromStream())) => Block[Post](Nil)
+        case Some(a @ StreamTakeFrom(_, StreamFromEvent())) =>
+          from match {
+            case Seq() => throw StreamOwnership.StreamWithoutEvent(a)
+            case Seq(event) => giveAll(event, view, call)
+            // It is not known which of the events
+            case _ => give(host, view, from, call)
+          }
+        case None if param.exists(fromHost.contains) =>
+          giveAll(host, view, call)
+        case None => give(host, view, from, call)
+      }
+    }
     // Without needs whose location depends on memory: the work may change that
     val reads = allNeeds
       .filter(n => n.amount != WritePerm[Post]() && !dependsOnMemory(n))
