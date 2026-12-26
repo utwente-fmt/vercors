@@ -374,21 +374,40 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
   private def refresh(e: Expr[Post]): Expr[Post] =
     Substitute[Post](Map.empty[Expr[Post], Expr[Post]]).dispatch(e)
 
-  private def atZero(
+  /** The smallest value of a binding according to the guards (e.g. 32 when
+    * these have 32 <= i), or 0 when that is not clear.
+    */
+  private def smallest(need: Need, binding: Variable[Post])(
+      implicit o: Origin
+  ): Expr[Post] = {
+    def isBinding(e: Expr[Post]): Boolean =
+      e match {
+        case Local(Ref(v)) => v == binding
+        case _ => false
+      }
+    def isConstant(e: Expr[Post]): Boolean =
+      !e.exists { case Local(Ref(v)) => need.bindings.contains(v) }
+    need.guards.flatMap(conjuncts).collectFirst {
+      case LessEq(low, v) if isBinding(v) && isConstant(low) => low
+      case GreaterEq(v, low) if isBinding(v) && isConstant(low) => low
+    }.getOrElse(const[Post](0))
+  }
+
+  private def atFirst(
       need: Need
   )(e: Expr[Post])(implicit o: Origin): Expr[Post] =
     Substitute[Post](
-      need.bindings
-        .map(b => (b.get: Expr[Post]) -> (const[Post](0): Expr[Post])).toMap
+      need.bindings.map(b => (b.get: Expr[Post]) -> smallest(need, b)).toMap
     ).dispatch(e)
 
-  /** The body for one value of the bindings, 0 (when that is in range): the
-    * backend needs a witness to see that a quantified condition is false.
+  /** The body for the smallest values of the bindings (when these are in
+    * range): the backend needs a witness to see that a quantified condition is
+    * false.
     */
   private def witness(
       need: Need
   )(body: Expr[Post])(implicit o: Origin): Expr[Post] =
-    atZero(need)(
+    atFirst(need)(
       if (need.guards.isEmpty)
         body
       else
@@ -434,8 +453,8 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     val setHave = assignLocal[Post](
       have.get,
       Select[Post](
-        atZero(view)(foldAnd(view.guards)),
-        atZero(view)(held(view.loc)),
+        atFirst(view)(foldAnd(view.guards)),
+        atFirst(view)(held(view.loc)),
         NoPerm[Post](),
       ),
     )
@@ -539,7 +558,7 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
     def viewValue = InlinePattern[Post](value(view.loc))
     def hostValue = value(host.loc, ReadForStream(call))
     def first(n: Need): Expr[Post] =
-      Select[Post](atZero(n)(foldAnd(n.guards)), atZero(n)(held(n.loc)), none)
+      Select[Post](atFirst(n)(foldAnd(n.guards)), atFirst(n)(held(n.loc)), none)
     def rational(name: String) =
       new Variable[Post](TRational())(o.where(name = name))
 
