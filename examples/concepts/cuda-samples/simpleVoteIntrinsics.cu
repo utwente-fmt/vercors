@@ -289,7 +289,7 @@ int checkResultsVoteAnyKernel3(bool *hinfo, int size)
 //@ requires Perm(sSDKsample, 1\2);
 int main(int argc, char **argv)
 {
-    unsigned int *h_input, *h_result;
+    /*@unique<4>*/ unsigned int *h_input, *h_result;
     /*@unique<1>*/ unsigned int *d_input;
     /*@unique<2>*/ unsigned int *d_result;
 
@@ -313,8 +313,8 @@ int main(int argc, char **argv)
            deviceProp.major,
            deviceProp.minor);
 
-    h_input  = (unsigned int *)malloc(VOTE_DATA_GROUP * warp_size * sizeof(unsigned int));
-    h_result = (unsigned int *)malloc(VOTE_DATA_GROUP * warp_size * sizeof(unsigned int));
+    h_input  = (/*@unique<4>*/ unsigned int *)malloc(VOTE_DATA_GROUP * warp_size * sizeof(unsigned int));
+    h_result = (/*@unique<4>*/ unsigned int *)malloc(VOTE_DATA_GROUP * warp_size * sizeof(unsigned int));
     // Changed: the sample does not check that malloc succeeded
     if (h_input == NULL || h_result == NULL) {
         return EXIT_FAILURE;

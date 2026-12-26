@@ -1836,6 +1836,9 @@ int main() {
   const char* s = "hi";
   printf("%d %5.2f %s %% %x\n", x, f, s, x);
   fprintf(stderr, "%u\n", x);
+  /*@unique<1>*/ float g[2];
+  g[1] = 2.5;
+  printf("%f\n", g[1]);
   return 0;
 }
 """

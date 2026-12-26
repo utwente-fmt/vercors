@@ -41,7 +41,7 @@ void check(cudaError_t status) {
   context (\forall* int j; 0 <= j && j < 128; Perm({:result[j]:}, write));
   ensures (\forall int j; 0 <= j && j < 128; {:result[j]:} == CHUNKS());
 @*/
-void sum_chunks(int *input, int *result) {
+void sum_chunks(/*@unique<3>*/ int *input, /*@unique<4>*/ int *result) {
   /*@unique<1>*/ int *total;
   /*@unique<2>*/ int *current;
   /*@unique<2>*/ int *next;
@@ -100,8 +100,8 @@ void sum_chunks(int *input, int *result) {
 }
 
 int main() {
-  int *input;
-  int *result;
+  /*@unique<3>*/ int *input;
+  /*@unique<4>*/ int *result;
   check(cudaMallocHost(&input, 8 * 128 * sizeof(int)));
   check(cudaMallocHost(&result, 128 * sizeof(int)));
   /*@

@@ -5447,12 +5447,16 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         s"This format has ${convs.size} conversions, but there are only ${args.size} arguments after it.",
       )
     convs.zip(args).foreach { case (c, arg) =>
-      val t = CPP.unwrappedType(arg.t)
+      val t =
+        CPP.unwrappedType(arg.t) match {
+          // The value of an element of a unique pointer
+          case TUnique(inner, _) => CPP.unwrappedType(inner)
+          case other => other
+        }
       val isInt =
         t match {
           case _: TCInt[Pre] | _: TInt[Pre] | _: TChar[Pre] | _: TBool[Pre] =>
             true
-          case TUnique(_: TCInt[Pre], _) => true
           case _ => false
         }
       val isFloat =

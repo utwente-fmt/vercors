@@ -103,7 +103,7 @@ void initArray(float* A, int length)
   context (\forall* int i; 0 <= i && i < length; Perm({:A[i]:}, 1\2) ** Perm({:2:B[i]:}, 1\2));
   context (\forall* int i; 0 <= i && i < length; Perm({:3:C[i]:}, write));
 @*/
-void serialVecAdd(float* A, float* B, float* C,  int length)
+void serialVecAdd(/*@unique<4>*/ float* A, /*@unique<5>*/ float* B, /*@unique<7>*/ float* C,  int length)
 {
     /*@
       loop_invariant 0 <= i && i <= length;
@@ -124,7 +124,7 @@ void serialVecAdd(float* A, float* B, float* C,  int length)
   context B != NULL && \pointer_length(B) == length;
   context (\forall* int i; 0 <= i && i < length; Perm({:A[i]:}, 1\2) ** Perm({:2:B[i]:}, 1\2));
 @*/
-bool vectorApproximatelyEqual(float* A, float* B, int length, float epsilon=0.00001)
+bool vectorApproximatelyEqual(/*@unique<6>*/ float* A, /*@unique<7>*/ float* B, int length, float epsilon=0.00001)
 {
     /*@
       loop_invariant 0 <= i && i <= length;
@@ -158,10 +158,10 @@ int main(int argc, char** argv)
         //@ assume vectorLength == 1024;
     }
     // Changed: host arrays and device arrays instead of unified memory
-    float* A = (float*)malloc(vectorLength*sizeof(float));
-    float* B = (float*)malloc(vectorLength*sizeof(float));
-    float* C = (float*)malloc(vectorLength*sizeof(float));
-    float* comparisonResult = (float*)malloc(vectorLength*sizeof(float));
+    /*@unique<4>*/ float* A = (/*@unique<4>*/ float*)malloc(vectorLength*sizeof(float));
+    /*@unique<5>*/ float* B = (/*@unique<5>*/ float*)malloc(vectorLength*sizeof(float));
+    /*@unique<6>*/ float* C = (/*@unique<6>*/ float*)malloc(vectorLength*sizeof(float));
+    /*@unique<7>*/ float* comparisonResult = (/*@unique<7>*/ float*)malloc(vectorLength*sizeof(float));
     if (A == NULL || B == NULL || C == NULL || comparisonResult == NULL)
     {
         return 1;

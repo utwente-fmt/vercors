@@ -252,7 +252,7 @@ int main(int argc, char **argv)
            NUM_THREADS, numBlocks, ARRAY_SIZE);
 
     // declare and allocate host memory
-    int       h_array[ARRAY_SIZE];
+    /*@unique<2>*/ int       h_array[ARRAY_SIZE];
     const int ARRAY_BYTES = ARRAY_SIZE * sizeof(int);
 
     // declare and allocate GPU memory (zeroed with cudaMemset before each run)

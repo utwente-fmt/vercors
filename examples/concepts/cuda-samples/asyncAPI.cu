@@ -79,7 +79,7 @@ __global__ void increment_kernel(/*@unique<1>*/ int *g_data, int inc_value)
   context n >= 0 && data != NULL && \pointer_length(data) >= n;
   context (\forall* int i; 0 <= i && i < n; Perm(data[i], 1\2));
 @*/
-bool correct_output(int *data, const int n, const int x)
+bool correct_output(/*@unique<2>*/ int *data, const int n, const int x)
 {
     /*@
       loop_invariant 0 <= i && i <= n;
@@ -119,7 +119,7 @@ int main(int argc, char *argv[])
     int value  = 26;
 
     // allocate host memory
-    int *a = 0;
+    /*@unique<2>*/ int *a = 0;
     checkCudaErrors(cudaMallocHost((void **)&a, nbytes));
     memset(a, 0, nbytes);
 

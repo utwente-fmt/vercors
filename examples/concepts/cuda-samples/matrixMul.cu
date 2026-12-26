@@ -235,11 +235,11 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
     // Allocate host memory for matrices A and B
     unsigned int size_A     = dimsA.x * dimsA.y;
     unsigned int mem_size_A = sizeof(float) * size_A;
-    float       *h_A;
+    /*@unique<4>*/ float       *h_A;
     checkCudaErrors(cudaMallocHost(&h_A, mem_size_A, 0));
     unsigned int size_B     = dimsB.x * dimsB.y;
     unsigned int mem_size_B = sizeof(float) * size_B;
-    float       *h_B;
+    /*@unique<5>*/ float       *h_B;
     checkCudaErrors(cudaMallocHost(&h_B, mem_size_B, 0));
     cudaStream_t stream;
 
@@ -256,7 +256,7 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
     // Allocate host matrix C
     dim3         dimsC(dimsB.x, dimsA.y, 1);
     unsigned int mem_size_C = dimsC.x * dimsC.y * sizeof(float);
-    float       *h_C;
+    /*@unique<6>*/ float       *h_C;
     checkCudaErrors(cudaMallocHost(&h_C, mem_size_C, 0));
 
     if (h_C == NULL) {
