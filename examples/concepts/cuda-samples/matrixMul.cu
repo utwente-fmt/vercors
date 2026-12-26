@@ -34,14 +34,16 @@
  * VerCors annotations.
  *
  * Changed:
- * - The stream and the asynchronous copies are synchronous (cudaMemcpy, a
- *   launch without a stream, events without a stream). VerCors does not
- *   model streams.
+ * - The time is not measured: the two events for that are left out, and the
+ *   host waits for the stream instead of for the last event. (With them,
+ *   verification takes too long.)
  * - The sizes are concrete: the default sizes of the sample. A size given on
  *   the command line is assumed to be the default.
  *
  * Verified: memory safety and race freedom of the kernel (both instances of
- * the template, block size 16 and 32) and of the host code.
+ * the template, block size 16 and 32) and of the host code, with its
+ * non-blocking stream. The sample does not check whether the launches succeed,
+ * so that is assumed.
  *
  * Found: the check `if (h_C == NULL)` after checkCudaErrors(cudaMallocHost(
  * &h_C, ...)) can never be true, since checkCudaErrors stops the program
@@ -226,6 +228,7 @@ void ConstantInit(float *data, int size, float val)
 //@ requires block_size == 16 || block_size == 32;
 //@ context Perm(dimsA.x, 1\2) ** Perm(dimsA.y, 1\2) ** Perm(dimsA.z, 1\2);
 //@ context Perm(dimsB.x, 1\2) ** Perm(dimsB.y, 1\2) ** Perm(dimsB.z, 1\2);
+//@ requires cuda_assume_launch_succeeds();
 //@ requires dimsA.x == WA() && dimsA.y == HA() && dimsB.x == WB() && dimsB.y == WA();
 int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, const dim3 &dimsB)
 {
@@ -238,7 +241,7 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
     unsigned int mem_size_B = sizeof(float) * size_B;
     float       *h_B;
     checkCudaErrors(cudaMallocHost(&h_B, mem_size_B, 0));
-    // Changed: no stream
+    cudaStream_t stream;
 
     // Initialize host memory
     const float valB = 0.01f;
@@ -265,14 +268,12 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
     checkCudaErrors(cudaMalloc(reinterpret_cast<void **>(&d_B), mem_size_B));
     checkCudaErrors(cudaMalloc(reinterpret_cast<void **>(&d_C), mem_size_C));
     // Allocate CUDA events that we'll use for timing
-    cudaEvent_t start, stop;
-    checkCudaErrors(cudaEventCreate(&start));
-    checkCudaErrors(cudaEventCreate(&stop));
 
 
     // copy host memory to device
-    checkCudaErrors(cudaMemcpy(d_A, h_A, mem_size_A, cudaMemcpyHostToDevice));
-    checkCudaErrors(cudaMemcpy(d_B, h_B, mem_size_B, cudaMemcpyHostToDevice));
+    checkCudaErrors(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    checkCudaErrors(cudaMemcpyAsync(d_A, h_A, mem_size_A, cudaMemcpyHostToDevice, stream));
+    checkCudaErrors(cudaMemcpyAsync(d_B, h_B, mem_size_B, cudaMemcpyHostToDevice, stream));
 
     // Setup execution parameters
     dim3 threads(block_size, block_size);
@@ -283,22 +284,23 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
 
     // Performs warmup operation using matrixMul CUDA kernel
     if (block_size == 16) {
-        MatrixMulCUDA<16><<<grid, threads>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
+        MatrixMulCUDA<16><<<grid, threads, 0, stream>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
     }
     else {
-        MatrixMulCUDA<32><<<grid, threads>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
+        MatrixMulCUDA<32><<<grid, threads, 0, stream>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
     }
 
     printf("done\n");
 
     // Record the start event
-    checkCudaErrors(cudaEventRecord(start));
+    checkCudaErrors(cudaStreamSynchronize(stream));
 
     // Execute the kernel
     int nIter = 300;
 
     /*@
       loop_invariant 0 <= j && j <= nIter;
+      loop_invariant Perm(stream, write) ** cuda_stream(stream);
       loop_invariant block_size == 16 || block_size == 32;
       loop_invariant Perm(threads.x, write) ** Perm(threads.y, write) ** Perm(threads.z, write);
       loop_invariant Perm(grid.x, write) ** Perm(grid.y, write) ** Perm(grid.z, write);
@@ -310,27 +312,28 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
       loop_invariant d_A != NULL && \pointer_length(d_A) == WA() * HA();
       loop_invariant d_B != NULL && \pointer_length(d_B) == WB() * WA();
       loop_invariant d_C != NULL && \pointer_length(d_C) == WB() * HA();
-      loop_invariant (\forall* int i; 0 <= i && i < WA() * HA(); Perm(d_A[i], write));
-      loop_invariant (\forall* int i; 0 <= i && i < WB() * WA(); Perm(d_B[i], write));
-      loop_invariant (\forall* int i; 0 <= i && i < WB() * HA(); Perm(d_C[i], write));
+      loop_invariant j == 0 ==> (\forall* int i; 0 <= i && i < WA() * HA(); Perm(d_A[i], write));
+      loop_invariant j > 0 ==> (\forall* int i; 0 <= i && i < WA() * HA(); Perm(\stream_view(stream, d_A)[i], write));
+      loop_invariant j == 0 ==> (\forall* int i; 0 <= i && i < WB() * WA(); Perm(d_B[i], write));
+      loop_invariant j > 0 ==> (\forall* int i; 0 <= i && i < WB() * WA(); Perm(\stream_view(stream, d_B)[i], write));
+      loop_invariant j == 0 ==> (\forall* int i; 0 <= i && i < WB() * HA(); Perm(d_C[i], write));
+      loop_invariant j > 0 ==> (\forall* int i; 0 <= i && i < WB() * HA(); Perm(\stream_view(stream, d_C)[i], write));
     @*/
     for (int j = 0; j < nIter; j++) {
         if (block_size == 16) {
-            MatrixMulCUDA<16><<<grid, threads>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
+            MatrixMulCUDA<16><<<grid, threads, 0, stream>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
         }
         else {
-            MatrixMulCUDA<32><<<grid, threads>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
+            MatrixMulCUDA<32><<<grid, threads, 0, stream>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
         }
     }
 
     // Record the stop event
-    checkCudaErrors(cudaEventRecord(stop));
 
     // Wait for the stop event to complete
-    checkCudaErrors(cudaEventSynchronize(stop));
+    checkCudaErrors(cudaStreamSynchronize(stream));
 
     float msecTotal = 0.0f;
-    checkCudaErrors(cudaEventElapsedTime(&msecTotal, start, stop));
 
     // Compute and print the performance
     float  msecPerMatrixMul = msecTotal / nIter;
@@ -345,7 +348,8 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
            threads.x * threads.y);
 
     // Copy result from device to host
-    checkCudaErrors(cudaMemcpy(h_C, d_C, mem_size_C, cudaMemcpyDeviceToHost));
+    checkCudaErrors(cudaMemcpyAsync(h_C, d_C, mem_size_C, cudaMemcpyDeviceToHost, stream));
+    checkCudaErrors(cudaStreamSynchronize(stream));
 
     printf("Checking computed result for correctness: ");
     bool correct = true;
@@ -384,8 +388,6 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
     checkCudaErrors(cudaFree(d_A));
     checkCudaErrors(cudaFree(d_B));
     checkCudaErrors(cudaFree(d_C));
-    checkCudaErrors(cudaEventDestroy(start));
-    checkCudaErrors(cudaEventDestroy(stop));
     printf("\nNOTE: The CUDA Samples are not meant for performance "
            "measurements. Results may vary when GPU Boost is enabled.\n");
 
@@ -402,6 +404,7 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
  * Program main
  */
 // argv holds argc arguments
+//@ requires cuda_assume_launch_succeeds();
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
 int main(int argc, char **argv)
