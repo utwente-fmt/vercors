@@ -344,7 +344,8 @@ int main() {
 """)
 
   // The permissions are divided when the streams need them
-  vercors should verify using silicon in "Two streams that wait for one event and read the same memory" cuda program("""  cudaEvent_t e;
+  // (with its default time limit, the backend explores impossible branches)
+  vercors should verify using silicon flag "--backend-option=--checkTimeout=100" in "Two streams that wait for one event and read the same memory" cuda program("""  cudaEvent_t e;
   check(cudaEventCreate(&e));
   cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
   cudaEventRecord(e, s);

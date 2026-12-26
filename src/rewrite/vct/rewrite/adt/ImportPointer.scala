@@ -477,7 +477,7 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
           target: Expr[Post] => Expr[Post],
           triggerOnField: Boolean,
           // Instead of the permission that the source holds, when that is
-          // the same (and not none) for all values
+          // the same for all values
           uniform: Option[Expr[Post]] = None,
       ): Seq[Statement[Post]] = {
         val viewField = field(element, Some(unique))
@@ -511,10 +511,7 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
             Inhale(Forall[Post](
               Seq(i2),
               trigger(i2.get),
-              (if (uniform.isDefined)
-                 range(i2.get)
-               else
-                 range(i2.get) && (held(i2.get) > NoPerm[Post]())) ==>
+              (range(i2.get) && (held(i2.get) > NoPerm[Post]())) ==>
                 (SilverDeref(place(i2.get), f)(panic) ===
                   SilverDeref(source(i2.get), viewField)(panic)),
             )),
@@ -605,10 +602,8 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
                       Seq(Seq(source(i.get))),
                       range(i.get) ==> (held(i.get) === have.get),
                     ),
-                    Branch[Post](Seq((
-                      have.get > NoPerm[Post](),
-                      Block(movesOf(Some(have.get))),
-                    ))),
+                    // (also when nothing moves: another branch is more work)
+                    Block(movesOf(Some(have.get))),
                   ),
                   (tt[Post], Block(movesOf(None))),
                 )),
