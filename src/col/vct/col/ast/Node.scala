@@ -3284,7 +3284,8 @@ final case class StreamView[G](stream: Expr[G], pointer: Expr[G])(
 /** Gives the invocation `inv` of a procedure to a GPU stream, which executes it
   * after all earlier work of the stream, asynchronously from the host. The work
   * may also use the permissions in the views `sources`: those of events that
-  * the stream recorded before.
+  * the stream recorded before or waits for, and those of blocking streams when
+  * this is the default stream.
   */
 final case class StreamInvocation[G](
     stream: Expr[G],

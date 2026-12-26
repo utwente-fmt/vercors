@@ -4278,7 +4278,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           )
         case None if cudaUsesStreams =>
           // The copy is work of the default stream, that the host waits for
-          Block(Seq(cudaSynchronize(inv, None), Eval(copy)))
+          Block(
+            (cudaSynchronize(inv, None) +:
+              (if (isKind(kind, 2))
+                 waitForBlockingStreams(inv, srcP, n)
+               else
+                 Nil)) :+ Eval(copy)
+          )
         case _ => cudaOnStream(inv, stream, copy, inv.blame)
       }
     cudaMayFail(
@@ -4441,17 +4447,109 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     */
   private def cudaRecordedViews(inv: Node[Pre], stream: Expr[Post])(
       implicit o: Origin
-  ): Seq[Expr[Post]] =
-    cudaVisibleEvents(
-      inv,
-      e => eventMayHold(inv, e) && mayRecord(streamOf(inv), e),
-    ).map(recordedBy(inv, _, stream)) ++
+  ): Seq[Expr[Post]] = cudaRecordedViews(inv, stream, streamOf(inv))
+
+  private def cudaRecordedViews(
+      inv: Node[Pre],
+      stream: Expr[Post],
+      key: StreamKey,
+  )(implicit o: Origin): Seq[Expr[Post]] =
+    cudaVisibleEvents(inv, e => eventMayHold(inv, e) && mayRecord(key, e))
+      .map(recordedBy(inv, _, stream)) ++
       cudaWaitVars.topOption.toSeq.flatten.collect {
         case (wait @ CPPInvocation(_, Seq(s, event, _*), _, _), waiting, record)
             if isBefore(wait, inv) && eventMayHold(wait, event) &&
-              streamKey(Some(s)).mayBe(streamOf(inv)) =>
+              streamKey(Some(s)).mayBe(key) =>
           Select[Post](waiting.get === stream, record.get, noStream)
       }
+
+  /** New work of the default stream waits for all earlier work of the blocking
+    * streams: the views of those streams, of what they recorded and of what
+    * they wait for. The work must not be empty, since that does not wait. This
+    * is only used for memory of the device: a small copy may read memory of the
+    * host before the earlier work is done.
+    *
+    * Decision: only when all streams are blocking, as it is not known for one
+    * stream.
+    */
+  private def blockingStreamViews(
+      inv: Node[Pre]
+  )(implicit o: Origin): Seq[(StreamKey, Expr[Post])] =
+    if (cudaNonBlockingStreams || cudaManagedMemory)
+      Nil
+    else
+      cudaVisibleStreams(inv).collect {
+        case (key, s) if key != DefaultStream && workMayBePending(inv, key) =>
+          (s +: cudaRecordedViews(inv, s, key)).map((key, _))
+      }.flatten
+
+  /** The host waits for a copy of n elements from source on the default stream.
+    * So it also waits for the work of the blocking streams before that, and
+    * gets back their memory of the device.
+    */
+  private def waitForBlockingStreams(
+      inv: Node[Pre],
+      source: Expr[Pre],
+      n: Expr[Post],
+  )(implicit o: Origin): Seq[Statement[Post]] = {
+    val (isDevice, assignments) = deviceAnalysis(currentHostFunction.top)
+    def device(l: CPPLocal[Pre]): Boolean =
+      isDevice(l) && assignments.forall { case (target, value) =>
+        !l.ref.contains(target) || isDevice(value) || isNull(value)
+      }
+    val known =
+      source match {
+        case l: CPPLocal[Pre] => device(l)
+        case _ => false
+      }
+    blockingStreamViews(inv).map { case (key, view) =>
+      StreamSynchronize[Post](
+        Select[Post](n > c_const[Post](0), view, noStream),
+        giveBack = true,
+        Option.when(!known)(rw.dispatch(source)).toSeq ++
+          streamPointers(inv, key, device)._1,
+        more = false,
+      )
+    }
+  }
+
+  private def isNull(e: Expr[Pre]): Boolean =
+    stripCasts(e) match {
+      case Null() => true
+      case CIntegerValue(v, _) => v == 0
+      case _ => false
+    }
+
+  /** Whether a stream may have work at inv that the host did not wait for. */
+  private def workMayBePending(inv: Node[Pre], key: StreamKey): Boolean = {
+    def isWork(n: Node[Pre]): Boolean =
+      n match {
+        case CPPInvocation(CPPLocal("cudaMemcpy" | "cudaMemset", _), _, _, _) =>
+          false
+        case _ => isStreamWork(n) && streamOf(n).mayBe(key)
+      }
+    def isWait(n: Node[Pre]): Boolean =
+      n match {
+        case CPPInvocation(CPPLocal("cudaDeviceSynchronize", _), _, _, _) =>
+          true
+        case CPPInvocation(CPPLocal("cudaStreamSynchronize", _), _, _, _) =>
+          key != AnyStream && streamOf(n) == key
+        case _ => false
+      }
+    mentionsStreams(currentHostFunction.top.contract) ||
+    mayExecute(inv, after = false, alwaysWaits(isWait)) {
+      case n if isWork(n) => true
+    }
+  }
+
+  /** Whether n always executes a call that waits, and gives no work itself. */
+  private def alwaysWaits(isWait: Node[Pre] => Boolean)(n: Node[Pre]): Boolean =
+    n.exists { case n if isWait(n) => true } && !n.exists {
+      case _: Branch[Pre] | _: Loop[Pre] | _: Switch[Pre] | _: Select[Pre] |
+          _: And[Pre] | _: Or[Pre] | _: AmbiguousOr[Pre] =>
+        true
+      case n if isStreamWork(n) => true
+    }
 
   private def mentionsStreams(contract: ApplicableContract[Pre]): Boolean =
     contract.exists {
@@ -4535,17 +4633,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     * be moved, which the backend would otherwise have to find out.
     */
   private def workMayPrecede(inv: Node[Pre]): Boolean = {
-    // A statement that always synchronises with the device
-    def synchronises(n: Node[Pre]): Boolean =
-      n.exists {
+    val synchronises =
+      alwaysWaits {
         case CPPInvocation(CPPLocal("cudaDeviceSynchronize", _), _, _, _) =>
           true
-      } && !n.exists {
-        case _: Branch[Pre] | _: Loop[Pre] | _: Switch[Pre] | _: Select[Pre] |
-            _: And[Pre] | _: Or[Pre] | _: AmbiguousOr[Pre] =>
-          true
-        case n if isStreamWork(n) => true
-      }
+        case _ => false
+      } _
     mentionsStreams(currentHostFunction.top.contract) ||
     mayExecute(inv, after = false, synchronises) {
       case n if isStreamWork(n) => true
@@ -4708,9 +4801,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     * what can be verified: a synchronisation without a pointer that is needed
     * does not give back its permissions.)
     */
-  private def streamPointers(inv: Node[Pre], key: StreamKey)(
-      implicit o: Origin
-  ): (Seq[Expr[Post]], Boolean) = {
+  private def streamPointers(
+      inv: Node[Pre],
+      key: StreamKey,
+      only: CPPLocal[Pre] => Boolean = _ => true,
+  )(implicit o: Origin): (Seq[Expr[Post]], Boolean) = {
     val func = currentHostFunction.top
     def isPointer(e: Expr[Pre]): Boolean =
       CPP.unwrappedType(e.t) match {
@@ -4821,7 +4916,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       cudaVisible(inv, Null[Post]()) {
         case l: CPPLocal[Pre] if l.ref.exists(refs.contains) => Seq(l)
       }
-    (visible.map(_._2), elsewhere)
+    (visible.collect { case (l, p) if only(l) => p }, elsewhere)
   }
 
   /** The host waits for a stream: also for the events that it recorded. */
@@ -6210,7 +6305,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           (rw.dispatch(e), rw.succ(v))
         },
         stream = stream,
-        streamSources = stream.toSeq.flatMap(cudaRecordedViews(launch, _)),
+        streamSources =
+          stream.toSeq.flatMap(cudaRecordedViews(launch, _)) ++
+            (if (stream.isDefined && streamKey(launch.stream) == DefaultStream)
+               blockingStreamViews(launch).map(_._2)
+             else
+               Nil),
       )(launch.blame)
     // Decision: a launch may fail (no device, too many resources, ...); then
     // the kernel does not run, and the error is left behind for

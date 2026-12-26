@@ -230,9 +230,10 @@ cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);
 // A stream is a cuda_stream(s) from its creation until cudaStreamDestroy. The
 // default stream is 0, and always exists. In a program that uses streams, the
 // default stream is asynchronous too; in other programs a launch is taken to be
-// synchronous. Decision: streams are independent, also of the default stream.
-// (In CUDA, the default stream synchronises with most other streams; VerCors
-// does not use that, so a program that relies on it does not verify.)
+// synchronous. When all streams of the program are blocking, a launch without a
+// stream and a cudaMemcpy to the host wait for the earlier work of the other
+// streams on memory of the device, as in CUDA. Otherwise, streams are
+// independent, also of the default stream.
 //
 // The host continues after a launch, and already uses the postcondition of the
 // kernel. A kernel that is launched must therefore terminate: a loop in it needs

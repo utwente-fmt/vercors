@@ -189,7 +189,7 @@ case class StreamOwnership[G](proc: Procedure[G]) {
             params.collect {
               case (v, m)
                   if !mayHold(s.now, to, m) &&
-                    (e.sources.isEmpty || !mayHold(s.now, Records, m)) =>
+                    !e.sources.exists(r => mayHold(s.now, source(r), m)) =>
                 v
             }.toSet
           // (It is visited more than once in a finally)
@@ -201,6 +201,15 @@ case class StreamOwnership[G](proc: Procedure[G]) {
       case _ => before.map(_ => State(anything, Map.empty))
     }
   }
+
+  /** Where work may take from: a record, or a stream that the default stream
+    * waits for.
+    */
+  private def source(e: Expr[G]): Place =
+    place(e) match {
+      case s: LocalStream => s
+      case _ => Records
+    }
 
   private def isRecord(e: Expr[G]): Boolean =
     place(e) match {

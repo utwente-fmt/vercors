@@ -358,6 +358,64 @@ int main() {
   //@ assert b[7] == 8 && g[7] == 7;
 """)
 
+  // Work of the default stream waits for earlier work of blocking streams
+  vercors should verify using silicon in "A synchronous copy after work of a blocking stream" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpy(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost);
+  //@ assert g[7] == 8;
+""")
+
+  // The host then also has the other memory of the device again
+  vercors should verify using silicon in "Freeing memory after a synchronous copy" cuda program("""  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpy(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost);
+  cudaFree(a);
+  cudaFree(b);
+""")
+
+  vercors should verify using silicon in "A launch on the default stream after work of a blocking stream" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32>>>(a, b);
+  cudaMemcpy(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost);
+  //@ assert g[7] == 8;
+""")
+
+  vercors should verify using silicon in "A synchronous copy after an event of a blocking stream" cuda program("""  cudaEvent_t e;
+  check(cudaEventCreate(&e));
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaEventRecord(e, s);
+  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  cudaMemcpy(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost);
+""")
+
+  // The copy only waits: the host does not get the other memory of the stream
+  vercors should fail withCode "assignFieldFailed" using silicon in "Writing the source of a copy after a synchronous copy" cuda program("""  cudaMemcpyAsync(a, h, 128 * sizeof(int), cudaMemcpyHostToDevice, s);
+  inc<<<4, 32, 0, s>>>(a, b);
+  cudaMemcpy(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost);
+  h[0] = 1;
+""")
+
+  // Synchronising with the default stream does not wait for other streams
+  vercors should fail withCode "preFailed:perm" using silicon in "Synchronising with the default stream after work of a blocking stream" cuda program("""  inc<<<4, 32, 0, s>>>(a, b);
+  cudaStreamSynchronize(0);
+  bump<<<4, 32, 0, t>>>(a);
+""")
+
+  // An empty copy does not wait
+  vercors should fail withCode "preFailed:perm" using silicon in "An empty copy after work of a blocking stream" cuda program("""  bump<<<4, 32, 0, s>>>(a);
+  cudaMemcpy(g, a, 0 * sizeof(int), cudaMemcpyDeviceToHost);
+  bump<<<4, 32, 0, t>>>(a);
+""")
+
+  // A small copy may read memory of the host too early, see the test above
+  vercors should fail withCode "preFailed:perm" using silicon in "A copy on the default stream of memory of the host that a blocking stream writes" cuda program("""  cudaMemcpyAsync(h, a, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  cudaMemcpyAsync(b, h, 128 * sizeof(int), cudaMemcpyHostToDevice);
+""")
+
+  vercors should fail withCode "preFailed:perm" using silicon in "A synchronous copy after work of a non-blocking stream" cuda program("""  cudaStream_t n;
+  check(cudaStreamCreateWithFlags(&n, cudaStreamNonBlocking));
+  inc<<<4, 32, 0, n>>>(a, b);
+  cudaMemcpy(g, b, 128 * sizeof(int), cudaMemcpyDeviceToHost);
+""")
+
   // Annotations that say where the permissions of the next work come from
   vercors should verify using silicon in "Annotations that say where permissions come from" cuda program("""  cudaEvent_t e;
   check(cudaEventCreate(&e));
