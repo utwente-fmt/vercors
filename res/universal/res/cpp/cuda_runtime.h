@@ -50,12 +50,135 @@ void __threadfence();
 
 #define cudaError_t int
 #define cudaSuccess 0
-// Some error codes, with their values in CUDA. VerCors does not model which
+// The error codes, with their values in CUDA 12.4. VerCors does not model which
 // error occurs: a failing call returns an unknown non-zero status.
 #define cudaErrorInvalidValue 1
 #define cudaErrorMemoryAllocation 2
+#define cudaErrorInitializationError 3
+#define cudaErrorCudartUnloading 4
+#define cudaErrorProfilerDisabled 5
+#define cudaErrorProfilerNotInitialized 6
+#define cudaErrorProfilerAlreadyStarted 7
+#define cudaErrorProfilerAlreadyStopped 8
+#define cudaErrorInvalidConfiguration 9
+#define cudaErrorInvalidPitchValue 12
+#define cudaErrorInvalidSymbol 13
+#define cudaErrorInvalidHostPointer 16
+#define cudaErrorInvalidDevicePointer 17
+#define cudaErrorInvalidTexture 18
+#define cudaErrorInvalidTextureBinding 19
+#define cudaErrorInvalidChannelDescriptor 20
+#define cudaErrorInvalidMemcpyDirection 21
+#define cudaErrorAddressOfConstant 22
+#define cudaErrorTextureFetchFailed 23
+#define cudaErrorTextureNotBound 24
+#define cudaErrorSynchronizationError 25
+#define cudaErrorInvalidFilterSetting 26
+#define cudaErrorInvalidNormSetting 27
+#define cudaErrorMixedDeviceExecution 28
+#define cudaErrorNotYetImplemented 31
+#define cudaErrorMemoryValueTooLarge 32
+#define cudaErrorStubLibrary 34
+#define cudaErrorInsufficientDriver 35
+#define cudaErrorCallRequiresNewerDriver 36
+#define cudaErrorInvalidSurface 37
+#define cudaErrorDuplicateVariableName 43
+#define cudaErrorDuplicateTextureName 44
+#define cudaErrorDuplicateSurfaceName 45
+#define cudaErrorDevicesUnavailable 46
+#define cudaErrorIncompatibleDriverContext 49
+#define cudaErrorMissingConfiguration 52
+#define cudaErrorPriorLaunchFailure 53
+#define cudaErrorLaunchMaxDepthExceeded 65
+#define cudaErrorLaunchFileScopedTex 66
+#define cudaErrorLaunchFileScopedSurf 67
+#define cudaErrorSyncDepthExceeded 68
+#define cudaErrorLaunchPendingCountExceeded 69
+#define cudaErrorInvalidDeviceFunction 98
+#define cudaErrorNoDevice 100
+#define cudaErrorInvalidDevice 101
+#define cudaErrorDeviceNotLicensed 102
+#define cudaErrorSoftwareValidityNotEstablished 103
+#define cudaErrorStartupFailure 127
+#define cudaErrorInvalidKernelImage 200
+#define cudaErrorDeviceUninitialized 201
+#define cudaErrorMapBufferObjectFailed 205
+#define cudaErrorUnmapBufferObjectFailed 206
+#define cudaErrorArrayIsMapped 207
+#define cudaErrorAlreadyMapped 208
+#define cudaErrorNoKernelImageForDevice 209
+#define cudaErrorAlreadyAcquired 210
+#define cudaErrorNotMapped 211
+#define cudaErrorNotMappedAsArray 212
+#define cudaErrorNotMappedAsPointer 213
+#define cudaErrorECCUncorrectable 214
+#define cudaErrorUnsupportedLimit 215
+#define cudaErrorDeviceAlreadyInUse 216
+#define cudaErrorPeerAccessUnsupported 217
+#define cudaErrorInvalidPtx 218
+#define cudaErrorInvalidGraphicsContext 219
+#define cudaErrorNvlinkUncorrectable 220
+#define cudaErrorJitCompilerNotFound 221
+#define cudaErrorUnsupportedPtxVersion 222
+#define cudaErrorJitCompilationDisabled 223
+#define cudaErrorUnsupportedExecAffinity 224
+#define cudaErrorUnsupportedDevSideSync 225
+#define cudaErrorInvalidSource 300
+#define cudaErrorFileNotFound 301
+#define cudaErrorSharedObjectSymbolNotFound 302
+#define cudaErrorSharedObjectInitFailed 303
+#define cudaErrorOperatingSystem 304
+#define cudaErrorInvalidResourceHandle 400
+#define cudaErrorIllegalState 401
+#define cudaErrorLossyQuery 402
+#define cudaErrorSymbolNotFound 500
 #define cudaErrorNotReady 600
+#define cudaErrorIllegalAddress 700
+#define cudaErrorLaunchOutOfResources 701
+#define cudaErrorLaunchTimeout 702
+#define cudaErrorLaunchIncompatibleTexturing 703
+#define cudaErrorPeerAccessAlreadyEnabled 704
+#define cudaErrorPeerAccessNotEnabled 705
+#define cudaErrorSetOnActiveProcess 708
+#define cudaErrorContextIsDestroyed 709
 #define cudaErrorAssert 710
+#define cudaErrorTooManyPeers 711
+#define cudaErrorHostMemoryAlreadyRegistered 712
+#define cudaErrorHostMemoryNotRegistered 713
+#define cudaErrorHardwareStackError 714
+#define cudaErrorIllegalInstruction 715
+#define cudaErrorMisalignedAddress 716
+#define cudaErrorInvalidAddressSpace 717
+#define cudaErrorInvalidPc 718
+#define cudaErrorLaunchFailure 719
+#define cudaErrorCooperativeLaunchTooLarge 720
+#define cudaErrorNotPermitted 800
+#define cudaErrorNotSupported 801
+#define cudaErrorSystemNotReady 802
+#define cudaErrorSystemDriverMismatch 803
+#define cudaErrorCompatNotSupportedOnDevice 804
+#define cudaErrorMpsConnectionFailed 805
+#define cudaErrorMpsRpcFailure 806
+#define cudaErrorMpsServerNotReady 807
+#define cudaErrorMpsMaxClientsReached 808
+#define cudaErrorMpsMaxConnectionsReached 809
+#define cudaErrorMpsClientTerminated 810
+#define cudaErrorCdpNotSupported 811
+#define cudaErrorCdpVersionMismatch 812
+#define cudaErrorStreamCaptureUnsupported 900
+#define cudaErrorStreamCaptureInvalidated 901
+#define cudaErrorStreamCaptureMerge 902
+#define cudaErrorStreamCaptureUnmatched 903
+#define cudaErrorStreamCaptureUnjoined 904
+#define cudaErrorStreamCaptureIsolation 905
+#define cudaErrorStreamCaptureImplicit 906
+#define cudaErrorCapturedEvent 907
+#define cudaErrorStreamCaptureWrongThread 908
+#define cudaErrorTimeout 909
+#define cudaErrorGraphExecUpdateFailure 910
+#define cudaErrorExternalDevice 911
+#define cudaErrorInvalidClusterSize 912
+#define cudaErrorUnknown 999
 
 #define cudaMemcpyKind int
 #define cudaMemcpyHostToHost 0
@@ -66,7 +189,9 @@ void __threadfence();
 
 // Calls of the runtime may fail, as on a real system: a call that fails
 // returns a non-zero status and has no effect, so a program must check the
-// status (e.g. with checkCudaErrors) before it relies on the effect. A program
+// status (e.g. with checkCudaErrors) before it relies on the effect. A copy or
+// memset may fail halfway: then the values of the destination are unknown.
+// A program
 // can instead state, in the contract of main, the assumptions under which it
 // is verified:
 //   //@ requires cuda_assume_alloc_succeeds() && cuda_assume_gpu_present();
@@ -157,8 +282,8 @@ cudaError_t cudaSetDeviceFlags(unsigned int flags);
 cudaError_t cudaHostGetDevicePointer(void** pDevice, void* pHost, unsigned int flags);
 
 // cudaMemcpy(dst, src, n * sizeof(T), kind) copies n elements of T (see
-// __vercors_cuda_memcpy) when it returns cudaSuccess; otherwise dst is
-// unchanged.
+// __vercors_cuda_memcpy) when it returns cudaSuccess; otherwise the
+// values of these elements of dst are unknown.
 cudaError_t cudaMemcpy(void* dst, void* src, size_t count, int kind);
 
 // A launch may fail, e.g. because the GPU cannot run that many threads: then the
@@ -375,7 +500,7 @@ cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttr attr, int dev);
 
 // cudaMemset(p, value, n * sizeof(T)) sets the bytes of n elements of T to
 // value (with value 0, every element is 0) when it returns cudaSuccess;
-// otherwise p is unchanged.
+// otherwise the values of these elements are unknown.
 cudaError_t cudaMemset(void* devPtr, int value, size_t count);
 
 // Device functions of CUDA's math library
@@ -403,9 +528,9 @@ float fabsf(float a);
   context n > 0 ==> \pointer_length(dst) >= n ** \pointer_length(src) >= n;
   context (\forall* int i; 0 <= i && i < n; Perm({:dst[i]:}, write));
   context (\forall* int i; 0 <= i && i < n; Perm({:src[i]:}, 1\2));
-  ensures (\forall int i; 0 <= i && i < n; {:dst[i]:} == src[i]);
+  ensures (\forall int i; 0 <= i && i < n && succeeds; {:dst[i]:} == src[i]);
 @*/
-void __vercors_cuda_memcpy(int* dst, int* src, int n, int kind);
+void __vercors_cuda_memcpy(int* dst, int* src, int n, int kind, bool succeeds);
 
 /*@
   requires n >= 0;
@@ -414,9 +539,9 @@ void __vercors_cuda_memcpy(int* dst, int* src, int n, int kind);
   context n > 0 ==> \pointer_length(dst) >= n ** \pointer_length(src) >= n;
   context (\forall* int i; 0 <= i && i < n; Perm({:dst[i]:}, write));
   context (\forall* int i; 0 <= i && i < n; Perm({:src[i]:}, 1\2));
-  ensures (\forall int i; 0 <= i && i < n; {:dst[i]:} == src[i]);
+  ensures (\forall int i; 0 <= i && i < n && succeeds; {:dst[i]:} == src[i]);
 @*/
-void __vercors_cuda_memcpy(unsigned int* dst, unsigned int* src, int n, int kind);
+void __vercors_cuda_memcpy(unsigned int* dst, unsigned int* src, int n, int kind, bool succeeds);
 
 /*@
   requires n >= 0;
@@ -425,9 +550,9 @@ void __vercors_cuda_memcpy(unsigned int* dst, unsigned int* src, int n, int kind
   context n > 0 ==> \pointer_length(dst) >= n ** \pointer_length(src) >= n;
   context (\forall* int i; 0 <= i && i < n; Perm({:dst[i]:}, write));
   context (\forall* int i; 0 <= i && i < n; Perm({:src[i]:}, 1\2));
-  ensures (\forall int i; 0 <= i && i < n; {:dst[i]:} == src[i]);
+  ensures (\forall int i; 0 <= i && i < n && succeeds; {:dst[i]:} == src[i]);
 @*/
-void __vercors_cuda_memcpy(float* dst, float* src, int n, int kind);
+void __vercors_cuda_memcpy(float* dst, float* src, int n, int kind, bool succeeds);
 
 /*@
   requires n >= 0;
@@ -436,9 +561,9 @@ void __vercors_cuda_memcpy(float* dst, float* src, int n, int kind);
   context n > 0 ==> \pointer_length(dst) >= n ** \pointer_length(src) >= n;
   context (\forall* int i; 0 <= i && i < n; Perm({:dst[i]:}, write));
   context (\forall* int i; 0 <= i && i < n; Perm({:src[i]:}, 1\2));
-  ensures (\forall int i; 0 <= i && i < n; {:dst[i]:} == src[i]);
+  ensures (\forall int i; 0 <= i && i < n && succeeds; {:dst[i]:} == src[i]);
 @*/
-void __vercors_cuda_memcpy(double* dst, double* src, int n, int kind);
+void __vercors_cuda_memcpy(double* dst, double* src, int n, int kind, bool succeeds);
 
 /*@
   requires n >= 0;
@@ -447,9 +572,9 @@ void __vercors_cuda_memcpy(double* dst, double* src, int n, int kind);
   context n > 0 ==> \pointer_length(dst) >= n ** \pointer_length(src) >= n;
   context (\forall* int i; 0 <= i && i < n; Perm({:dst[i]:}, write));
   context (\forall* int i; 0 <= i && i < n; Perm({:src[i]:}, 1\2));
-  ensures (\forall int i; 0 <= i && i < n; {:dst[i]:} == src[i]);
+  ensures (\forall int i; 0 <= i && i < n && succeeds; {:dst[i]:} == src[i]);
 @*/
-void __vercors_cuda_memcpy(char* dst, char* src, int n, int kind);
+void __vercors_cuda_memcpy(char* dst, char* src, int n, int kind, bool succeeds);
 
 /*@
   requires n >= 0;
@@ -458,9 +583,9 @@ void __vercors_cuda_memcpy(char* dst, char* src, int n, int kind);
   context n > 0 ==> \pointer_length(dst) >= n ** \pointer_length(src) >= n;
   context (\forall* int i; 0 <= i && i < n; Perm({:dst[i]:}, write));
   context (\forall* int i; 0 <= i && i < n; Perm({:src[i]:}, 1\2));
-  ensures (\forall int i; 0 <= i && i < n; {:dst[i]:} == src[i]);
+  ensures (\forall int i; 0 <= i && i < n && succeeds; {:dst[i]:} == src[i]);
 @*/
-void __vercors_cuda_memcpy(bool* dst, bool* src, int n, int kind);
+void __vercors_cuda_memcpy(bool* dst, bool* src, int n, int kind, bool succeeds);
 
 /*@
   requires n >= 0;
@@ -469,9 +594,9 @@ void __vercors_cuda_memcpy(bool* dst, bool* src, int n, int kind);
   context n > 0 ==> \pointer_length(dst) >= n ** \pointer_length(src) >= n;
   context (\forall* int i; 0 <= i && i < n; Perm({:dst[i]:}, write));
   context (\forall* int i; 0 <= i && i < n; Perm({:src[i]:}, 1\2));
-  ensures (\forall int i; 0 <= i && i < n; {:dst[i]:} == src[i]);
+  ensures (\forall int i; 0 <= i && i < n && succeeds; {:dst[i]:} == src[i]);
 @*/
-void __vercors_cuda_memcpy(long* dst, long* src, int n, int kind);
+void __vercors_cuda_memcpy(long* dst, long* src, int n, int kind, bool succeeds);
 
 // Warp votes. VerCors does not model the other threads of the warp, so the
 // result is only partly known: __any_sync is non-zero when the predicate of

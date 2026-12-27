@@ -921,4 +921,153 @@ int main() {
   return 0;
 }
 """
+
+  // A copy or a memset that fails may have changed a part of the memory
+  vercors should fail withCode "preFailed:false" using silicon in "The destination of a copy that failed is unknown" cuda """
+// vercors-only: the call does not fail on a GPU
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ requires cuda_assume_alloc_succeeds();
+int main() {
+  /*@unique<1>*/ int *h;
+  /*@unique<2>*/ int *d;
+  cudaMallocHost(&h, 32 * sizeof(int));
+  cudaMalloc(&d, 32 * sizeof(int));
+  if (cudaMemset(d, 0, 32 * sizeof(int)) != cudaSuccess) return 1;
+  h[7] = 5;
+  if (cudaMemcpy(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost) != cudaSuccess) {
+    assert(h[7] == 5);
+  }
+  return 0;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "Memory after a memset that failed is unknown" cuda """
+// vercors-only: the call does not fail on a GPU
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ requires cuda_assume_alloc_succeeds();
+int main() {
+  /*@unique<1>*/ int *h;
+  /*@unique<2>*/ int *d;
+  cudaMallocHost(&h, 32 * sizeof(int));
+  cudaMalloc(&d, 32 * sizeof(int));
+  if (cudaMemset(d, 0, 32 * sizeof(int)) != cudaSuccess) return 1;
+  h[7] = 5;
+  if (cudaMemset(d, 0, 32 * sizeof(int)) != cudaSuccess) {
+    //@ assert d[7] == 0;
+  }
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "After a copy that failed, the source is the same and all memory can be freed" cuda """
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ requires cuda_assume_alloc_succeeds();
+int main() {
+  /*@unique<1>*/ int *h;
+  /*@unique<2>*/ int *d;
+  cudaMallocHost(&h, 32 * sizeof(int));
+  cudaMalloc(&d, 32 * sizeof(int));
+  if (cudaMemset(d, 0, 32 * sizeof(int)) != cudaSuccess) return 1;
+  h[7] = 5;
+  if (cudaMemcpy(d, h, 32 * sizeof(int), cudaMemcpyHostToDevice) != cudaSuccess) {
+    assert(h[7] == 5);
+    cudaFree(d);
+    cudaFreeHost(h);
+    return 1;
+  }
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "A copy that fails when it is given to a stream does not start" cuda """
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ requires cuda_assume_alloc_succeeds();
+int main() {
+  /*@unique<1>*/ int *h;
+  /*@unique<2>*/ int *d;
+  cudaMallocHost(&h, 32 * sizeof(int));
+  cudaMalloc(&d, 32 * sizeof(int));
+  if (cudaMemset(d, 0, 32 * sizeof(int)) != cudaSuccess) return 1;
+  h[7] = 5;
+  cudaStream_t s;
+  if (cudaStreamCreate(&s) != cudaSuccess) return 1;
+  if (cudaDeviceSynchronize() != cudaSuccess) return 1;
+  if (cudaMemcpyAsync(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost, s) != cudaSuccess) {
+    assert(h[7] == 5);
+    return 1;
+  }
+  if (cudaStreamSynchronize(s) != cudaSuccess) return 1;
+  assert(h[7] == 0);
+  return 0;
+}
+"""
+
+  // The synchronisation only fails because the copy failed
+  vercors should fail withCode "ptrPerm" using silicon in "The destination of a copy that fails on a stream stays with the stream" cuda """
+// vercors-only: the call does not fail on a GPU
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *h;
+  /*@unique<2>*/ int *d;
+  cudaMallocHost(&h, 32 * sizeof(int));
+  cudaMalloc(&d, 32 * sizeof(int));
+  h[7] = 5;
+  cudaStream_t s;
+  cudaStreamCreate(&s);
+  cudaDeviceSynchronize();
+  cudaError_t given = cudaMemcpyAsync(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  cudaError_t done = cudaStreamSynchronize(s);
+  if (given == cudaSuccess && done != cudaSuccess) {
+    assert(h[7] == 5);
+  }
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "A copy in a direction that does not exist" cuda """
+// vercors-only: the copy fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ requires cuda_assume_alloc_succeeds();
+int main() {
+  /*@unique<1>*/ int *h;
+  /*@unique<2>*/ int *d;
+  cudaMallocHost(&h, 32 * sizeof(int));
+  cudaMalloc(&d, 32 * sizeof(int));
+  if (cudaMemset(d, 0, 32 * sizeof(int)) != cudaSuccess) return 1;
+  h[7] = 5;
+  cudaMemcpy(d, h, 32 * sizeof(int), (cudaMemcpyKind) 7);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "A program can compare with any error code" cuda """
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ requires cuda_assume_alloc_succeeds();
+int main() {
+  /*@unique<1>*/ int *h;
+  /*@unique<2>*/ int *d;
+  cudaMallocHost(&h, 32 * sizeof(int));
+  cudaMalloc(&d, 32 * sizeof(int));
+  if (cudaMemset(d, 0, 32 * sizeof(int)) != cudaSuccess) return 1;
+  h[7] = 5;
+  cudaError_t e = cudaMemcpy(d, h, 32 * sizeof(int), cudaMemcpyHostToDevice);
+  if (e == cudaErrorNoDevice || e == cudaErrorIllegalAddress) return 2;
+  return 0;
+}
+"""
 }

@@ -3911,6 +3911,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     )
   }
 
+  /** The bytes of an element of shared memory, or 0 when that is unknown. */
+  private def sharedElementBytes(t: Type[Pre]): Int =
+    withoutUnique(baseType(t)).bits match {
+      case TypeSize.Exact(b) => (b / 8).toInt
+      case _ => 0
+    }
+
   // The type that C++ specifiers stand for (with its size)
   private def baseType(t: Type[Pre]): Type[Pre] =
     CPP.unwrappedType(t) match {
@@ -4012,7 +4019,20 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       inv: CPPInvocation[Pre],
       helperName: String,
       effect: Statement[Post],
+  )(implicit o: Origin): Expr[Post] =
+    cudaMayFailHalfway(inv, helperName, _ => effect, halfway = false)
+
+  /** As cudaMayFail, for a copy or a memset. When it fails, it may have changed
+    * a part of the memory. So the effect gets whether the work succeeds. It
+    * also happens when the work fails, unless it did not start: which of these
+    * happened is unknown. Work does not start after an earlier error.
+    */
+  private def cudaMayFailHalfway(
+      inv: CPPInvocation[Pre],
+      helperName: String,
+      effect: Expr[Post] => Statement[Post],
       async: Boolean = false,
+      halfway: Boolean = true,
   )(implicit o: Origin): Expr[Post] = {
     val helper = cudaStatusHelpers
       .getOrElse(helperName, throw CudaUnsupportedRuntimeCall(inv))
@@ -4027,6 +4047,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         Nil,
       )(PanicBlame("The status of a runtime call has no precondition."))
     val value = cudaStatusAfterError(call)
+    val succeeds: Expr[Post] = status.get === const[Post](0)
     // Asynchronous work may also fail after the call returned cudaSuccess; the
     // error is then only seen when synchronising
     val result = new Variable[Post](cudaInt())(o.where(name = "result"))
@@ -4035,10 +4056,38 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         Seq(
           LocalDecl(result),
           assignLocal(result.get, cudaHelperCall(inv, helperName)),
-          Branch(Seq(
-            (status.get === const[Post](0), assignLocal(result.get, status.get))
-          ))(LangCPPToCol.cudaRuntimeBranch(o)),
-        ) ++ cudaPendingErrorVar.topOption.toSeq.map { pending =>
+          Branch(Seq((succeeds, assignLocal(result.get, status.get))))(
+            LangCPPToCol.cudaRuntimeBranch(o)
+          ),
+        )
+      else
+        Nil
+    val noEarlierError: Expr[Post] = cudaPendingErrorVar.topOption
+      .map(_.get === const[Post](0)).getOrElse(tt[Post])
+    // Asynchronous work starts when the call returns cudaSuccess
+    val started = new Variable[Post](cudaInt())(o.where(name = "started"))
+    val setStarted =
+      if (halfway && !async)
+        Seq(
+          LocalDecl(started),
+          assignLocal(started.get, cudaHelperCall(inv, helperName)),
+        )
+      else
+        Nil
+    val happens: Expr[Post] =
+      if (!halfway)
+        succeeds
+      else {
+        val starts =
+          if (async)
+            result
+          else
+            started
+        succeeds || ((starts.get === const[Post](0)) && noEarlierError)
+      }
+    val setPending =
+      if (async)
+        cudaPendingErrorVar.topOption.toSeq.map { pending =>
           Branch[Post](Seq((
             (status.get !== const[Post](0)) && (result.get === const[Post](0)),
             assignLocal(pending.get, status.get),
@@ -4048,18 +4097,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         Nil
     With(
       Block(
-        Seq(
-          LocalDecl(status),
-          assignLocal(status.get, value),
-          Branch(Seq((status.get === const[Post](0), effect)))(
+        Seq(LocalDecl(status), assignLocal(status.get, value)) ++ setResult ++
+          setStarted ++ Seq(Branch(Seq((happens, effect(succeeds))))(
             LangCPPToCol.cudaRuntimeBranch(o)
-          ),
-        ) ++ cudaErrorVar.topOption.toSeq.map { err =>
-          // A failed call is also the last error (for cudaGetLastError)
-          Branch[Post](Seq(
-            (status.get !== const[Post](0), assignLocal(err.get, status.get))
-          ))(LangCPPToCol.cudaRuntimeBranch(o))
-        } ++ setResult
+          )) ++ cudaErrorVar.topOption.toSeq.map { err =>
+            // A failed call is also the last error (for cudaGetLastError)
+            Branch[Post](Seq(
+              (status.get !== const[Post](0), assignLocal(err.get, status.get))
+            ))(LangCPPToCol.cudaRuntimeBranch(o))
+          } ++ setPending
       ),
       if (async)
         result.get
@@ -4231,12 +4277,18 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
     if (!sameType(element, srcElement))
       throw CudaUnsupportedRuntimeCall(inv)
-    val copy =
+    def copy(succeeds: Expr[Post]): Expr[Post] =
       if (isUnique(element) || isUnique(srcElement))
         ProcedureInvocation[Post](
           uniqueMemcpy(pointerParameter(element), pointerParameter(srcElement))
             .ref,
-          Seq(rw.dispatch(dstP), rw.dispatch(srcP), n),
+          Seq(
+            rw.dispatch(dstP),
+            rw.dispatch(srcP),
+            n,
+            rw.dispatch(kind),
+            succeeds,
+          ),
           Nil,
           Nil,
           Nil,
@@ -4249,14 +4301,20 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         )
         ProcedureInvocation[Post](
           cppFunctionDeclSuccessor.ref(helper),
-          Seq(rw.dispatch(dstP), rw.dispatch(srcP), n, rw.dispatch(kind)),
+          Seq(
+            rw.dispatch(dstP),
+            rw.dispatch(srcP),
+            n,
+            rw.dispatch(kind),
+            succeeds,
+          ),
           Nil,
           Nil,
           Nil,
           Nil,
         )(inv.blame)
       }
-    val effect =
+    def effect(succeeds: Expr[Post]): Statement[Post] =
       stream match {
         case None if mayReturnEarly(kind) =>
           // Work of the default stream. When cudaMemcpy returns, the source has
@@ -4265,7 +4323,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           // the source: when the source is memory of the host, it comes back.
           val s = c_const[Post](0)
           Block(
-            Seq(cudaOnStream(inv, Some(s), copy, inv.blame)) ++
+            Seq(cudaOnStream(inv, Some(s), copy(succeeds), inv.blame)) ++
               // Not when the source and the destination may be in one block
               Option.when(isKind(kind, 1) && !cudaManagedMemory)(
                 StreamSynchronize[Post](
@@ -4283,11 +4341,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               (if (isKind(kind, 2))
                  waitForBlockingStreams(inv, srcP, n)
                else
-                 Nil)) :+ Eval(copy)
+                 Nil)) :+ Eval(copy(succeeds))
           )
-        case _ => cudaOnStream(inv, stream, copy, inv.blame)
+        case _ => cudaOnStream(inv, stream, copy(succeeds), inv.blame)
       }
-    cudaMayFail(
+    cudaMayFailHalfway(
       inv,
       "__vercors_cuda_copy_status",
       effect,
@@ -5248,6 +5306,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       (ptrT, zero), {
         val dst = new Variable[Post](ptrT)(o.where(name = "p"))
         val count = new Variable[Post](cudaInt())(o.where(name = "n"))
+        val succeeds = new Variable[Post](TBool())(o.where(name = "succeeds"))
         val panic = PanicBlame("The contract of the memset is framed.")
         def at(i: Variable[Post]): Expr[Post] =
           PointerSubscript[Post](dst.get, i.get)(panic)
@@ -5270,7 +5329,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             Forall[Post](
               Seq(i2),
               Seq(Seq(at(i2))),
-              range(i2) ==> (at(i2) === const[Post](0)),
+              (range(i2) && succeeds.get) ==> (at(i2) === const[Post](0)),
             )
           else
             tt[Post]
@@ -5278,7 +5337,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           procedure[Post](
             blame = PanicBlame("The memset has no body."),
             contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
-            args = Seq(dst, count),
+            args = Seq(dst, count, succeeds),
             requires = UnitAccountedPredicate(
               (const[Post](0) <= count.get) &* context
             ),
@@ -5287,29 +5346,30 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         )
       },
     )
-    val set = cudaOnStream(
-      inv,
-      stream,
-      ProcedureInvocation[Post](
-        proc.ref,
-        Seq(rw.dispatch(p), n),
-        Nil,
-        Nil,
-        Nil,
-        Nil,
-      )(inv.blame),
-      inv.blame,
-    )
+    def set(succeeds: Expr[Post]): Statement[Post] =
+      cudaOnStream(
+        inv,
+        stream,
+        ProcedureInvocation[Post](
+          proc.ref,
+          Seq(rw.dispatch(p), n, succeeds),
+          Nil,
+          Nil,
+          Nil,
+          Nil,
+        )(inv.blame),
+        inv.blame,
+      )
     // memset on the host does not fail
     if (mayFail)
-      cudaMayFail(
+      cudaMayFailHalfway(
         inv,
         "__vercors_cuda_copy_status",
         set,
         async = stream.isDefined,
       )
     else
-      With(set, cudaStatus())
+      With(set(tt[Post]), cudaStatus())
   }
 
   private val uniqueMemcpys
@@ -5329,6 +5389,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         val dst = new Variable[Post](dstT)(o.where(name = "dst"))
         val src = new Variable[Post](srcT)(o.where(name = "src"))
         val n = new Variable[Post](cudaInt())(o.where(name = "n"))
+        val kind = new Variable[Post](cudaInt())(o.where(name = "kind"))
+        val succeeds = new Variable[Post](TBool())(o.where(name = "succeeds"))
         val panic = PanicBlame("The contract of the copy is framed.")
         def at(p: Variable[Post], i: Variable[Post]): Expr[Post] =
           PointerSubscript[Post](p.get, i.get)(panic)
@@ -5351,7 +5413,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           Forall[Post](
             Seq(i),
             Seq(Seq(trigger(i))),
-            (const[Post](0) <= i.get && i.get < n.get) ==> body(i),
+            (const[Post](0) <= i.get && i.get < n.get && succeeds.get) ==>
+              body(i),
           )
         }
         val positive = const[Post](0) < n.get
@@ -5378,9 +5441,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           procedure[Post](
             blame = PanicBlame("The copy has no body."),
             contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
-            args = Seq(dst, src, n),
+            args = Seq(dst, src, n, kind, succeeds),
             requires = UnitAccountedPredicate(
-              (const[Post](0) <= n.get) &* context
+              (const[Post](0) <= n.get && const[Post](0) <= kind.get &&
+                kind.get <= const[Post](4)) &* context
             ),
             ensures = UnitAccountedPredicate(
               context &*
@@ -6127,6 +6191,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             sizes.map(s => rw.dispatch(s.get)),
             None,
           )(cta.blame),
+          sharedElementBytes(element),
         )
       case Some(cta @ CPPTArray(size, inner)) =>
         val elementType = rw.dispatch(inner)
@@ -6135,13 +6200,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         (extern, size) match {
           case (true, None) =>
             cudaDynamicSharedMem += ref
-            GpuDynamicSharedMemory(v)
+            GpuDynamicSharedMemory(v, sharedElementBytes(inner))
           case (false, Some(size)) =>
             GpuStaticSharedMemory(
               v,
               NewNonNullPointer[Post](elementType, rw.dispatch(size), None)(
                 cta.blame
               ),
+              sharedElementBytes(inner),
             )
           case _ => throw CudaWrongSharedMemory(decl)
         }

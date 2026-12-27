@@ -803,6 +803,13 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  /** The bytes of an element of shared memory, or 0 when that is unknown. */
+  private def sharedElementBytes(t: Type[Post]): Int =
+    t.bits match {
+      case TypeSize.Exact(b) => (b / 8).toInt
+      case _ => 0
+    }
+
   def kernelDeclaration(
       o: Origin,
       contract: ApplicableContract[Pre],
@@ -830,13 +837,17 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       val sharedMemory: Seq[GpuSharedMemory[Post]] =
         dynamicSharedMemNames.toSeq.map { d =>
           val v = cNameSuccessor(d)
-          GpuDynamicSharedMemory[Post](v)(v.o)
+          GpuDynamicSharedMemory[Post](
+            v,
+            v.t.asPointer.map(p => sharedElementBytes(p.element)).getOrElse(0),
+          )(v.o)
         } ++ staticSharedMemNames.toSeq.map {
           case (d, (innerType, sizes, sizeBlame)) =>
             val v = cNameSuccessor(d)
             GpuStaticSharedMemory[Post](
               v,
               NewPointerArray[Post](innerType, sizes, None)(sizeBlame)(v.o),
+              sharedElementBytes(innerType),
             )(v.o)
         }
       rw.labelDecls.scope {

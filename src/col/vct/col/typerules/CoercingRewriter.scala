@@ -5822,8 +5822,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
   def coerce(node: GpuSharedMemory[Pre]): GpuSharedMemory[Pre] = {
     implicit val o: Origin = node.o
     node match {
-      case GpuStaticSharedMemory(variable, init) =>
-        GpuStaticSharedMemory(variable, coerce(init, variable.t))
+      case GpuStaticSharedMemory(variable, init, elementBytes) =>
+        GpuStaticSharedMemory(variable, coerce(init, variable.t), elementBytes)
       case mem: GpuDynamicSharedMemory[Pre] => mem
     }
   }

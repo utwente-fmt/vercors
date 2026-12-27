@@ -3234,18 +3234,24 @@ sealed trait GpuSharedMemory[G]
     extends NodeFamily[G] with GpuSharedMemoryImpl[G]
 
 /** Shared memory whose size is determined at kernel launch. The size (in
-  * elements) becomes an extra argument of the encoded kernel.
+  * elements) becomes an extra argument of the encoded kernel. An element has
+  * elementBytes bytes, or an unknown number when that is 0.
   */
-final case class GpuDynamicSharedMemory[G](variable: Variable[G])(
-    implicit val o: Origin
-) extends GpuSharedMemory[G] with GpuDynamicSharedMemoryImpl[G]
+final case class GpuDynamicSharedMemory[G](
+    variable: Variable[G],
+    elementBytes: Int,
+)(implicit val o: Origin)
+    extends GpuSharedMemory[G] with GpuDynamicSharedMemoryImpl[G]
 
 /** Shared memory with a size that is known statically. `init` allocates the
   * memory, and is evaluated once per thread block.
   */
-final case class GpuStaticSharedMemory[G](variable: Variable[G], init: Expr[G])(
-    implicit val o: Origin
-) extends GpuSharedMemory[G] with GpuStaticSharedMemoryImpl[G]
+final case class GpuStaticSharedMemory[G](
+    variable: Variable[G],
+    init: Expr[G],
+    elementBytes: Int,
+)(implicit val o: Origin)
+    extends GpuSharedMemory[G] with GpuStaticSharedMemoryImpl[G]
 
 @scopes[LabelDecl]
 final class GpuKernel[G](

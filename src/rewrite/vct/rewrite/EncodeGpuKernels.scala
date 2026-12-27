@@ -831,7 +831,7 @@ case class EncodeGpuKernels[Pre <: Generation](
       val v = variables.collect { dispatch(mem.variable) }._1.head
       decls :+= v
       mem match {
-        case GpuDynamicSharedMemory(pre) =>
+        case GpuDynamicSharedMemory(pre, _) =>
           val size =
             new Variable[Post](TInt())(
               pre.o
@@ -846,7 +846,7 @@ case class EncodeGpuKernels[Pre <: Generation](
               PanicBlame("Shared memory sizes cannot be negative.")
             ),
           )
-        case GpuStaticSharedMemory(_, init) =>
+        case GpuStaticSharedMemory(_, init, _) =>
           val alloc = dispatch(init)
           alloc match {
             case NewNonNullPointer(_, size, _) => lengthIs(v, size)
@@ -891,24 +891,13 @@ case class EncodeGpuKernels[Pre <: Generation](
               .maxGridDim(d)} is allowed ($cc)",
         )
     }
-    def bytes(t: Type[Pre]): Option[BigInt] =
-      t.bits match {
-        case vct.col.typerules.TypeSize.Exact(b) => Some(b / 8)
-        case _ => None
-      }
     val static =
       kernel.sharedMemory.collect {
-        case GpuStaticSharedMemory(_, NewPointerArray(elem, dims, _)) =>
-          (bytes(elem), dims.map(intValue)) match {
-            case (Some(b), ds) if ds.forall(_.isDefined) =>
-              b * ds.map(_.get).product
-            case _ => BigInt(0)
-          }
-        case GpuStaticSharedMemory(_, NewNonNullPointer(elem, size, _)) =>
-          (bytes(elem), intValue(size)) match {
-            case (Some(b), Some(n)) => b * n
-            case _ => BigInt(0)
-          }
+        case GpuStaticSharedMemory(_, NewPointerArray(_, dims, _), bytes)
+            if dims.forall(intValue(_).isDefined) =>
+          dims.map(intValue(_).get).product * bytes
+        case GpuStaticSharedMemory(_, NewNonNullPointer(_, size, _), bytes) =>
+          intValue(size).getOrElse(BigInt(0)) * bytes
       }.sum
     if (static > limits.sharedPerBlock)
       throw LaunchLimitExceeded(
@@ -932,31 +921,31 @@ case class EncodeGpuKernels[Pre <: Generation](
     }.getOrElse("every compute capability")
     def at(what: String): Origin =
       kernel.o.where(context = s"the launch limit $what ($cc)")
-    def bytes(t: Type[Post]): Option[BigInt] =
-      t.bits match {
-        case vct.col.typerules.TypeSize.Exact(b) => Some(b / 8)
-        case _ => None
-      }
+    // (An unknown number of bytes is 0)
     val sharedBytes: Seq[Expr[Post]] = kernel.sharedMemory.flatMap { mem =>
       implicit val o: Origin = mem.o
       mem match {
-        case GpuDynamicSharedMemory(v) =>
-          dynamicSharedSize.get(v).flatMap { size =>
-            v.t.asPointer.flatMap(p => bytes(dispatch(p.element)))
-              .map(b => size.get * const[Post](b))
-          }
-        case GpuStaticSharedMemory(_, init) =>
+        case GpuDynamicSharedMemory(v, bytes) if bytes > 0 =>
+          dynamicSharedSize.get(v).map(_.get * const[Post](bytes))
+        case GpuStaticSharedMemory(_, init, bytes) if bytes > 0 =>
           init match {
-            case NewPointerArray(elem, dims, _) =>
-              bytes(dispatch(elem)).map(b =>
-                dims.map(dispatch).foldLeft[Expr[Post]](const(b))(_ * _)
+            case NewPointerArray(_, dims, _) =>
+              Some(
+                dims.map(dispatch)
+                  .foldLeft[Expr[Post]](const[Post](bytes))(_ * _)
               )
-            case NewNonNullPointer(elem, size, _) =>
-              bytes(dispatch(elem)).map(b => dispatch(size) * const[Post](b))
+            case NewNonNullPointer(_, size, _) =>
+              Some(dispatch(size) * const[Post](bytes))
             case _ => None
           }
+        case _ => None
       }
     }
+    val notNegative: Seq[Expr[Post]] =
+      kernel.sharedMemory.collect { case mem @ GpuDynamicSharedMemory(v, _) =>
+        implicit val o: Origin = mem.o
+        dynamicSharedSize.get(v).map(const[Post](0) <= _.get)
+      }.flatten
     val threads = {
       implicit val o: Origin = at(
         s"threads per block <= ${limits.maxThreadsPerBlock}"
@@ -989,7 +978,7 @@ case class EncodeGpuKernels[Pre <: Generation](
         Seq(sharedBytes.reduce(_ + _) <= const[Post](limits.sharedPerBlock))
       }
     implicit val o: Origin = kernel.o
-    foldStar(threads +: (dims ++ shared))
+    foldStar(threads +: (dims ++ notNegative ++ shared))
   }
 
   private def encodeKernel(kernel: GpuKernel[Pre]): Procedure[Post] = {

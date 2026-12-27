@@ -1093,6 +1093,7 @@ __global__ void k(int* count) {
 @*/
 __global__ void k(int* a) { a[threadIdx.x] = 1; }
 
+//@ requires cuda_assume_launch_succeeds();
 int main() {
   int h[32];
   int* d;
@@ -1511,6 +1512,61 @@ __global__ void k(int n) {
 int main() {
   // 64 KB of dynamic shared memory: more than 48 KB without an opt-in
   k<<<1, 32, 16384 * sizeof(float)>>>(16384);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "A launch with more dynamic shared memory than allowed without an opt-in, for int" cuda
+"""
+// vercors-only: nvcc accepts it; the launch fails at run time
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context \shared_mem_size(s) == n;
+  requires n > 0;
+@*/
+__global__ void k(int n) {
+  extern __shared__ int s[];
+}
+//@ requires cuda_assume_launch_succeeds();
+int main() {
+  // 64 KB of dynamic shared memory: more than 48 KB without an opt-in
+  k<<<1, 32, 16384 * sizeof(int)>>>(16384);
+  return 0;
+}
+"""
+
+  vercors should error withCode "launchLimitExceeded" in "More static shared memory than any GPU allows, for int" cuda
+"""
+// vercors-only: the compiler rejects it only for some devices
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  requires Perm({:s[threadIdx.x]:}, write);
+@*/
+__global__ void k() {
+  __shared__ int s[1000000];
+  s[threadIdx.x] = 1;
+}
+"""
+
+  // This crashed
+  vercors should fail withCode "preFailed:false" using silicon in "A launch with a negative amount of shared memory" cuda
+"""
+// vercors-only: nvcc accepts it; the launch fails at run time
+#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  requires blockDim.x == 32 && gridDim.x == 1;
+@*/
+__global__ void k(int n) {
+  extern __shared__ int s[];
+}
+//@ requires cuda_assume_launch_succeeds();
+int main() {
+  k<<<1, 32, -4 * sizeof(int)>>>(1);
   return 0;
 }
 """
