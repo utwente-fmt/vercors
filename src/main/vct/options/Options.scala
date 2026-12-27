@@ -391,6 +391,10 @@ case object Options {
         .action((_, c) => c.copy(checkIntegerBounds = true)).text(
           "Check that signed integers do not overflow, in C, OpenCL and CUDA. Set the target so that sizes are known (for OpenCL and CUDA, the default is x86_64-linux-unknown)"
         ),
+      opt[Unit]("check-initialized")
+        .action((_, c) => c.copy(checkInitialized = true)).text(
+          "Check that memory and locals have a value before they are used, in C, OpenCL and CUDA. In specifications, \\initialized(a[i]) says that a[i] has a value"
+        ),
       note(""),
       note("VeyMont Mode"),
       opt[Unit]("veymont").action((_, c) => c.copy(mode = Mode.VeyMont)).text(
@@ -591,6 +595,7 @@ case class Options(
     targetString: Option[String] = None,
     opaqueBitwiseOperators: Boolean = false,
     checkIntegerBounds: Boolean = false,
+    checkInitialized: Boolean = false,
     cudaComputeCapability: Option[(Int, Int)] = None,
     smokeCheckContract: Boolean = true,
     detectDeadCode: Boolean = true,

@@ -2314,6 +2314,10 @@ final case class PointerBlockOffset[G](pointer: Expr[G])(
     val blame: Blame[PointerNull]
 )(implicit val o: Origin)
     extends Expr[G] with PointerBlockOffsetImpl[G] with PossibleTrigger[G]
+
+/** Whether a value in memory was written before (see CheckInitialized). */
+final case class Initialized[G](value: Expr[G])(implicit val o: Origin)
+    extends Expr[G] with InitializedImpl[G]
 final case class PointerLength[G](pointer: Expr[G])(
     val blame: Blame[PointerNull]
 )(implicit val o: Origin)

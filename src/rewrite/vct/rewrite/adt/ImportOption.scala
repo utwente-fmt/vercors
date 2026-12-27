@@ -12,6 +12,7 @@ import vct.col.origin.{
 import vct.col.rewrite.{Generation, NonLatchingRewriter}
 import vct.col.util.AstBuildHelpers._
 import vct.col.util.Substitute
+import vct.rewrite.CheckInitialized
 
 case object ImportOption extends ImportADTBuilder("option") {
   case class OptionNonePreconditionFailed(access: OptGet[_])
@@ -69,6 +70,9 @@ case class ImportOption[Pre <: Generation](importer: ImportADTImporter)
       case TOption(element) => TAxiomatic(optionAdt.ref, Seq(dispatch(element)))
       case _ => super.postCoerce(t)
     }
+
+  private def mustCheck(get: OptGet[Pre]): Boolean =
+    get.o.find[CheckInitialized.CheckedGet.type].isDefined
 
   override def preCoerce(e: Expr[Pre]): Expr[Pre] =
     e match {
@@ -160,10 +164,10 @@ case class ImportOption[Pre <: Generation](importer: ImportADTImporter)
       case OptGet(OptSomeTyped(_, inner)) => inner
       case OptGetOrElse(OptSome(inner), _) => inner
       case OptGetOrElse(OptSomeTyped(_, inner), _) => inner
-      case OptSomeTyped(t, OptGet(inner))
-          if inner.t.asOption.get.element == t =>
+      case OptSomeTyped(t, get @ OptGet(inner))
+          if inner.t.asOption.get.element == t && !mustCheck(get) =>
         inner
-      case OptSome(OptGet(inner)) => inner
+      case OptSome(get @ OptGet(inner)) if !mustCheck(get) => inner
       case _ => super.preCoerce(e)
     }
 

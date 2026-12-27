@@ -1412,6 +1412,31 @@ case class PointerInsufficientPermission(node: Expr[_])
     s"There may be insufficient permission to dereference `$source`."
 }
 
+case class PointerUninitialized(node: Expr[_])
+    extends PointerDerefError with NodeVerificationFailure {
+  override def code: String = "ptrUninitialized"
+  override def descInContext: String =
+    "This memory may be read before it is written."
+  override def inlineDescWithSource(source: String): String =
+    s"`$source` may be read before it is written."
+}
+case class FieldUninitialized(node: Expr[_])
+    extends ClassDerefError with NodeVerificationFailure {
+  override def code: String = "fieldUninitialized"
+  override def descInContext: String =
+    "This field may be read before it is written."
+  override def inlineDescWithSource(source: String): String =
+    s"`$source` may be read before it is written."
+}
+case class LocalUninitialized(node: Expr[_])
+    extends CallableFailure with NodeVerificationFailure {
+  override def code: String = "localUninitialized"
+  override def descInContext: String =
+    "This local may be used before it has a value."
+  override def inlineDescWithSource(source: String): String =
+    s"`$source` may be used before it has a value."
+}
+
 case class PointerArrayBounds(node: Node[_])
     extends PointerArraySubscriptError with NodeVerificationFailure {
   override def code: String = "ptrArrayBounds"

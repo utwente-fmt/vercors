@@ -5332,7 +5332,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               (range(i2) && succeeds.get) ==> (at(i2) === const[Post](0)),
             )
           else
-            tt[Post]
+            Forall[Post](
+              Seq(i2),
+              Seq(Seq(at(i2))),
+              (range(i2) && succeeds.get) ==> Initialized[Post](at(i2)),
+            )
         rw.globalDeclarations.declare(
           procedure[Post](
             blame = PanicBlame("The memset has no body."),
@@ -6393,7 +6397,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           LocalDecl(status),
           assignLocal(
             status.get,
-            cudaHelperCall(launch, "__vercors_cuda_launch_status"),
+            // No work runs after an earlier copy failed on the GPU
+            cudaStatusAfterError(
+              cudaHelperCall(launch, "__vercors_cuda_launch_status")
+            ),
           ),
           Branch[Post](Seq[(Expr[Post], Statement[Post])](
             (status.get === const[Post](0), Eval(run)),

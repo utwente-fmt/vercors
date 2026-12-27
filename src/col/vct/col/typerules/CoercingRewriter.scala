@@ -2929,6 +2929,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
     }
   }
 
+  override def coerceInitialized(e: Initialized[Pre]): Expr[Pre] = e
+
   override def coercePointerBlockOffset(
       e: PointerBlockOffset[Pre]
   ): Expr[Pre] = {

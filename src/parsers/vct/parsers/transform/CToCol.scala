@@ -2005,6 +2005,7 @@ case class CToCol[G](
         PointerBlockLength(convert(ptr))(blame(e))
       case ValPointerBlockOffset(_, _, ptr, _) =>
         PointerBlockOffset(convert(ptr))(blame(e))
+      case ValInitialized(_, _, value, _) => Initialized(convert(value))
       case ValPointerLength(_, _, ptr, _) =>
         PointerLength(convert(ptr))(blame(e))
       case ValPolarityDependent(_, _, onInhale, _, onExhale, _) =>

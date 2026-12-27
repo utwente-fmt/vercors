@@ -195,6 +195,7 @@ valPrimaryPermission
  | '\\pointer_block' '(' langExpr ')' # valPointerBlock
  | '\\pointer_block_length' '(' langExpr ')' # valPointerBlockLength
  | '\\pointer_block_offset' '(' langExpr ')' # valPointerBlockOffset
+ | '\\initialized' '(' langExpr ')' # valInitialized
  | '\\pointer_length' '(' langExpr ')' # valPointerLength
  | '\\stream_view' '(' langExpr ',' langExpr ')' # valStreamView
  | '\\polarity_dependent' '(' langExpr ',' langExpr ')' # valPolarityDependent

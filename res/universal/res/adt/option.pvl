@@ -7,7 +7,8 @@ adt `option`<T> {
 
   axiom (\forall T x; `None`() != {:some(x):});
   axiom (\forall T x; option_get({:some(x):}) == x);
-  axiom (\forall `option`<T> opt; {:some(option_get(opt)):} == opt);
+  // (Not for None: that would contradict the first axiom)
+  axiom (\forall `option`<T> opt; opt != `None`() ==> {:some(option_get(opt)):} == opt);
 }
 
 decreases;

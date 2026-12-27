@@ -30,6 +30,7 @@ import vct.result.VerificationError.SystemError
 import vct.col.rewrite._
 import vct.rewrite.adt.{EncodeBitVectors, ImportSetCompat}
 import vct.rewrite.{
+  CheckInitialized,
   CTypeConversions,
   CheckInvariantSatisfiability,
   CheckLockInvariantSatisfiability,
@@ -200,6 +201,7 @@ object Transformation extends LazyLogging {
             options.veymontPermissionStratificationMode,
           opaqueBitwiseOperators = options.opaqueBitwiseOperators,
           checkIntegerBounds = options.checkIntegerBounds,
+          checkInitialized = options.checkInitialized,
           unsetTarget = options.platform.isEmpty,
           cudaComputeCapability = options.cudaComputeCapability,
         )
@@ -400,6 +402,7 @@ case class SilverTransformation(
       PermissionStratificationMode.Wrap,
     opaqueBitwiseOperators: Boolean = false,
     checkIntegerBounds: Boolean = false,
+    checkInitialized: Boolean = false,
     unsetTarget: Boolean = true,
     cudaComputeCapability: Option[(Int, Int)] = None,
 ) extends Transformation(
@@ -434,6 +437,10 @@ case class SilverTransformation(
         Disambiguate, // Resolve overloaded operators (+, subscript, etc.)
         DisambiguateLocation, // Resolve location type
         DisambiguatePredicateExpression,
+
+        // Before the encoding of kernels and streams, so that it is only about
+        // the code of the user
+        CheckInitialized.withArg(checkInitialized),
 
         // Encode language-neutral GPU kernels into nested parallel blocks
         EncodeGpuKernels.withArg(cudaComputeCapability),

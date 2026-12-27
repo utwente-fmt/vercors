@@ -307,6 +307,7 @@ const char* cudaGetErrorString(cudaError_t error);
 cudaError_t cudaSetDevice(int dev);
 
 //@ context dev != NULL ** \pointer_length(dev) >= 1 ** Perm(dev[0], write);
+//@ ensures \result == 0 ==> \initialized(dev[0]);
 cudaError_t cudaGetDevice(int* dev);
 
 // Without a GPU, cudaGetDeviceCount fails (cudaErrorNoDevice) with count 0.
@@ -335,6 +336,10 @@ struct cudaDeviceProp {
 //@ context Perm(prop->multiProcessorCount, write) ** Perm(prop->warpSize, write);
 //@ context Perm(prop->maxThreadsPerBlock, write) ** Perm(prop->canMapHostMemory, write);
 //@ context Perm(prop->concurrentKernels, write) ** Perm(prop->computeMode, write);
+//@ ensures \result == 0 ==> \initialized(prop->name) && \initialized(prop->major) && \initialized(prop->minor);
+//@ ensures \result == 0 ==> \initialized(prop->multiProcessorCount) && \initialized(prop->warpSize);
+//@ ensures \result == 0 ==> \initialized(prop->maxThreadsPerBlock) && \initialized(prop->canMapHostMemory);
+//@ ensures \result == 0 ==> \initialized(prop->concurrentKernels) && \initialized(prop->computeMode);
 cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);
 
 
@@ -482,6 +487,7 @@ cudaError_t cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event, unsigned
 void __vercors_cuda_event_destroy(cudaEvent_t event);
 cudaError_t cudaEventDestroy(cudaEvent_t event);
 //@ context ms != NULL ** \pointer_length(ms) >= 1 ** Perm(ms[0], write);
+//@ ensures \result == 0 ==> \initialized(ms[0]);
 cudaError_t cudaEventElapsedTime(float* ms, cudaEvent_t start, cudaEvent_t end);
 #define cudaEventDefault 0
 #define cudaEventBlockingSync 1
@@ -496,6 +502,7 @@ cudaError_t cudaEventElapsedTime(float* ms, cudaEvent_t start, cudaEvent_t end);
 #define cudaDevAttrComputeCapabilityMinor 76
 
 //@ context value != NULL ** \pointer_length(value) >= 1 ** Perm(value[0], write);
+//@ ensures \result == 0 ==> \initialized(value[0]);
 cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttr attr, int dev);
 
 // cudaMemset(p, value, n * sizeof(T)) sets the bytes of n elements of T to
