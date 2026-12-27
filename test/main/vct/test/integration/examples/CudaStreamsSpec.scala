@@ -603,6 +603,8 @@ int main() {
   // Transfer-compute overlap: the GPU computes on one buffer while the next
   // chunk is copied to the other
   vercors should verify using silicon example "concepts/gpgpu/cuda_double_buffer.cu"
+  // The same, with the copy of a chunk in a function of its own
+  vercors should verify using silicon example "concepts/gpgpu/cuda_double_buffer_functions.cu"
 
   private lazy val doubleBuffer: String = Files
     .readString(Paths.get("examples/concepts/gpgpu/cuda_double_buffer.cu"))

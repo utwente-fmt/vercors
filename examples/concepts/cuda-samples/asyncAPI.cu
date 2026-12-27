@@ -64,8 +64,8 @@
 /*@
   extract_body
   kernel_dim 1;
-  context blockDim.x == 512 && gridDim.x == N() / 512;
-  context_everywhere g_data != NULL && \pointer_length(g_data) == N();
+  context blockDim.x == 512;
+  context_everywhere g_data != NULL && \pointer_length(g_data) == 512 * gridDim.x;
   context Perm({:g_data[\gtid]:}, write);
   ensures {:g_data[\gtid]:} == \old(g_data[\gtid]) + inc_value;
 @*/

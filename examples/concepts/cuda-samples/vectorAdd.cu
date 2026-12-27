@@ -60,8 +60,8 @@
 /*@
   extract_body
   kernel_dim 1;
-  context blockDim.x == 256 && gridDim.x == 4;
-  context_everywhere vectorLength == 1024;
+  context blockDim.x == 256;
+  context_everywhere vectorLength == 256 * gridDim.x;
   context_everywhere A != NULL && \pointer_length(A) == vectorLength;
   context_everywhere B != NULL && \pointer_length(B) == vectorLength;
   context_everywhere C != NULL && \pointer_length(C) == vectorLength;
