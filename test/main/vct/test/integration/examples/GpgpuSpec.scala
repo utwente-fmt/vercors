@@ -3492,7 +3492,7 @@ __global__ void kernel(/*@unique<1>*/ int *a) {
 }
 """
 
-  vercors should fail withCode "postExtractedKernelFailed:false" using silicon in "Kernel that assigns its parameter, wrong value" cuda
+  vercors should fail withCode "postFailed:false" using silicon in "Kernel that assigns its parameter, wrong value" cuda
 """
 #include <cuda_runtime.h>
 /*@
