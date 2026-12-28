@@ -2178,6 +2178,7 @@ __global__ void k(int* a, int n) {
   // differs between threads would have the value of one thread for all of them
   vercors should error withCode "barrierContractUsesLocal" in "A barrier contract with a local that differs between threads" cuda
 """
+// vercors-only: nvcc does not check this
 #include <cuda_runtime.h>
 /*@
   kernel_dim 1;
@@ -2281,6 +2282,7 @@ __global__ void k(int* a, int n) {
   // Other ways in which not all threads reach a barrier
   vercors should error withCode "divergentBarrier" in "Barrier after a loop that threads leave at different moments" cuda
 """
+// vercors-only: nvcc does not check this
 #include <cuda_runtime.h>
 /*@
   kernel_dim 1;
@@ -2306,6 +2308,7 @@ __global__ void k(int* a) {
 
   vercors should error withCode "divergentBarrier" in "Barrier under a local that is changed through a pointer" cuda
 """
+// vercors-only: nvcc does not check this
 #include <cuda_runtime.h>
 /*@
   kernel_dim 1;
@@ -2331,6 +2334,7 @@ __global__ void k(int* a) {
 
   vercors should error withCode "divergentBarrier" in "Barrier in a loop that some threads leave with a return after it" cuda
 """
+// vercors-only: nvcc does not check this
 #include <cuda_runtime.h>
 /*@
   kernel_dim 1;
@@ -2356,6 +2360,7 @@ __global__ void k(int* a, int n) {
 
   vercors should error withCode "divergentBarrier" in "Barrier in a switch that some threads leave early" cuda
 """
+// vercors-only: nvcc does not check this
 #include <cuda_runtime.h>
 /*@
   kernel_dim 1;
@@ -2379,6 +2384,7 @@ __global__ void k(int* a, int n) {
 
   vercors should error withCode "divergentBarrier" in "Barrier under a local that is assigned in a conditional expression" cuda
 """
+// vercors-only: nvcc does not check this
 #include <cuda_runtime.h>
 /*@
   kernel_dim 1;
@@ -2401,6 +2407,7 @@ __global__ void k(int* a, int n) {
 
   vercors should error withCode "divergentBarrier" in "Barrier under the number of iterations of a loop" cuda
 """
+// vercors-only: nvcc does not check this
 #include <cuda_runtime.h>
 /*@
   kernel_dim 1;
