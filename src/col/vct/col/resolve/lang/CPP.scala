@@ -167,13 +167,15 @@ case object CPP {
   ): Type[G] =
     specs.collectFirst { case u: CPPUnique[G] => u } match {
       case Some(u) =>
-        TUnique(
-          getBaseTypeFromSpecs(
-            specs.filterNot(_.isInstanceOf[CPPUnique[G]]),
-            context,
-          ),
-          u.i,
-        )(u.o)
+        getBaseTypeFromSpecs(
+          specs.filterNot(_.isInstanceOf[CPPUnique[G]]),
+          context,
+        ) match {
+          // The fields of a struct are in the same heap for every number, so
+          // the number has no meaning (it only helps the backend)
+          case cls: CPPTClass[G] => cls
+          case t => TUnique(t, u.i)(u.o)
+        }
       case None =>
         getUnqualifiedTypeFromSpecs(
           specs.filterNot(s =>

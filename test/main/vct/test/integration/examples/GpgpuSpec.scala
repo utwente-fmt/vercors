@@ -1961,6 +1961,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/systemWideAtomics.cu"
   vercors should verify using silicon example "concepts/cuda-samples/streamOrderedAllocation.cu"
   vercors should verify using silicon example "concepts/cuda-samples/StreamPriorities_kernel.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/BlackScholes_kernel.cu"
   // findCudaDevice never returns -1
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/inlinePTX.cu"
 
@@ -2299,6 +2300,190 @@ int main() {
   cudaMalloc(&d, 320 * sizeof(int));
   h[3] = 5;
   int x = c[1];
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "An array of structs is copied to a kernel and back" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+struct particle { float pos; int id; };
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere d != NULL && \pointer_length(d) == 32 * gridDim.x;
+  context Perm({:d[\gtid].pos:}, write) ** Perm({:d[\gtid].id:}, 1\2);
+  ensures {:d[\gtid].pos:} == d[\gtid].id;
+@*/
+__global__ void move(particle *d) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  d[i].pos = d[i].id;
+}
+//@ requires cuda_assume_launch_succeeds();
+int main() {
+  particle *d;
+  particle h[64];
+  h[5].id = 7;
+  if (cudaMalloc(&d, 64 * sizeof(particle)) != cudaSuccess) return 1;
+  if (cudaMemcpy(d, h, 64 * sizeof(particle), cudaMemcpyHostToDevice) != cudaSuccess) return 1;
+  move<<<2, 32>>>(d);
+  if (cudaMemcpy(h, d, 64 * sizeof(particle), cudaMemcpyDeviceToHost) != cudaSuccess) return 1;
+  assert(h[5].pos == 7);
+  assert(h[5].id == 7);
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon flags("--no-dead-code-check") in "A copy of an array of structs keeps the other field" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+struct particle { float pos; int id; };
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere d != NULL && \pointer_length(d) == 32 * gridDim.x;
+  context Perm({:d[\gtid].pos:}, write) ** Perm({:d[\gtid].id:}, 1\2);
+  ensures {:d[\gtid].pos:} == d[\gtid].id;
+@*/
+__global__ void move(particle *d) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  d[i].pos = d[i].id;
+}
+//@ requires cuda_assume_launch_succeeds();
+int main() {
+  particle *d;
+  particle h[64];
+  h[5].id = 7;
+  if (cudaMalloc(&d, 64 * sizeof(particle)) != cudaSuccess) return 1;
+  if (cudaMemcpy(d, h, 64 * sizeof(particle), cudaMemcpyHostToDevice) != cudaSuccess) return 1;
+  move<<<2, 32>>>(d);
+  if (cudaMemcpy(h, d, 64 * sizeof(particle), cudaMemcpyDeviceToHost) != cudaSuccess) return 1;
+  assert(h[5].pos == 7);
+  assert(h[5].id == 8);
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "perm" using silicon in "A kernel reads a field of a struct without permission" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+struct particle { float pos; int id; };
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere d != NULL && \pointer_length(d) == 32 * gridDim.x;
+  context Perm({:d[\gtid].pos:}, write);
+  ensures {:d[\gtid].pos:} == d[\gtid].id;
+@*/
+__global__ void move(particle *d) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  d[i].pos = d[i].id;
+}
+//@ requires cuda_assume_launch_succeeds();
+int main() {
+  particle *d;
+  particle h[64];
+  h[5].id = 7;
+  if (cudaMalloc(&d, 64 * sizeof(particle)) != cudaSuccess) return 1;
+  if (cudaMemcpy(d, h, 64 * sizeof(particle), cudaMemcpyHostToDevice) != cudaSuccess) return 1;
+  move<<<2, 32>>>(d);
+  if (cudaMemcpy(h, d, 64 * sizeof(particle), cudaMemcpyDeviceToHost) != cudaSuccess) return 1;
+  assert(h[5].pos == 7);
+  assert(h[5].id == 7);
+  cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "An array of nested structs, with unique numbers" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+struct vec { float x; float y; };
+struct body { vec pos; vec vel; float mass; };
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere d != NULL && \pointer_length(d) == 32 * gridDim.x;
+  context Perm({:d[\gtid].pos.x:}, write) ** Perm({:d[\gtid].vel.x:}, 1\2);
+  ensures {:d[\gtid].pos.x:} == \old(d[\gtid].pos.x) + d[\gtid].vel.x;
+@*/
+__global__ void step(/*@unique<1>*/ body *d) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  d[i].pos.x += d[i].vel.x;
+}
+//@ requires cuda_assume_launch_succeeds();
+int main() {
+  /*@unique<1>*/ body *d;
+  /*@unique<2>*/ body h[64];
+  h[5].pos.x = 1; h[5].vel.x = 2; h[5].mass = 9;
+  if (cudaMalloc(&d, 64 * sizeof(body)) != cudaSuccess) return 1;
+  if (cudaMemcpy(d, h, 64 * sizeof(body), cudaMemcpyHostToDevice) != cudaSuccess) return 1;
+  step<<<2, 32>>>(d);
+  if (cudaMemcpy(h, d, 64 * sizeof(body), cudaMemcpyDeviceToHost) != cudaSuccess) return 1;
+  assert(h[5].pos.x == 3);
+  assert(h[5].mass == 9);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "Permission for whole structs with a trigger" cuda
+"""
+#include <cuda_runtime.h>
+
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere d != NULL && \pointer_length(d) == 32 * gridDim.x;
+  context Perm({:d[\gtid]:}, write);
+  ensures {:d[\gtid]:}.x == 1;
+@*/
+__global__ void k(float2 *d) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  d[i].x = 1; d[i].y = 2;
+}
+"""
+
+  vercors should verify using silicon in "Structs in constant memory" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+struct option { float price; int years; };
+__constant__ option c_opt[8];
+__constant__ float3 metric = {1.0f, 2.0f, 5.0f};
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 8; Perm({:c_opt[k].price:}, read) ** Perm({:c_opt[k].years:}, read));
+  context Perm(metric.z, read);
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c_opt[3].price + metric.z;
+@*/
+__global__ void use(/*@unique<1>*/ float *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c_opt[3].price + metric.z;
+}
+//@ requires cuda_assume_launch_succeeds();
+int main() {
+  /*@unique<1>*/ float *d;
+  option h[8];
+  float r[64];
+  h[3].price = 4;
+  if (cudaMalloc(&d, 64 * sizeof(float)) != cudaSuccess) return 1;
+  if (cudaMemcpyToSymbol(c_opt, h, 8 * sizeof(option)) != cudaSuccess) return 1;
+  use<<<2, 32>>>(d);
+  if (cudaMemcpy(r, d, 64 * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) return 1;
+  assert(r[9] == 9);
   return 0;
 }
 """

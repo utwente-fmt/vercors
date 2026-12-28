@@ -2005,4 +2005,41 @@ int main() {
   return 0;
 }
 """
+
+  vercors should error withCode "streamUnsupportedContract" in "An array of structs on a stream" cuda
+"""
+// vercors-only: correct, but not supported
+#include <cuda_runtime.h>
+#include <assert.h>
+struct particle { float pos; int id; };
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere d != NULL && \pointer_length(d) == 32 * gridDim.x;
+  context Perm({:d[\gtid].pos:}, write) ** Perm({:d[\gtid].id:}, 1\2);
+  ensures {:d[\gtid].pos:} == d[\gtid].id;
+@*/
+__global__ void move(particle *d) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  d[i].pos = d[i].id;
+}
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  particle *d;
+  particle h[64];
+  h[5].id = 7;
+  if (cudaMalloc(&d, 64 * sizeof(particle)) != cudaSuccess) return 1;
+  if (cudaMemcpy(d, h, 64 * sizeof(particle), cudaMemcpyHostToDevice) != cudaSuccess) return 1;
+  cudaStream_t s;
+  if (cudaStreamCreate(&s) != cudaSuccess) return 1;
+  move<<<2, 32, 0, s>>>(d);
+  cudaMemcpyAsync(h, d, 64 * sizeof(particle), cudaMemcpyDeviceToHost, s);
+  cudaStreamSynchronize(s);
+  assert(h[5].pos == 7);
+  assert(h[5].id == 7);
+  cudaFree(d);
+  return 0;
+}
+"""
 }

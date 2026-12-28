@@ -12,7 +12,6 @@ import vct.col.origin.{
   PointerNull,
   PointerSubscriptError,
   PointerSubscriptToAddBlame,
-  TypeName,
 }
 import vct.col.rewrite.{Generation, Rewriter, RewriterBuilder}
 import vct.result.VerificationError.UserError
@@ -40,16 +39,6 @@ case object DisambiguateLocation extends RewriterBuilder {
       )
   }
 
-  private case class InvalidPatternLocation(expr: Expr[_], cls: Class[_])
-      extends UserError {
-    override def code: String = "byValueClassLocationPattern"
-
-    override def text: String =
-      expr.o.messageInContext(
-        s"A ${cls.o.find[TypeName].map(_.name).getOrElse("class")} value (which will be expanded to permissions for every field) is not allowed in a trigger pattern"
-      )
-  }
-
   override def key: String = "disambiguateLocation"
 
   override def desc: String =
@@ -70,9 +59,9 @@ case class DisambiguateLocation[Pre <: Generation]() extends Rewriter[Pre] {
     expr match {
       case InlinePattern(inner, pattern, group) =>
         if (inner.t.asByValueClass.isDefined) {
-          throw InvalidPatternLocation(
-            expr,
-            inner.t.asByValueClass.get.cls.decl,
+          // The permissions for every field get the pattern
+          return ByValueClassLocation(
+            InlinePattern(dispatch(inner), pattern, group)(expr.o)
           )
         }
         InLinePatternLocation(

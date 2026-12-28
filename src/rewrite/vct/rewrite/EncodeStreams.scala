@@ -196,6 +196,11 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
         case PermPointerIndex(p, _, _) => view(p)
         case _: InLinePatternLocation[Pre] =>
         case _: Location[Pre] => unsupported(n, onlyParams)
+        case Deref(obj, _) if obj.t.asByValueClass.isDefined =>
+          unsupported(
+            n,
+            "arrays of structs are not supported on streams yet; use an array for each field.",
+          )
         case _: HeapDeref[Pre] => unsupported(n, onlyParams)
         case _: DerefHeapVariable[Pre] | _: ArraySubscript[Pre] =>
           unsupported(n, onlyParams)

@@ -124,7 +124,7 @@ case object LangCPPToCol {
     override def code: String = "wrongConstantMemory"
     override def text: String =
       decl.o.messageInContext(
-        "Constant memory (__constant__) is supported for a number, or for an array of numbers with one dimension and a constant size."
+        "Constant memory (__constant__) is supported for a number or a struct of numbers, or for an array of these with one dimension and a constant size."
       )
   }
 
@@ -1296,6 +1296,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   def rewriteUnit(cppUnit: CPPTranslationUnit[Pre]): Unit = {
     checkOneDevice(cppUnit)
     findConstantTables(cppUnit)
+    findAddressedFields(cppUnit)
     // Without main, streams may come from code that is not here
     val hasMain = cppUnit.declarations.exists {
       case func: CPPFunctionDefinition[Pre] =>
@@ -1634,7 +1635,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       cppUnit.declarations.collect {
         case decl: CPPGlobalDeclaration[Pre]
             if decl.decl.specs.exists(_.isInstanceOf[CPPGpuConstant[Pre]]) &&
-              decl.decl.inits.forall(_.init.isDefined) =>
+              decl.decl.inits.forall(_.init.isDefined) &&
+              !decl.decl.specs.exists {
+                case CPPSpecificationType(CPPTArray(_, t)) => isClass(t)
+                case CPPSpecificationType(t) => isClass(t)
+                case _ => false
+              } =>
           (
             CPP.nameFromDeclarator(decl.decl.inits.head.decl),
             decl.decl.specs.exists {
@@ -1754,13 +1760,28 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case None => throw CudaWrongConstant(decl)
       }
     val length = size.getOrElse(BigInt(1))
-    val number =
-      withoutUnique(CPP.unwrappedType(element)) match {
-        case _: IntType[Pre] | _: FloatType[Pre] => true
-        case _ => false
+    // The numbers in a value: one, or for a struct those of its fields
+    def countNumbers(t: Type[Pre]): Int =
+      withoutUnique(CPP.unwrappedType(t)) match {
+        case _: IntType[Pre] | _: FloatType[Pre] => 1
+        case CPPTClass(Ref(cls)) => fieldTypes(cls).map(countNumbers).sum
+        case _ => throw CudaWrongConstant(decl)
       }
-    if (!number)
-      throw CudaWrongConstant(decl)
+    countNumbers(element)
+    def numbersOf(v: Expr[Pre], t: Type[Pre]): Seq[Expr[Post]] =
+      (v, CPP.unwrappedType(t)) match {
+        case (CPPLiteralArray(exprs), CPPTClass(Ref(cls))) =>
+          val fields = fieldTypes(cls)
+          if (exprs.size > fields.size)
+            throw CudaWrongConstant(decl)
+          exprs.zip(fields).flatMap { case (e, f) => numbersOf(e, f) } ++
+            Seq.fill(fields.drop(exprs.size).map(countNumbers).sum)(const[Post](
+              0
+            ))
+        case (_, CPPTClass(_)) | (CPPLiteralArray(_), _) =>
+          throw CudaWrongConstant(decl)
+        case _ => Seq(rw.dispatch(v))
+      }
     val values: Seq[Expr[Pre]] =
       (size, init.init) match {
         case (_, None) => Nil
@@ -1776,6 +1797,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         values,
       )
     val panic = PanicBlame("Constant memory has a fixed size.")
+    val parts = numbers(element, throw CudaWrongConstant(decl))
     val address = rw.globalDeclarations
       .declare(withResult((result: Result[Post]) =>
         function[Post](
@@ -1803,17 +1825,23 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       Seq(j),
       Seq(Seq(at(j.get))),
       (const[Post](values.size) <= j.get && j.get < const[Post](length)) ==>
-        (at(j.get) === const[Post](0)),
+        foldAnd(parts.map(part => part(at(j.get)) === const[Post](0))),
     )
     cudaConstants(RefCPPGlobalDeclaration(decl, idx)) = ConstantMemory(
       address,
       size.isDefined,
       length,
-      perm &* foldAnd(values.zipWithIndex.map { case (v, k) =>
-        at(const[Post](k)) === rw.dispatch(v)
+      perm &* foldAnd(values.zipWithIndex.flatMap { case (v, k) =>
+        parts.zip(numbersOf(v, element)).map { case (part, n) =>
+          part(at(const[Post](k))) === n
+        }
       } :+ zeros),
     )
   }
+
+  private def fieldTypes(cls: CPPGlobalDeclaration[Pre]): Seq[Type[Pre]] =
+    CPP.classDefinition(cls).toSeq.flatMap(_.members)
+      .map(f => CPP.typeOrReturnTypeFromDeclarator(f.specs, f.declarator))
 
   /** Kernels cannot write constant memory. */
   private def checkConstantsRead(func: CPPFunctionDefinition[Pre]): Unit = {
@@ -1822,6 +1850,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case l: CPPLocal[Pre] =>
           isConstantMemory(l) || l.ref.exists(cudaConstantTables.contains)
         case AmbiguousSubscript(base, _) => constant(base)
+        case CPPClassMethodOrFieldAccess(obj, _) => constant(obj)
         case DerefPointer(p) => constant(p)
         case AmbiguousPlus(a, b) => constant(a) || constant(b)
         case AddrOf(inner) => constant(inner)
@@ -4833,6 +4862,31 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   /** `cudaMemcpy(dst, src, n * sizeof(T), kind)` copies n elements of T,
     * through the helper `__vercors_cuda_memcpy` for T from cuda_runtime.h.
     */
+  private def isClass(t: Type[Pre]): Boolean =
+    CPP.unwrappedType(t).isInstanceOf[CPPTClass[Pre]]
+
+  /** The parts of a value of type t: the value itself, or for a struct those of
+    * all its fields. A struct is copied by copying these.
+    */
+  private def numbers(t: Type[Pre], orElse: => Nothing)(
+      implicit o: Origin
+  ): Seq[Expr[Post] => Expr[Post]] =
+    CPP.unwrappedType(t) match {
+      case CPPTClass(Ref(decl)) =>
+        CPP.classDefinition(decl).getOrElse(orElse).members.flatMap { field =>
+          val fieldT = CPP
+            .typeOrReturnTypeFromDeclarator(field.specs, field.declarator)
+          numbers(fieldT, orElse).map(part =>
+            (obj: Expr[Post]) =>
+              part(Deref[Post](obj, cppClassFieldSuccessor.ref(field))(
+                PanicBlame("The copy has permission for all fields.")
+              ))
+          )
+        }
+      case _: CPPTArray[Pre] => orElse
+      case _ => Seq(e => e)
+    }
+
   private def cudaMemcpy(
       inv: CPPInvocation[Pre],
       dst: Expr[Pre],
@@ -4854,10 +4908,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     if (!sameType(element, srcElement))
       throw CudaUnsupportedRuntimeCall(inv)
     def copy(succeeds: Expr[Post]): Expr[Post] =
-      if (isUnique(element) || isUnique(srcElement))
+      if (isUnique(element) || isUnique(srcElement) || isClass(element))
         ProcedureInvocation[Post](
-          uniqueMemcpy(pointerParameter(element), pointerParameter(srcElement))
-            .ref,
+          uniqueMemcpy(
+            pointerParameter(element),
+            pointerParameter(srcElement),
+            numbers(element, throw CudaUnsupportedRuntimeCall(inv)),
+          ).ref,
           Seq(
             rw.dispatch(dstP),
             rw.dispatch(srcP),
@@ -6116,9 +6173,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     * parameters have the same type, while here they differ in their unique. So
     * a procedure with the same contract is made for each pair of types.
     */
-  private def uniqueMemcpy(dstT: Type[Post], srcT: Type[Post])(
-      implicit o: Origin
-  ): Procedure[Post] =
+  private def uniqueMemcpy(
+      dstT: Type[Post],
+      srcT: Type[Post],
+      numbers: Seq[Expr[Post] => Expr[Post]],
+  )(implicit o: Origin): Procedure[Post] =
     uniqueMemcpys.getOrElseUpdate(
       (dstT, srcT), {
         val po = o.where(name = "__vercors_cuda_memcpy_unique")
@@ -6184,7 +6243,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             ),
             ensures = UnitAccountedPredicate(
               context &*
-                allPure(i => at(dst, i) === at(src, i), i => at(dst, i))
+                allPure(
+                  i =>
+                    foldAnd(numbers.map(f => f(at(dst, i)) === f(at(src, i)))),
+                  i => at(dst, i),
+                )
             ),
           )(po)
         )
@@ -6701,6 +6764,56 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  // The names of the fields whose address may be taken; None: of any field
+  private var cppAddressedFields: Option[Set[String]] = None
+  private var cppFieldHeaps: Int = 0
+
+  private def findAddressedFields(cppUnit: CPPTranslationUnit[Pre]): Unit = {
+    def isStruct(t: Type[Pre]): Boolean =
+      CPP.unwrappedType(t).asPointer
+        .exists(p => CPP.unwrappedType(p.element).isInstanceOf[CPPTClass[Pre]])
+    val fields = mutable.Set[String]()
+    var casts = false
+    def addressed(e: Expr[Pre]): Unit =
+      e match {
+        case CPPClassMethodOrFieldAccess(_, name) => fields += name
+        case InlinePattern(inner, _, _) => addressed(inner)
+        case _ =>
+      }
+    cppUnit.foreach {
+      case AddrOf(e) => addressed(e)
+      // A pointer to a struct as a pointer to its first field, or the reverse
+      case CPPCast(e, t)
+          if CPP.unwrappedType(t).asPointer.isDefined &&
+            CPP.unwrappedType(e.t).asPointer.isDefined &&
+            isStruct(t) != isStruct(stripCasts(e).t) &&
+            CPP.unwrappedType(t).asPointer.get.element != TVoid[Pre]() =>
+        casts = true
+      case _ =>
+    }
+    cppAddressedFields = Option.when(!casts)(fields.toSet)
+  }
+
+  /** A field of a struct is a location that a pointer may point to, so it is in
+    * the same heap as all other memory of its type. When its address is not
+    * taken, it gets a heap of its own (a `unique` number that no pointer has).
+    * This only helps the backend: it does not have to find out that p[i].x is
+    * another location than q[j].y.
+    */
+  private def ownHeap(name: String, t: Type[Pre])(
+      implicit o: Origin
+  ): Option[Unique[Post]] = {
+    val simple =
+      CPP.unwrappedType(t) match {
+        case _: IntType[Pre] | _: FloatType[Pre] | TBool() => true
+        case _ => false
+      }
+    Option.when(simple && cppAddressedFields.exists(!_.contains(name))) {
+      cppFieldHeaps += 1
+      Unique[Post](BigInt(1000000) + cppFieldHeaps)
+    }
+  }
+
   /** A struct or class becomes a class with value semantics, as a C struct
     * does. Member access is not relevant for verification.
     */
@@ -6716,10 +6829,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       rw.classDeclarations.collect {
         defn.members.zip(fieldTypes).foreach { case (field, t) =>
           field.drop()
-          cppClassFieldSuccessor(field) = rw.classDeclarations
-            .declare(new InstanceField[Post](rw.dispatch(t), Nil)(
-              field.o.where(name = CPP.nameFromDeclarator(field.declarator))
-            ))
+          val name = CPP.nameFromDeclarator(field.declarator)
+          cppClassFieldSuccessor(field) = rw.classDeclarations.declare(
+            new InstanceField[Post](rw.dispatch(t), ownHeap(name, t).toSeq)(
+              field.o.where(name = name)
+            )
+          )
         }
       }._1
     cppClassSuccessor(decl) = rw.globalDeclarations.declare(

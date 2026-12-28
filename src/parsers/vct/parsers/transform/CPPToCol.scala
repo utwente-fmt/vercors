@@ -3356,16 +3356,30 @@ case class CPPToCol[G](
           new UnresolvedRef[G, Variable[G]](convert(inner)),
           convert(names).map(new UnresolvedRef[G, Variable[G]](_)),
         )
-      case ValInlinePattern(open, pattern, _) =>
+      case ValInlinePattern(open, inner, _) =>
         val groupText = open.filter(_.isDigit)
-        InlinePattern(
-          convert(pattern),
-          open.count(_ == '<'),
+        val group =
           if (groupText.isEmpty)
             0
           else
-            groupText.toInt,
-        )
+            groupText.toInt
+        // A field of an element of an array: {:p[i].f:} is {:p[i]:}.f, since
+        // only the element says which i it is about
+        def pattern(elem: Expr[G]): Expr[G] =
+          elem match {
+            case acc @ CPPClassMethodOrFieldAccess(obj, name)
+                if inElement(obj) =>
+              CPPClassMethodOrFieldAccess(pattern(obj), name)(acc.blame)(acc.o)
+            case other =>
+              InlinePattern(other, open.count(_ == '<'), group)(origin(e))
+          }
+        def inElement(e: Expr[G]): Boolean =
+          e match {
+            case CPPClassMethodOrFieldAccess(obj, _) => inElement(obj)
+            case _: AmbiguousSubscript[G] => true
+            case _ => false
+          }
+        pattern(convert(inner))
       case ValUnfolding(_, predExpr, _, body) =>
         Unfolding(AmbiguousFoldTarget(convert(predExpr)), convert(body))(blame(
           e
