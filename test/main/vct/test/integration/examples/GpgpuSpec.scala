@@ -1963,6 +1963,12 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/StreamPriorities_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/BlackScholes_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/binomialOptions_kernel.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/transpose_kernels.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/saxpy_kernels.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/alignedTypes_kernel.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/quasirandomGenerator_kernel.cu"
+  // The errors of copies and synchronisations are assumed not to happen
+  vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/sharedCtx.cu"
   // findCudaDevice never returns -1
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/inlinePTX.cu"
 
@@ -2512,6 +2518,30 @@ int main() {
   if (cudaMemcpyFromSymbol(r, total, 64 * sizeof(int)) != cudaSuccess) return 1;
   assert(r[9] == 18);
   return 0;
+}
+"""
+
+  vercors should verify using silicon in "Shifts and masks of an unsigned number in C++" cuda
+"""
+#include <cuda_runtime.h>
+//@ requires 0 <= x && x < 4294967296;
+//@ ensures \result == 0 || \result == 1;
+unsigned int last(unsigned int x) { return x & 1; }
+//@ ensures \result == 2147483647;
+unsigned int half() { unsigned int x = 4294967295U; x >>= 1; return x; }
+//@ ensures \result == -1;
+int halfSigned() { int x = -2; x >>= 1; return x; }
+"""
+
+  vercors should fail withCode "structLocalPerm" using silicon in "A loop that reads a local struct needs its permission" cuda
+"""
+#include <cuda_runtime.h>
+//@ context x != NULL && \pointer_length(x) == 4 ** (\forall* int j; 0 <= j && j < 4; Perm({:x[j]:}, write));
+void f(float2 *x) {
+  const float2 v = make_float2(1, 2);
+  /*@ loop_invariant 0 <= i && i <= 4 && x != NULL && \pointer_length(x) == 4;
+      loop_invariant (\forall* int j; 0 <= j && j < 4; Perm({:x[j]:}, write)); @*/
+  for (int i = 0; i < 4; i++) x[i] = v;
 }
 """
 

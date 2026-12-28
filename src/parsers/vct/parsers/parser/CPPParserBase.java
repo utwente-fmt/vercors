@@ -13,7 +13,7 @@ public abstract class CPPParserBase extends Parser
         super(input);
     }
 
-    /** Names of the structs and classes defined so far. */
+    /** Names of the structs, classes, typedefs and type parameters so far. */
     private final Set<String> classNames = new HashSet<>();
 
     /** Records the name of a struct or class once its definition is parsed. */
@@ -25,6 +25,22 @@ public abstract class CPPParserBase extends Parser
                 ParseTree className = child.getChild(child.getChildCount() - 1);
                 classNames.add(className.getText());
             }
+        }
+    }
+
+    /** Records the name that a typedef declares, which is its last token. */
+    protected void collectTypedefName(ParserRuleContext declaration) {
+        if (!declaration.getStart().getText().equals("typedef")) return;
+        Token name = getTokenStream().LT(-2);
+        if (name != null && name.getText().matches("[A-Za-z_][A-Za-z_0-9]*")) {
+            classNames.add(name.getText());
+        }
+    }
+
+    /** Records the name of a type parameter: the T of template <class T>. */
+    protected void collectTypeParameter(ParserRuleContext parameter) {
+        if (parameter.getChildCount() == 2) {
+            classNames.add(parameter.getChild(1).getText());
         }
     }
 

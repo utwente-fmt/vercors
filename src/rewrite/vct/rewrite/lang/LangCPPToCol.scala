@@ -146,6 +146,17 @@ case object LangCPPToCol {
       sub.blame.blame(PointerBounds(sub))
   }
 
+  /** Copying a local that is a struct */
+  private case class StructLocalDeref(local: CPPLocal[_])
+      extends Blame[PointerDerefError] {
+    override def blame(error: PointerDerefError): Unit =
+      error match {
+        case PointerUninitialized(_) =>
+          local.blame.blame(FieldUninitialized(local))
+        case _ => local.blame.blame(StructLocalInsufficientPermission(local))
+      }
+  }
+
   case class CudaConstantAssigned(e: Expr[_]) extends UserError {
     override def code: String = "constantMemoryAssigned"
     override def text: String =
@@ -2121,9 +2132,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         }
       case ref: RefCPPLocalDeclaration[Pre]
           if cppLocalHeapNameSuccessor.contains(ref) =>
-        // TODO: a proper blame once the address of a struct local can be taken
+        // In a loop or after a fork, the permission may be missing
         DerefPointer(HeapLocal[Post](cppLocalHeapNameSuccessor.ref(ref)))(
-          PanicBlame("A struct local can always be accessed")
+          StructLocalDeref(local)
         )
       case ref: RefCPPLocalDeclaration[Pre] =>
         CPP.unwrappedType(local.t) match {

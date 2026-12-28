@@ -480,6 +480,24 @@ void f() {
 }
 """
 
+  vercors should verify using silicon in "Declaring a pointer to a typedef or a type parameter is not a multiplication" cpp
+"""
+typedef int number;
+template <class T>
+//@ requires p != NULL && \pointer_length(p) >= 1 ** Perm(p[0], 1\2);
+//@ ensures \result == p[0];
+T first(T *p) {
+  T *q;
+  q = p;
+  return q[0];
+}
+//@ requires p != NULL && \pointer_length(p) >= 1 ** Perm(p[0], 1\2);
+unsigned int g(unsigned int *p) {
+  number *n;
+  return first<unsigned int>(p);
+}
+"""
+
   vercors should verify using silicon in "Elaborated struct type names" cpp
 """
 struct P { int x; };

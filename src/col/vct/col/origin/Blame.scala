@@ -1472,6 +1472,14 @@ case class FieldUninitialized(node: Expr[_])
   override def inlineDescWithSource(source: String): String =
     s"`$source` may be read before it is written."
 }
+case class StructLocalInsufficientPermission(node: Expr[_])
+    extends ClassDerefError with NodeVerificationFailure {
+  override def code: String = "structLocalPerm"
+  override def descInContext: String =
+    "There may be insufficient permission for this local. (Hint: a local struct is on the heap, so a loop invariant has to keep its permission, e.g. Perm(s, write).)"
+  override def inlineDescWithSource(source: String): String =
+    s"There may be insufficient permission for the local struct `$source`."
+}
 case class ConstantMemoryInsufficientPermission(node: Expr[_])
     extends ClassDerefError with NodeVerificationFailure {
   override def code: String = "constantMemoryPerm"

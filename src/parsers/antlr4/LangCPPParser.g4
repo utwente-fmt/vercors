@@ -409,7 +409,7 @@ aliasDeclaration:
 	Using clangppIdentifier attributeSpecifierSeq? Assign theTypeId Semi;
 
 simpleDeclaration:
-	valEmbedContract? declSpecifierSeq initDeclaratorList? Semi
+	valEmbedContract? declSpecifierSeq initDeclaratorList? Semi {collectTypedefName($ctx);}
 	| valEmbedContract? attributeSpecifierSeq declSpecifierSeq initDeclaratorList Semi;
 
 staticAssertDeclaration:
@@ -815,7 +815,7 @@ typeParameter:
 	(
 		(Template Less templateparameterList Greater)? Class
 		| Typename_
-	) ((Ellipsis? clangppIdentifier?) | (clangppIdentifier? Assign theTypeId));
+	) ((Ellipsis? clangppIdentifier?) | (clangppIdentifier? Assign theTypeId)) {collectTypeParameter($ctx);};
 
 simpleTemplateId:
 	templateName Less templateArgument Greater

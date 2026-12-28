@@ -575,7 +575,7 @@ case class LangSpecificToCol[Pre <: Generation](
           isSigned(left.t),
         )(b.blame)(e.o)
       case b @ AmbiguousBitShr(left, right) =>
-        if (isSigned(left.t)) {
+        if (isSigned(bitOperandType(left))) {
           BitShr(
             dispatch(left),
             dispatch(right),
@@ -634,6 +634,7 @@ case class LangSpecificToCol[Pre <: Generation](
   private def isSigned(t: Type[Pre]): Boolean =
     t match {
       case t: BitwiseType[Pre] => t.signed
+      case TUnique(t: BitwiseType[Pre], _) => t.signed
       case _ => true
     }
 
@@ -686,6 +687,7 @@ case class LangSpecificToCol[Pre <: Generation](
       case BitShl(left, _, _, _) => bitOperandType(left)
       case BitShr(left, _, _) => bitOperandType(left)
       case BitUShr(left, _, _, _) => bitOperandType(left)
+      case AmbiguousBitShr(left, _) => bitOperandType(left)
       case other => cppBaseType(other.t)
     }
 
@@ -709,21 +711,25 @@ case class LangSpecificToCol[Pre <: Generation](
       left: Expr[Pre],
       right: Expr[Pre],
   ): Boolean = {
-    (bitOperandType(left), bitOperandType(right)) match {
-      case (l: BitwiseType[Pre], r: BitwiseType[Pre]) =>
-        if (l.signed == r.signed) { l.signed }
-        else { throw IncompatibleBitVectorSign(op, l.signed, r.signed) }
-      case (TUnique(l: BitwiseType[Pre], _), TUnique(r: BitwiseType[Pre], _)) =>
-        if (l.signed == r.signed) { l.signed }
-        else { throw IncompatibleBitVectorSign(op, l.signed, r.signed) }
-      case (l: BitwiseType[Pre], TUnique(r: BitwiseType[Pre], _)) =>
-        if (l.signed == r.signed) { l.signed }
-        else { throw IncompatibleBitVectorSign(op, l.signed, r.signed) }
-      case (TUnique(l: BitwiseType[Pre], _), r: BitwiseType[Pre]) =>
-        if (l.signed == r.signed) { l.signed }
-        else { throw IncompatibleBitVectorSign(op, l.signed, r.signed) }
-      case _ => throw IndeterminableBitVectorSign(op)
-    }
+    def signed(t: Type[Pre]): Boolean =
+      t match {
+        case t: BitwiseType[Pre] => t.signed
+        case TUnique(t: BitwiseType[Pre], _) => t.signed
+        case _ => throw IndeterminableBitVectorSign(op)
+      }
+    def isNaturalConstant(e: Expr[Pre]): Boolean =
+      e match {
+        case CIntegerValue(v, _) => v >= 0
+        case _ => false
+      }
+    val (l, r) = (signed(bitOperandType(left)), signed(bitOperandType(right)))
+    if (l == r)
+      l
+    // x & 1 with an unsigned x: C converts the 1, which keeps its value
+    else if ((l && isNaturalConstant(left)) || (r && isNaturalConstant(right)))
+      false
+    else
+      throw IncompatibleBitVectorSign(op, l, r)
   }
 
   override def dispatch(

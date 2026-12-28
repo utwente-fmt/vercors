@@ -83,6 +83,8 @@ case class CPPToCol[G](
     String,
     (String, Map[String, Seq[CPPTypeSpecifier[G]]], Map[String, BigInt]),
   ] = mutable.LinkedHashMap()
+  private val longTypeArguments: mutable.Map[String, Seq[CPPTypeSpecifier[G]]] =
+    mutable.Map()
   private var typeSubstitution: Map[String, Seq[CPPTypeSpecifier[G]]] = Map()
   private var valueSubstitution: Map[String, BigInt] = Map()
   // While converting an instance: (template name, instance name)
@@ -125,7 +127,12 @@ case class CPPToCol[G](
             (p, true),
             CPPExprOrTypeSpecifier(None, Some(t: CPPTypeSpecifier[G])),
           ) =>
-        types(p) = Seq(t)
+        types(p) =
+          t match {
+            case CPPTypedefName(name, Seq()) =>
+              longTypeArguments.getOrElse(name, Seq(t))
+            case _ => Seq(t)
+          }
       case (
             (p, false),
             CPPExprOrTypeSpecifier(Some(CIntegerValue(v, _)), None),
@@ -1020,14 +1027,9 @@ case class CPPToCol[G](
   private def shiftRight(l: Expr[G], r: Expr[G], expr: ParserRuleContext)(
       implicit o: Origin
   ): Expr[G] = {
-    // The true in BitUShr will be replaced in LangSpecificToCol. A name
-    // in a contract is not resolved yet, so its type is unknown here:
-    // then the shift is taken to be unsigned (logical).
-    val signed = scala.util.Try(isSigned(l.t) || isSigned(r.t)).getOrElse(false)
-    if (signed)
-      BitShr(l, r, 0)(blame(expr))
-    else
-      BitUShr(l, r, 0, signed = true)(blame(expr))
+    // Whether it is arithmetic or logical depends on the type of the left
+    // operand, which is known in LangSpecificToCol
+    AmbiguousBitShr(l, r)(blame(expr))
   }
 
   def convert(implicit expr: AdditiveExpressionContext): Expr[G] =
@@ -1769,7 +1771,16 @@ case class CPPToCol[G](
         convert(theTypeId) match {
           // Only support one typeSpec
           case Seq(typeSpec) => CPPExprOrTypeSpecifier(None, Some(typeSpec))
-          case _ => ??(templateArgument)
+          // A type of several words, such as unsigned char, as an argument of
+          // a function template: see instantiate
+          case specs =>
+            val types = specs.collect { case t: CPPTypeSpecifier[G] => t }
+            if (types.size != specs.size)
+              ??(templateArgument)
+            val name = types.map(_.toString).mkString("_")
+              .replaceAll("[^A-Za-z0-9_]", "_")
+            longTypeArguments(name) = types
+            CPPExprOrTypeSpecifier(None, Some(CPPTypedefName(name, Nil)))
         }
       case TemplateArgument1(constantExpr) =>
         CPPExprOrTypeSpecifier(Some(convert(constantExpr)), None)
