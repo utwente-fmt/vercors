@@ -621,7 +621,7 @@ object AstBuildHelpers {
   }
 
   def contract[G](
-      blame: Blame[NontrivialUnsatisfiable],
+      blame: Blame[ContractUnsatisfiable],
       requires: AccountedPredicate[G] =
         UnitAccountedPredicate(tt[G])(constOrigin(true)),
       ensures: AccountedPredicate[G] =
@@ -663,7 +663,7 @@ object AstBuildHelpers {
 
   def procedure[G](
       blame: Blame[CallableFailure],
-      contractBlame: Blame[NontrivialUnsatisfiable],
+      contractBlame: Blame[ContractUnsatisfiable],
       returnType: Type[G] = TVoid[G](),
       args: Seq[Variable[G]] = Nil,
       outArgs: Seq[Variable[G]] = Nil,
@@ -704,7 +704,7 @@ object AstBuildHelpers {
 
   def function[G](
       blame: Blame[ContractedFailure],
-      contractBlame: Blame[NontrivialUnsatisfiable],
+      contractBlame: Blame[ContractUnsatisfiable],
       returnType: Type[G] = TVoid(),
       args: Seq[Variable[G]] = Nil,
       typeArgs: Seq[Variable[G]] = Nil,
@@ -743,7 +743,7 @@ object AstBuildHelpers {
 
   def constructor[G](
       blame: Blame[CallableFailure],
-      contractBlame: Blame[NontrivialUnsatisfiable],
+      contractBlame: Blame[ContractUnsatisfiable],
       cls: Ref[G, Class[G]],
       args: Seq[Variable[G]] = Nil,
       outArgs: Seq[Variable[G]] = Nil,

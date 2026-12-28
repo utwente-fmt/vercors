@@ -11,7 +11,7 @@ case object ExampleFiles {
     "examples/concepts/resourceValues",
   ).map(_.replaceAll("/", File.separator))
 
-  val IGNORE_EXTS: Seq[String] = Seq(".h", ".bib", ".xml")
+  val IGNORE_EXTS: Seq[String] = Seq(".h", ".cuh", ".bib", ".xml")
 
   val IGNORE_FILES: Set[String] = Set(
     ".gitignore",

@@ -1,8 +1,51 @@
 package vct.test.integration.examples
 
+import hre.io.LiteralReadable
+import vct.main.modes.Verify
+import vct.options.Options
 import vct.test.integration.helper.VercorsSpec
 
 class ExtractSpec extends VercorsSpec {
+  it should "report the failing pointer occurrence in an extracted invariant" in {
+    val input = LiteralReadable("test.c", """void f(int* a) {
+  //@ extract
+  /*@ loop_invariant a != NULL ||
+                     a[0] == 1; @*/
+  for (int j = 0; j < 1; j++) {}
+}
+""")
+    val options = Options.parse(Array("--backend", "silicon", "--no-smoke-checks", "--debug-mode")).get
+    Verify.verifyWithOptions(options, Seq(input)) match {
+      case Right((failures, _)) =>
+        assert(failures.nonEmpty)
+        assert(failures.forall(_.code == "ptrNull"))
+        assert(failures.forall(_.position.contains("test.c:4")), failures.map(_.position))
+      case Left(error) => assert(false, s"Verification failed unexpectedly: $error")
+    }
+  }
+
+  it should "report the failing pointer occurrence for a written extracted local" in {
+    val input = LiteralReadable("test.c", """void f(int* a) {
+  int *p = a;
+  /*@ extract frame
+    requires p != NULL ||
+             p[0] == 1;
+    ensures true;
+  { @*/
+    p = NULL;
+  /*@ } @*/
+}
+""")
+    val options = Options.parse(Array("--backend", "silicon", "--no-smoke-checks", "--debug-mode")).get
+    Verify.verifyWithOptions(options, Seq(input)) match {
+      case Right((failures, _)) =>
+        assert(failures.nonEmpty)
+        assert(failures.forall(_.code == "ptrNull"))
+        assert(failures.forall(_.position.contains("test.c:5")), failures.map(_.position))
+      case Left(error) => assert(false, s"Verification failed unexpectedly: $error")
+    }
+  }
+
   // An example of extract and frame in each language
   vercors should verify using anyBackend example "concepts/extract/knowledge-framing.pvl"
   vercors should verify using silicon example "concepts/extract/knowledge-framing.c"
@@ -98,6 +141,94 @@ void f(int* a) {
 }
 """
 
+  vercors should verify using silicon in "Labeled extracted while loop with an invariant" c
+"""
+//@ ensures \result == 4;
+int f() {
+  int x = 0;
+  /*@ extract loop_invariant 0 <= x && x <= 4; @*/
+  outer: while (x < 4) {
+    x = x + 1;
+  }
+  return x;
+}
+"""
+
+  vercors should verify using silicon in "Labeled while loop with an invariant after the label" c
+"""
+//@ ensures \result == 4;
+int f() {
+  int x = 0;
+  outer:
+  /*@ loop_invariant 0 <= x && x <= 4; @*/
+  while (x < 4) {
+    x = x + 1;
+  }
+  return x;
+}
+"""
+
+  vercors should verify using silicon in "Labeled while loop with an invariant before the label" c
+"""
+//@ ensures \result == 4;
+int f() {
+  int x = 0;
+  /*@ loop_invariant 0 <= x && x <= 4; @*/
+  outer: while (x < 4) {
+    x = x + 1;
+  }
+  return x;
+}
+"""
+
+  vercors should verify using silicon in "Labeled while loop with split invariants" c
+"""
+//@ ensures \result == 4;
+int f() {
+  int x = 0;
+  /*@ loop_invariant 0 <= x; @*/
+  outer:
+  /*@ loop_invariant x <= 4; @*/
+  inner: while (x < 4) {
+    x = x + 1;
+  }
+  return x;
+}
+"""
+
+  vercors should fail withCode "notMaintained:false" using silicon in "Labeled while loop with an invalid preceding invariant" c
+"""
+void f() {
+  int x = 0;
+  /*@ loop_invariant x == 0; @*/
+  outer: while (x < 4) {
+    x = x + 1;
+  }
+}
+"""
+
+  vercors should verify using silicon flag "--no-smoke-checks" in "Labeled extracted while loop without smoke checks" c
+"""
+//@ ensures \result == 4;
+int f() {
+  int x = 0;
+  /*@ extract loop_invariant 0 <= x && x <= 4; @*/
+  outer: while (x < 4) {
+    x = x + 1;
+  }
+  return x;
+}
+"""
+
+  vercors should error withCode "parseError" in "Labeled non-loop after extract with an invariant" c
+"""
+void f() {
+  int x;
+  /*@ extract loop_invariant true; @*/
+  outer: x = 1;
+}
+"""
+
   vercors should error withCode "parseError" in "Contract clauses after extract before something that is not a loop" c
 """
 void f(int* a) {
@@ -135,7 +266,7 @@ void f(int* a) {
 """
 
   // The smoke check of the postcondition of an extracted part used to crash
-  vercors should fail withCode "framePost:false,extractPostUnsatisfiable" using silicon in "Extracted part with an unsatisfiable postcondition" c
+  vercors should fail withCode "framePost:false,postUnsatisfiable" using silicon in "Extracted part with an unsatisfiable postcondition" c
 """
 void f(int x) {
   /*@ extract frame
@@ -202,4 +333,5 @@ void f(int* a) {
   }
 }
 """
+
 }

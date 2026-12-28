@@ -24,6 +24,22 @@ case object Extract {
   private def ExtractOrigin(name: String): Origin =
     Origin(Seq(PreferredName(Seq(name)), LabelContext("extracted")))
 
+  def substituteLocals[G](
+      subs: Map[Expr[G], Expr[G]],
+      typeSubs: Map[TVar[G], Type[G]] = Map.empty[TVar[G], Type[G]],
+  ): Substitute[G] =
+    new Substitute[G](subs, typeSubs) {
+      override def dispatch(expr: Expr[G]): Expr[G] =
+        expr match {
+          case occurrence @ (Local(_) | HeapLocal(_)) =>
+            this.subs.get(occurrence) match {
+              case Some(Local(ref)) => Local(ref)(occurrence.o)
+              case _ => super.dispatch(expr)
+            }
+          case _ => super.dispatch(expr)
+        }
+    }
+
   /** Note: expressions must be free of assignments to locals (not necessarily
     * all side effects), and type variables.
     */
@@ -126,22 +142,23 @@ case class Extract[G]() {
       )(ExtractOrigin(""))
     }.to(ListMap)
 
-  def extract(expr: Expr[G]): Expr[G] =
-    Substitute(updateExprs(expr), updateTypes(expr)).dispatch(expr)
+  private def substitution(node: Node[G]): Substitute[G] =
+    substituteLocals(updateExprs(node), updateTypes(node))
 
-  def extract(typ: Type[G]): Type[G] =
-    Substitute(updateExprs(typ), updateTypes(typ)).dispatch(typ)
+  def extract(expr: Expr[G]): Expr[G] = substitution(expr).dispatch(expr)
+
+  def extract(typ: Type[G]): Type[G] = substitution(typ).dispatch(typ)
 
   /** Note: statements must not have jumps into them, or jumps out of the
     * statement.
     */
   def extract(stat: Statement[G]): Statement[G] = {
-    val sub = Substitute(updateExprs(stat), updateTypes(stat))
+    val sub = substitution(stat)
     sub.labelDecls.scope { sub.dispatch(stat) }
   }
 
   def extract(decr: DecreasesClause[G]): DecreasesClause[G] = {
-    val sub = Substitute(updateExprs(decr), updateTypes(decr))
+    val sub = substitution(decr)
     sub.labelDecls.scope { sub.dispatch(decr) }
   }
 

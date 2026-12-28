@@ -7,7 +7,7 @@ import org.javabip.api.PortType;
 /*[/expect bipComponentInvariantNotEstablished:false]*/
 @ComponentType(initial = INIT, name = NAME)
 @StatePredicate(state = "xyz", expr = "true")
-@Invariant("false")
+@Invariant("0 > 1")
 @Port(name = GO, type = PortType.enforceable)
 public class GuardIsUsed {
     public static final String INIT = "initialState";

@@ -64,6 +64,24 @@ __kernel void addArrays(__global int* a, int size) {
 }
       """
 
+  vercors should fail withCode "postExtractedKernelFailed:false,postExtractedKernelUnsatisfiable" using silicon in "Extracted kernel with an unsatisfiable postcondition" c
+    """
+#include <opencl.h>
+
+/*@ extract_body
+  kernel_dim 1;
+  context get_local_size(0) == 32;
+  context get_num_groups(0) == 10;
+  context a != NULL && \pointer_length(a) >= get_local_size(0)*get_num_groups(0);
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} > 0 && {:a[\gtid]:} < 0;
+@*/
+__kernel void f(__global int* a) {
+    int tid = get_global_id(0);
+    a[tid] = tid;
+}
+      """
+
   vercors should fail withCode "callDecreasesFailed" using silicon in "Nondecreasing kernel with extracted body" opencl
     """
 // vercors-only: host code that calls the kernel directly is not valid OpenCL
@@ -554,7 +572,7 @@ __global__ void k() {
 }
 """
 
-  vercors should fail withCode "inconsistent:perm" using silicon in "Barrier permission too large once scaled over all threads in 2D" cuda
+  vercors should fail withCode "inconsistent:perm,kernelBarrierUnsatisfiable" using silicon in "Barrier permission too large once scaled over all threads in 2D" cuda
 """
 #include <cuda.h>
 /*@
@@ -1182,6 +1200,7 @@ int main() {
   int* d;
   cudaMalloc(&d, 32 * sizeof(int));
   k<<<1, 32>>>(d);
+  getLastCudaError("launch");
   checkCudaErrors(cudaMemcpy(h, d, 32 * sizeof(int), cudaMemcpyDeviceToHost));
   //@ assert h[0] == 1;
   cudaFree(d);
@@ -1843,7 +1862,7 @@ int main() {
   ensures {:a[\gtid]:} == 1;
 @*/
 __global__ void k(int* a) { a[threadIdx.x] = 1; }
-//@ requires cuda_assume_alloc_succeeds() && cuda_assume_mapped_memory() && cuda_assume_launch_succeeds();
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_mapped_memory() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
 int main() {
   int* h;
   int* d;
@@ -1955,7 +1974,7 @@ __global__ void one(int *a) {
 }
 
 // The CUDA calls are not checked
-//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_mapped_memory();
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_mapped_memory() && cuda_assume_streams_succeed();
 int main() {
   int *h;
   int *d;

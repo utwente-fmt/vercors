@@ -45,6 +45,8 @@ case object ParBlockEncoder extends RewriterBuilder {
           ).blame(preFailed)
         case FramedProofPostFailed(failure, _) =>
           region.blame.blame(ParPreconditionFailed(failure, region))
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          region.blame.blame(ParPreconditionUnsatisfiable(region))
       }
   }
 
@@ -57,6 +59,10 @@ case object ParBlockEncoder extends RewriterBuilder {
           block.blame.blame(ParPreconditionFailed(failure, block))
         case FramedProofPostFailed(failure, _) =>
           block.blame.blame(ParBlockPostconditionFailed(failure, block))
+        case NontrivialPreconditionUnsatisfiable(_) =>
+          block.blame.blame(ParPreconditionUnsatisfiable(block))
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          block.blame.blame(ParBlockPostconditionUnsatisfiable(block))
       }
   }
 
@@ -89,10 +95,13 @@ case object ParBlockEncoder extends RewriterBuilder {
       extends Blame[FramedProofFailure] {
     override def blame(error: FramedProofFailure): Unit =
       error match {
-        case FramedProofPreFailed(_, _) =>
+        case FramedProofPreFailed(_, _) |
+            NontrivialPreconditionUnsatisfiable(_) =>
           PanicBlame("Barrier consistency proof requires true").blame(error)
         case FramedProofPostFailed(failure, _) =>
           barrier.blame.blame(ParBarrierInconsistent(failure, barrier))
+        case NontrivialPostconditionUnsatisfiable(_) =>
+          barrier.blame.blame(ParBarrierUnsatisfiable(barrier))
       }
   }
 }
@@ -150,13 +159,14 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
       val nonQuantVars = vars.diff(quantVars)
 
       // Only resources are scaled: a pure fact that does not depend on a
-      // variable holds for all its values alike.
+      // variable holds for all its values alike. (This looks at the type before
+      // the rewrite: a rewritten function does not have its declaration yet.)
       val scale =
-        (x: Expr[Post]) =>
-          if (x.t != TResource[Post]())
-            x
+        (x: Expr[Pre]) =>
+          if (x.t != TResource[Pre]())
+            dispatch(x)
           else
-            nonQuantVars.foldLeft(x)((body, iter) => {
+            nonQuantVars.foldLeft(dispatch(x))((body, iter) => {
               val scale = to(iter) - from(iter)
               Scale(scale, body)(PanicBlame(
                 "Par block was checked to be non-empty"
@@ -164,7 +174,7 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
             })
 
       if (quantVars.isEmpty)
-        scale(dispatch(e))
+        scale(e)
       else
         variables.scope {
           localHeapVariables.scope {
@@ -185,19 +195,19 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
                   Forall(
                     variables.dispatch(bindings ++ quantVars),
                     Nil,
-                    range ==> scale(dispatch(body)),
+                    range ==> scale(body),
                   )(body.o)
                 case s @ Starall(bindings, Nil, body) =>
                   Starall(
                     variables.dispatch(bindings ++ quantVars),
                     Nil,
-                    range ==> scale(dispatch(body)),
+                    range ==> scale(body),
                   )(s.blame)(body.o)
                 case other =>
                   Starall(
                     variables.dispatch(quantVars),
                     Nil,
-                    range ==> scale(dispatch(other)),
+                    range ==> scale(other),
                   )(ParBlockNotInjective(block, other))(other.o)
               }
             implies.map(i => Implies(dispatch(i._1), res)(i._2)).getOrElse(res)
