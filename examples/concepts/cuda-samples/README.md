@@ -5,8 +5,8 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | | Samples |
 |---|---|
 | Verified, the whole program or its main part | 14 |
-| Only the kernel verified | 5 |
-| In scope, not verified yet | 29 |
+| Only the kernel verified | 7 |
+| In scope, not verified yet | 27 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
@@ -30,17 +30,19 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (5)
+## Only the kernel (7)
 
 | Sample | What |
 |---|---|
+| BlackScholes | the kernel (`BlackScholes_kernel.cu`); the host uses arrays of float as arrays of float2 |
+| binomialOptions | the kernel (`binomialOptions_kernel.cu`), for floats |
 | vectorAddDrv | the kernel (`vectorAdd_kernel.cu`); the host uses the driver API |
 | vectorAddMMAP | the same kernel; the host uses the driver API |
 | vectorAdd_nvrtc | the same kernel; the host compiles it at run time |
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (29)
+## In scope, not verified yet (27)
 
 | Sample | What is missing or hard |
 |---|---|
@@ -61,8 +63,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | cudaCompressibleMemory | the block and the grid size are both unknown (nonlinear) |
 | globalToShmemAsyncCopy | `cuda::pipeline` and asynchronous copies to shared memory |
 | newdelete | `new`, `delete` and virtual functions in kernels |
-| binomialOptions | constant memory with structs |
-| BlackScholes | arrays of structs in kernel contracts |
 | dwtHaar1D | no single missing feature known yet |
 | dxtc | constant memory with structs (`float3`) |
 | fastWalshTransform | strides that are powers of two (nonlinear) |

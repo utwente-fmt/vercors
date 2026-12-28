@@ -1208,33 +1208,50 @@ case class CPPToCol[G](
       case PostfixExpression2(_, _, _, _) => ??(expr)
       // cudaMemcpyToSymbol(symbol, src, count, offset = 0,
       //   kind = cudaMemcpyHostToDevice): a copy to the address of the symbol,
-      // that the device has
+      // that the device has. cudaMemcpyFromSymbol(dst, symbol, count,
+      //   offset = 0, kind = cudaMemcpyDeviceToHost) is the reverse.
       case PostfixExpression3(target, _, Some(argList), _, None, None)
-          if target.getText == "cudaMemcpyToSymbol" ||
-            target.getText == "cudaMemcpyToSymbolAsync" =>
+          if Set("cudaMemcpyToSymbol", "cudaMemcpyFromSymbol")
+            .contains(target.getText.stripSuffix("Async")) =>
+        val to = target.getText.startsWith("cudaMemcpyTo")
         def isZero(e: Expr[G]): Boolean =
           e match {
             case CIntegerValue(v, _) => v == 0
             case _ => false
           }
-        val (symbol, src, count, rest) =
+        val (dst, src, count, rest) =
           convert(argList) match {
-            case symbol +: src +: count +: rest => (symbol, src, count, rest)
+            case dst +: src +: count +: rest => (dst, src, count, rest)
             case _ => ??(expr)
           }
-        // Only copies to the start of the symbol
+        // Only copies to or from the start of the symbol
         if (!rest.headOption.forall(isZero))
           ??(expr)
         CPPInvocation(
           CPPLocal[G](
-            if (target.getText == "cudaMemcpyToSymbol")
-              "cudaMemcpy"
+            if (target.getText.endsWith("Async"))
+              "cudaMemcpyAsync"
             else
-              "cudaMemcpyAsync",
+              "cudaMemcpy",
             Nil,
           )(blame(expr)),
-          Seq(AddrOf(symbol), src, count, rest.lift(1).getOrElse(c_const(1))) ++
-            rest.drop(2),
+          Seq(
+            if (to)
+              AddrOf(dst)
+            else
+              dst,
+            if (to)
+              src
+            else
+              AddrOf(src),
+            count,
+            rest.lift(1).getOrElse(c_const(
+              if (to)
+                1
+              else
+                2
+            )),
+          ) ++ rest.drop(2),
           Nil,
           Nil,
         )(blame(expr))

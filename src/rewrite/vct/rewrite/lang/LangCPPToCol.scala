@@ -124,7 +124,7 @@ case object LangCPPToCol {
     override def code: String = "wrongConstantMemory"
     override def text: String =
       decl.o.messageInContext(
-        "Constant memory (__constant__) is supported for a number or a struct of numbers, or for an array of these with one dimension and a constant size."
+        "Globals of the device (__constant__, __device__) are supported for a number or a struct of numbers, or for an array of these with one dimension and a constant size."
       )
   }
 
@@ -1605,9 +1605,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private val cppGlobalConstants
       : mutable.Map[RefCPPGlobalDeclaration[Pre], Expr[Pre]] = mutable.Map()
 
-  /** Constant memory (`__constant__`): a function that gives the address, the
-    * size (None: not an array), and the assertion about its permissions and
-    * values when the program starts.
+  /** Constant memory (`__constant__`), or another global in the memory of the
+    * device (`__device__`), which kernels can also write. These have a function
+    * that gives the address, the size (None: not an array), and the assertion
+    * about its permissions and values when the program starts.
     */
   private case class ConstantMemory(
       address: Function[Post],
@@ -1848,7 +1849,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     def constant(e: Expr[Pre]): Boolean =
       e match {
         case l: CPPLocal[Pre] =>
-          isConstantMemory(l) || l.ref.exists(cudaConstantTables.contains)
+          l.ref.exists {
+            case RefCPPGlobalDeclaration(decl, _) =>
+              decl.decl.specs.exists(_.isInstanceOf[CPPGpuConstant[Pre]])
+            case _ => false
+          }
         case AmbiguousSubscript(base, _) => constant(base)
         case CPPClassMethodOrFieldAccess(obj, _) => constant(obj)
         case DerefPointer(p) => constant(p)
@@ -1947,7 +1952,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               )
             declared = true
           case None
-              if decl.decl.specs.exists(_.isInstanceOf[CPPGpuConstant[Pre]]) =>
+              if decl.decl.specs.exists(s =>
+                s.isInstanceOf[CPPGpuConstant[Pre]] ||
+                  s.isInstanceOf[CPPCudaDeviceFunction[Pre]]
+              ) =>
             declareConstantMemory(decl, idx, namedO)
           // A global constant with a literal value, such as
           // `const int N = 64;`, is that value: then it needs no permission.

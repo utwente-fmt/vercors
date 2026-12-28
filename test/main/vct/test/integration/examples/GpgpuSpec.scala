@@ -1962,6 +1962,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/streamOrderedAllocation.cu"
   vercors should verify using silicon example "concepts/cuda-samples/StreamPriorities_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/BlackScholes_kernel.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/binomialOptions_kernel.cu"
   // findCudaDevice never returns -1
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/inlinePTX.cu"
 
@@ -2484,6 +2485,32 @@ int main() {
   use<<<2, 32>>>(d);
   if (cudaMemcpy(r, d, 64 * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) return 1;
   assert(r[9] == 9);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "A global array in the memory of the device" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+__device__ int total[64];
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context Perm({:total[\gtid]:}, write);
+  ensures {:total[\gtid]:} == \old(total[\gtid]) + \gtid;
+@*/
+__global__ void add() {
+  total[blockIdx.x * blockDim.x + threadIdx.x] += blockIdx.x * blockDim.x + threadIdx.x;
+}
+//@ requires cuda_assume_launch_succeeds();
+int main() {
+  int r[64];
+  add<<<2, 32>>>();
+  add<<<2, 32>>>();
+  if (cudaMemcpyFromSymbol(r, total, 64 * sizeof(int)) != cudaSuccess) return 1;
+  assert(r[9] == 18);
   return 0;
 }
 """
