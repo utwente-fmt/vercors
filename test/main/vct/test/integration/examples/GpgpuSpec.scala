@@ -3479,6 +3479,7 @@ int main() {
 #include <cuda_runtime.h>
 /*@
   extract_body
+  kernel_dim 1;
   context blockDim.x == 64 && gridDim.x == 4;
   context_everywhere a != NULL && \pointer_length(a) == 64 * gridDim.x + 8;
   context Perm({:a[threadIdx.x + 64 * blockIdx.x + 8]:}, write);
@@ -3491,15 +3492,16 @@ __global__ void kernel(/*@unique<1>*/ int *a) {
 }
 """
 
-  vercors should fail withCode "postFailed:false" using silicon in "The contract of a kernel that assigns its parameter is about the argument" cuda
+  vercors should fail withCode "postExtractedKernelFailed:false" using silicon in "Kernel that assigns its parameter, wrong value" cuda
 """
 #include <cuda_runtime.h>
 /*@
   extract_body
+  kernel_dim 1;
   context blockDim.x == 64 && gridDim.x == 4;
   context_everywhere a != NULL && \pointer_length(a) == 64 * gridDim.x + 8;
   context Perm({:a[threadIdx.x + 64 * blockIdx.x + 8]:}, write);
-  ensures \pointer_length(a) == 64 * gridDim.x;
+  ensures a[threadIdx.x + 64 * blockIdx.x + 8] == 6;
 @*/
 __global__ void kernel(/*@unique<1>*/ int *a) {
   a = a + 8;
@@ -3511,7 +3513,7 @@ __global__ void kernel(/*@unique<1>*/ int *a) {
   vercors should verify using silicon in "Lowest set bit" cuda
 """
 #include <cuda_runtime.h>
-void f() {
+__device__ void f() {
   int r = __ffs(1024);
   //@ assert r == 11;
 }
@@ -3520,7 +3522,7 @@ void f() {
   vercors should fail withCode "assertFailed:false" using silicon in "Lowest set bit counts from one" cuda
 """
 #include <cuda_runtime.h>
-void f() {
+__device__ void f() {
   int r = __ffs(1024);
   //@ assert r == 10;
 }
