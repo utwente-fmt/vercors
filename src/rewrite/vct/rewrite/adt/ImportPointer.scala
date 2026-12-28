@@ -9,7 +9,7 @@ import vct.col.ref.{LazyRef, Ref}
 import vct.col.rewrite.{ClassToRef, Generation}
 import vct.col.util.AstBuildHelpers.{functionInvocation, _}
 import vct.col.util.SuccessionMap
-import vct.result.VerificationError.Unreachable
+import vct.result.VerificationError.{Unreachable, UserError}
 import vct.rewrite.LowerHeapVariables
 
 import scala.collection.mutable
@@ -44,6 +44,23 @@ case object ImportPointer extends ImportADTBuilder("pointer") {
   private val PointerToAdtOrigin: Origin = Origin(
     Seq(LabelContext("adtPointer, pointerToAdt function"))
   )
+
+  /** The values are only moved where the stream holds a permission. When there
+    * are many permissions, the backend may still not find that in time.
+    */
+  private case class StreamMoveUnknown(o: Origin) extends UserError {
+    override def code: String = "streamMoveUnknown"
+    override def text: String =
+      o.messageInContext(
+        "The backend could not decide which permissions the stream holds here. This is a limitation of the verifier, not an error in the program. (Hint: a higher --backend-option=--checkTimeout=<ms>, or less memory in one function, may help.)"
+      )
+  }
+
+  private case class StreamMoveIncomplete(o: Origin)
+      extends Blame[VerificationFailure] {
+    override def blame(error: VerificationFailure): Unit =
+      throw StreamMoveUnknown(o)
+  }
 
   private case class PointerNullOptNone(
       inner: Blame[PointerNull],
@@ -452,7 +469,7 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
     else {
       val s = new Variable[Post](TInt())(o.where(name = "from_stream"))
       val t = new Variable[Post](TInt())(o.where(name = "to_stream"))
-      val panic = PanicBlame("The stream holds the permission.")
+      val panic = StreamMoveIncomplete(o)
       def field(
           element: Type[Pre],
           unique: Option[BigInt],

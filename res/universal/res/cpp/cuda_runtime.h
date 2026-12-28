@@ -466,6 +466,17 @@ cudaError_t cudaMemsetAsync(void* devPtr, int value, size_t count, cudaStream_t 
 cudaError_t cudaMallocAsync(void** devPtr, size_t size, cudaStream_t stream);
 cudaError_t cudaFreeAsync(void* devPtr, cudaStream_t stream);
 
+// The product of the lowest 24 bits: that of the numbers when these fit
+//@ requires -8388608 <= x && x < 8388608 && -8388608 <= y && y < 8388608;
+//@ ensures \result == x * y;
+int __mul24(int x, int y);
+//@ requires 0 <= x && x < 16777216 && 0 <= y && y < 16777216;
+//@ ensures \result == x * y;
+unsigned int __umul24(unsigned int x, unsigned int y);
+// The position of the lowest bit that is set, from 1; 0 when there is none
+//@ ensures 0 <= \result && \result <= 32 && (\result == 0) == (x == 0);
+int __ffs(int x);
+
 // Memory pools. The attributes of a pool have no influence on verification.
 typedef long cudaMemPool_t;
 #define cudaMemPoolAttrReleaseThreshold 4

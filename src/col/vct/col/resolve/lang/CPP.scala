@@ -44,6 +44,11 @@ case object CPP {
   val NUMBER_LIKE_SPECIFIERS: Seq[Seq[CPPDeclarationSpecifier[_]]] =
     for (prefix <- NUMBER_LIKE_PREFIXES; t <- NUMBER_LIKE_TYPES)
       yield prefix ++ t
+  // `unsigned` is `unsigned int`
+  private val INT_WITHOUT_TYPE: Seq[Seq[CPPDeclarationSpecifier[_]]] = Seq(
+    Seq(CPPUnsigned()),
+    Seq(CPPSigned()),
+  )
 
   case class DeclaratorInfo[G](
       params: Option[Seq[CPPParam[G]]],
@@ -186,7 +191,9 @@ case object CPP {
       case Seq(CPPVoid()) => TVoid()
       case Seq(CPPChar()) => TChar()
       case Seq(CPPSigned() | CPPUnsigned(), CPPChar()) => TChar()
-      case t if CPP.NUMBER_LIKE_SPECIFIERS.contains(t) => {
+      case t
+          if CPP.NUMBER_LIKE_SPECIFIERS.contains(t) ||
+            CPP.INT_WITHOUT_TYPE.contains(t) => {
         val cint = TCInt[G]()
         cint.signed = isSigned(specs);
         // The sizes of the usual 64-bit Linux target (LP64), as nvcc uses;

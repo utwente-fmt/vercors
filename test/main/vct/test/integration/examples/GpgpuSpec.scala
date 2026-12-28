@@ -1960,6 +1960,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/simpleStreams.cu"
   vercors should verify using silicon example "concepts/cuda-samples/systemWideAtomics.cu"
   vercors should verify using silicon example "concepts/cuda-samples/streamOrderedAllocation.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/StreamPriorities_kernel.cu"
   // findCudaDevice never returns -1
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/inlinePTX.cu"
 
@@ -1993,6 +1994,14 @@ int main() {
   unnamed(a, r);
   return first(p);
 }
+"""
+
+  vercors should verify using silicon in "Unsigned without int in C++" cuda
+"""
+#include <cuda_runtime.h>
+//@ requires b != 0;
+//@ ensures \result == a / b;
+unsigned div(unsigned a, unsigned b) { unsigned q = a / b; return q; }
 """
 
   vercors should verify using silicon in "Bitwise complement in C++" cuda

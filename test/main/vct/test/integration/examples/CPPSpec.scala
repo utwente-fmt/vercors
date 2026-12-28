@@ -777,9 +777,17 @@ int next(const P &p) {
 }
 """
 
-  vercors should error withCode "cppTypeNotSupported" in "Non-const reference parameter" cpp
+  // The argument changes at the caller too
+  vercors should verify using silicon in "Non-const reference parameter" cpp
 """
+//@ context Perm(x, write);
+//@ ensures x == \old(x) + 1;
 void inc(int &x) { x = x + 1; }
+void f() {
+  int y = 3;
+  inc(y);
+  //@ assert y == 4;
+}
 """
 
   // float arithmetic has a float type, which is promoted to double
