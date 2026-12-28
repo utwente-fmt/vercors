@@ -157,6 +157,12 @@ case object LangCPPToCol {
       }
   }
 
+  private case class LaunchDimensionBlame(launch: CPPCudaKernelLaunch[_])
+      extends Blame[ClassDerefError] {
+    override def blame(error: ClassDerefError): Unit =
+      launch.blame.blame(LaunchDimensionPermission(launch))
+  }
+
   case class CudaConstantAssigned(e: Expr[_]) extends UserError {
     override def code: String = "constantMemoryAssigned"
     override def text: String =
@@ -1426,13 +1432,18 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case _ =>
     }
 
-  // cuda_event_record and cuda_record_stream from cuda_runtime.h
+  // Functions from cuda_runtime.h that the encoding uses
   private val cudaFunctions: mutable.Map[String, Function[Pre]] = mutable.Map()
 
   def storeIfCudaFunction(f: Function[Pre]): Unit =
-    f.o.find[SourceName].map(_.name)
-      .filter(Set("cuda_event_record", "cuda_record_stream").contains)
-      .foreach(cudaFunctions(_) = f)
+    f.o.find[SourceName].map(_.name).filter(
+      Set(
+        "cuda_event_record",
+        "cuda_record_stream",
+        "cuda_assume_copies_succeed",
+        "cuda_assume_launch_succeeds",
+      ).contains
+    ).foreach(cudaFunctions(_) = f)
 
   private def cudaFunction(name: String, node: Node[Pre], arg: Expr[Post])(
       implicit o: Origin
@@ -2353,6 +2364,17 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       // (the pointer) is not modelled, so it can only be used as a statement
       case (CPPLocal("memset", Seq()), Seq(ptr, value, bytes)) =>
         return cudaMemset(inv, ptr, value, bytes, mayFail = false, None)
+      // memcpy on the host, as memset
+      case (CPPLocal("memcpy", Seq()), Seq(dst, src, bytes)) =>
+        return cudaMemcpy(
+          inv,
+          dst,
+          src,
+          bytes,
+          c_const[Pre](0),
+          None,
+          onHost = true,
+        )
       case (CPPLocal("cudaMemset", Seq()), Seq(ptr, value, bytes)) =>
         // cudaMemset does not wait until it is done
         return cudaMemset(
@@ -4768,6 +4790,33 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     "cudaEventElapsedTime",
   )
 
+  /** The user cannot mention the error of an asynchronous copy that failed
+    * later. When it is assumed that this does not happen, all loops keep that
+    * there is no such error.
+    */
+  def loopInvariant(inv: LoopInvariant[Pre]): LoopContract[Post] =
+    cudaPendingErrorVar.topOption match {
+      case None => rw.rewriteDefault(inv)
+      case Some(pending) =>
+        implicit val o: Origin = inv.o
+        def assumed(name: String): Expr[Post] =
+          FunctionInvocation[Post](
+            rw.succ(
+              cudaFunctions
+                .getOrElse(name, throw CudaRuntimeHelperMissing(inv, name))
+            ),
+            Nil,
+            Nil,
+            Nil,
+            Nil,
+          )(PanicBlame("It has no precondition."))
+        inv.rewrite(invariant =
+          ((assumed("cuda_assume_copies_succeed") &&
+            assumed("cuda_assume_launch_succeeds")) ==>
+            (pending.get === const[Post](0))) &* rw.dispatch(inv.invariant)
+        )
+    }
+
   /** A function that is only declared, with a contract about the runtime of
     * CUDA. It may do anything that its contract allows. (Other functions that
     * are only declared are mostly those of the C library.)
@@ -4913,6 +4962,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       bytes: Expr[Pre],
       kind: Expr[Pre],
       stream: Option[Expr[Post]],
+      onHost: Boolean = false,
   ): Expr[Post] = {
     implicit val o: Origin = inv.o
     val dstP = stripCasts(dst)
@@ -4966,6 +5016,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           Nil,
         )(inv.blame)
       }
+    // memcpy does not fail, and has nothing to do with the GPU
+    if (onHost)
+      return With(Eval(copy(tt[Post])), cudaStatus())
     def effect(succeeds: Expr[Post]): Statement[Post] =
       stream match {
         case None if mayReturnEarly(kind) =>
@@ -6686,6 +6739,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             p,
             "memset sets host memory, but this points to device memory; use cudaMemset.",
           )
+        case CPPInvocation(CPPLocal("memcpy", _), Seq(dst, src, _), _, _)
+            if device(dst) || device(src) =>
+          throw CudaWrongMemoryKind(
+            n.asInstanceOf[Expr[Pre]],
+            "memcpy copies host memory, but this points to device memory; use cudaMemcpy.",
+          )
         case CPPInvocation(CPPLocal("cudaFreeHost", _), Seq(p), _, _)
             if device(p) =>
           throw CudaWrongMemoryKind(
@@ -7296,7 +7355,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             val field = CPP.findClassField(decl, name)
               .getOrElse(throw CudaWrongLaunchDimension(e))
             Deref[Post](value, cppClassFieldSuccessor.ref(field.decl))(
-              PanicBlame("TODO: blame for reading a dim3 at a kernel launch")
+              LaunchDimensionBlame(launch)
             )
           }
         case _ => Seq(rw.dispatch(e), one, one)

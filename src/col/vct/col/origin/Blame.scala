@@ -232,6 +232,15 @@ case class TypeSizeMayBeZero(node: CCast[_])
     s"The size of '${node.castType}' may be zero for cast `$source`"
 }
 
+case class LaunchDimensionPermission(node: Node[_])
+    extends FrontendInvocationError with NodeVerificationFailure {
+  override def code: String = "launchDimensionPerm"
+  override def descInContext: String =
+    "There may be insufficient permission to read the grid or block of this launch. (Hint: a dim3 is on the heap, so a loop invariant has to keep its permission and values, e.g. Perm(grid, write) ** grid.x == 4.)"
+  override def inlineDescWithSource(source: String): String =
+    s"There may be insufficient permission to read the grid or block of `$source`."
+}
+
 case class SharedMemTypeSizeMayBeZero(node: Node[_], elementType: Type[_])
     extends FrontendInvocationError with NodeVerificationFailure {
   override def code: String = "typeSizeZero"

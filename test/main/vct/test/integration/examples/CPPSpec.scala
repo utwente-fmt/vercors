@@ -484,14 +484,14 @@ void f() {
 """
 typedef int number;
 template <class T>
-//@ requires p != NULL && \pointer_length(p) >= 1 ** Perm(p[0], 1\2);
+//@ context p != NULL ** \pointer_length(p) >= 1 ** Perm(p[0], 1\2);
 //@ ensures \result == p[0];
 T first(T *p) {
   T *q;
   q = p;
   return q[0];
 }
-//@ requires p != NULL && \pointer_length(p) >= 1 ** Perm(p[0], 1\2);
+//@ context p != NULL ** \pointer_length(p) >= 1 ** Perm(p[0], 1\2);
 unsigned int g(unsigned int *p) {
   number *n;
   return first<unsigned int>(p);

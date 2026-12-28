@@ -1964,6 +1964,10 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/BlackScholes_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/binomialOptions_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/transpose_kernels.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/mergeHistogram_kernels.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/simpleMultiCopy.cu"
+  // The host uses the buffers before it waits for the event
+  vercors should fail withCode "preFailed:perm" using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/simpleMultiCopy_race.cu"
   vercors should verify using silicon example "concepts/cuda-samples/saxpy_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/alignedTypes_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/quasirandomGenerator_kernel.cu"
@@ -2542,6 +2546,33 @@ void f(float2 *x) {
   /*@ loop_invariant 0 <= i && i <= 4 && x != NULL && \pointer_length(x) == 4;
       loop_invariant (\forall* int j; 0 <= j && j < 4; Perm({:x[j]:}, write)); @*/
   for (int i = 0; i < 4; i++) x[i] = v;
+}
+"""
+
+  vercors should verify using silicon in "memcpy on the host" cuda
+"""
+#include <cuda_runtime.h>
+#include <string.h>
+#include <assert.h>
+int main() {
+  int a[8]; int b[8];
+  a[3] = 5;
+  memcpy(b, a, 8 * sizeof(int));
+  assert(b[3] == 5);
+  return 0;
+}
+"""
+
+  vercors should error withCode "wrongMemoryKind" in "memcpy from the device" cuda
+"""
+// vercors-only: this crashes when it runs
+#include <cuda_runtime.h>
+#include <string.h>
+int main() {
+  int a[8]; int *d;
+  if (cudaMalloc(&d, 8 * sizeof(int)) != cudaSuccess) return 1;
+  memcpy(a, d, 8 * sizeof(int));
+  return 0;
 }
 """
 

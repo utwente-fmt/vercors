@@ -738,6 +738,7 @@ case class LangSpecificToCol[Pre <: Generation](
     node match {
       case llvmLoopContract: LLVMLoopContract[Pre] =>
         llvm.rewriteLoopContract(llvmLoopContract)
+      case inv: LoopInvariant[Pre] => cpp.loopInvariant(inv)
       case other => rewriteDefault(other)
     }
   }
