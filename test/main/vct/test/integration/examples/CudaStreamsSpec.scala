@@ -1291,4 +1291,292 @@ void run(int blocks) {
 }
 int main() { run(4); return 0; }
 """
+
+  vercors should fail withCode "ptrPerm" using silicon in "A copy to the device of zero bytes does not wait, with a non-blocking stream" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@ requires n > 0 && n <= 50000000 && z >= 0 && z <= n; @*/
+void run(int n, int z) {
+  /*@unique<3>*/ int *h;
+  /*@unique<1>*/ int *a;
+  /*@unique<2>*/ int *c;
+  cudaStream_t s;
+  check(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking));
+  check(cudaMallocHost(&h, n * sizeof(int)));
+  check(cudaMalloc(&a, n * sizeof(int)));
+  check(cudaMalloc(&c, n * sizeof(int)));
+  h[0] = 5;
+  check(cudaMemset(a, 0, n * sizeof(int)));
+  check(cudaMemcpyAsync(h, a, n * sizeof(int), cudaMemcpyDeviceToHost, 0));
+  check(cudaMemcpy(c, h, z * sizeof(int), cudaMemcpyHostToDevice));
+  assert(h[0] == 0);
+}
+int main() { run(50000000, 0); return 0; }
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "A copy of kind cudaMemcpyDefault does not give back host memory" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@ requires n > 0 && n <= 50000000 && z >= 0 && z <= n; @*/
+void run(int n, int z) {
+  /*@unique<3>*/ int *h;
+  /*@unique<1>*/ int *a;
+  /*@unique<2>*/ int *c;
+  cudaStream_t s;
+  check(cudaStreamCreate(&s));
+  check(cudaMallocHost(&h, n * sizeof(int)));
+  check(cudaMalloc(&a, n * sizeof(int)));
+  check(cudaMalloc(&c, n * sizeof(int)));
+  h[0] = 5;
+  check(cudaMemset(a, 0, n * sizeof(int)));
+  check(cudaMemcpyAsync(h, a, n * sizeof(int), cudaMemcpyDeviceToHost, 0));
+  check(cudaMemcpy(c, h, z * sizeof(int), cudaMemcpyDefault));
+  assert(h[0] == 0);
+}
+int main() { run(50000000, 0); return 0; }
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "A copy that ends within an element" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+int main() {
+  /*@unique<1>*/ int *h;
+  /*@unique<2>*/ int *a;
+  check(cudaMallocHost(&h, 32 * sizeof(int)));
+  check(cudaMalloc(&a, 32 * sizeof(int)));
+  check(cudaMemset(a, 0, 32 * sizeof(int)));
+  h[1] = 5;
+  check(cudaMemcpy(h, a, 6, cudaMemcpyDeviceToHost));
+  assert(h[1] == 5);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "Work in a function that is declared first and defined later" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 128;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == \old(a[\gtid]) + 1;
+@*/
+__global__ void bump(/*@unique<1>*/ int *a) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  a[i] = a[i] + 1;
+}
+
+void again(/*@ device @*/ /*@unique<1>*/ int *a, int *g, cudaStream_t s);
+
+/*@
+  requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed();
+  requires cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
+@*/
+int main() {
+  int *g;
+  /*@unique<1>*/ int *a;
+  cudaMallocHost(&g, 128 * sizeof(int));
+  cudaMalloc(&a, 128 * sizeof(int));
+  cudaStream_t s;
+  cudaStreamCreate(&s);
+  cudaEvent_t e;
+  cudaEventCreate(&e);
+  cudaMemsetAsync(a, 0, 128 * sizeof(int), s);
+  cudaMemcpyAsync(g, a, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+  cudaEventRecord(e, s);
+  again(a, g, s);
+  cudaEventSynchronize(e);
+  assert(g[7] == 1);
+  return 0;
+}
+
+/*@
+  requires cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
+  context s > 0 ** cuda_stream(s);
+  context a != NULL && \pointer_length(a) == 128 && g != NULL && \pointer_length(g) == 128;
+  context (\forall* int j; 0 <= j && j < 128; Perm({:\stream_view(s, a)[j]:}, write));
+  context (\forall* int j; 0 <= j && j < 128; Perm({:\stream_view(s, g)[j]:}, write));
+  requires (\forall int j; 0 <= j && j < 128; {:\stream_view(s, a)[j]:} == 0);
+  ensures (\forall int j; 0 <= j && j < 128; {:\stream_view(s, g)[j]:} == 1);
+@*/
+void again(/*@ device @*/ /*@unique<1>*/ int *a, int *g, cudaStream_t s) {
+  bump<<<4, 32, 0, s>>>(a);
+  cudaMemcpyAsync(g, a, 128 * sizeof(int), cudaMemcpyDeviceToHost, s);
+}
+"""
+
+  vercors should error withCode "wrongMemoryKind" in "memset on memory of the device" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+int main() {
+  int *a;
+  check(cudaMalloc(&a, 32 * sizeof(int)));
+  memset(a, 0, 32 * sizeof(int));
+  return 0;
+}
+"""
+
+  vercors should error withCode "wrongMemoryKind" in "Memory of the device for a function that is defined later" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+void set(int *p);
+int main() {
+  int *a;
+  check(cudaMalloc(&a, 32 * sizeof(int)));
+  set(a);
+  return 0;
+}
+//@ context p != NULL ** \pointer_length(p) >= 1 ** Perm(p[0], write);
+void set(int *p) { p[0] = 1; }
+"""
+
+  vercors should error withCode "wrongMemoryKind" in "Memory of the device for a function for the host and the device" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+//@ context p != NULL ** \pointer_length(p) >= 1 ** Perm(p[0], write);
+__host__ __device__ void set(int *p) { p[0] = 1; }
+int main() {
+  int *a;
+  check(cudaMalloc(&a, 32 * sizeof(int)));
+  set(a);
+  return 0;
+}
+"""
+
+  vercors should error withCode "wrongMemoryKind" in "cudaFreeHost on memory of the device" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+int main() {
+  int *a;
+  check(cudaMalloc(&a, 32 * sizeof(int)));
+  cudaFreeHost(a);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "A kernel that writes pinned memory from a struct" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void fill(int *a) { a[threadIdx.x] = 1; }
+struct Buffer { int *data; };
+int main() {
+  Buffer b;
+  check(cudaMallocHost(&b.data, 32 * sizeof(int)));
+  b.data[7] = 0;
+  fill<<<1, 32>>>(b.data);
+  check(cudaGetLastError());
+  assert(b.data[7] == 1);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "A stream from a function of another file may be non-blocking" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && n == 32 * gridDim.x;
+  context_everywhere a != NULL && \pointer_length(a) == n;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void one(/*@unique<1>*/ int *a, int n) { a[blockIdx.x * blockDim.x + threadIdx.x] = 1; }
+
+//@ ensures \result > 0 ** cuda_stream(\result);
+cudaStream_t make_stream();
+
+/*@ requires blocks > 0 && blocks <= 60000; @*/
+void run(int blocks) {
+  int n = 32 * blocks;
+  /*@unique<1>*/ int *a;
+  /*@unique<2>*/ int *g;
+  check(cudaMallocHost(&g, n * sizeof(int)));
+  check(cudaMalloc(&a, n * sizeof(int)));
+  cudaStream_t s = make_stream();
+  check(cudaMemset(a, 0, n * sizeof(int)));
+  one<<<blocks, 32, 0, s>>>(a, n);
+  check(cudaGetLastError());
+  check(cudaStreamSynchronize(s));
+  check(cudaMemcpy(g, a, n * sizeof(int), cudaMemcpyDeviceToHost));
+  assert(g[n - 1] == 1);
+}
+int main() { run(20000); return 0; }
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "The error of cudaSetDevice stays for cudaGetLastError" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+int main() {
+  cudaSetDevice(99);
+  cudaError_t e = cudaGetLastError();
+  assert(e == cudaSuccess);
+  return 0;
+}
+"""
 }

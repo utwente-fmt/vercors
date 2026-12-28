@@ -980,14 +980,24 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private val cudaLaunched: mutable.Set[CPPFunctionDefinition[Pre]] = mutable
     .Set()
 
+  /** The definition of the function that a call or launch refers to, also when
+    * the name refers to an earlier declaration without a body.
+    */
+  private def definitionOf(
+      ref: Option[CPPInvocationTarget[Pre]]
+  ): Option[CPPFunctionDefinition[Pre]] =
+    ref match {
+      case Some(RefCPPFunctionDefinition(f)) => Some(f)
+      case Some(RefCPPGlobalDeclaration(decls, idx)) =>
+        decls.decl.inits(idx).ref.map(_.decl)
+      case _ => None
+    }
+
   private def addCudaLaunched(func: CPPFunctionDefinition[Pre]): Unit =
     if (cudaLaunched.add(func))
       func.body.foreach {
         case inv: CPPInvocation[Pre] =>
-          inv.ref.foreach {
-            case RefCPPFunctionDefinition(f) => addCudaLaunched(f)
-            case _ =>
-          }
+          definitionOf(inv.ref).foreach(addCudaLaunched)
         case _ =>
       }
   // Whether the program may create a stream that does not wait for the default
@@ -1246,6 +1256,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
     cudaNonBlockingStreams =
       cudaNonBlockingStreams || !hasMain || cppUnit.exists {
+        // A function of another file, that may create or return a stream
+        case decls: CPPGlobalDeclaration[Pre] =>
+          decls.decl.inits.exists(d =>
+            d.ref.isEmpty && !isRuntimeName(CPP.nameFromDeclarator(d.decl))
+          ) && decls.decl.contract.ensures.exists {
+            case CPPInvocation(CPPLocal("cuda_stream", _), _, _, _) => true
+          }
         case CPPInvocation(
               CPPLocal("cudaStreamCreateWithFlags", _),
               Seq(_, flags),
@@ -1267,8 +1284,32 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             ) =>
           true
       }
+    // Kernels can also access pinned memory. checkHostMemory rejects this for
+    // locals, but does not see it for a pointer in a struct or an array.
+    cudaManagedMemory =
+      cudaManagedMemory ||
+        (cppUnit.exists {
+          case CPPInvocation(
+                CPPLocal("cudaMallocHost" | "cudaHostAlloc", _),
+                p +: _,
+                _,
+                _,
+              ) =>
+            stripCasts(p) match {
+              case AddrOf(_: CPPLocal[Pre]) => false
+              case _ => true
+            }
+        } && cppUnit.exists { case launch: CPPCudaKernelLaunch[Pre] =>
+          launch.args.exists(a =>
+            CPP.unwrappedType(a.t).asPointer.isDefined &&
+              (stripCasts(a) match {
+                case _: CPPLocal[Pre] => false
+                case _ => true
+              })
+          )
+        })
     cudaUsesStreams =
-      cudaUsesStreams || cppUnit.exists {
+      cudaUsesStreams || cudaManagedMemory || cppUnit.exists {
         case launch: CPPCudaKernelLaunch[Pre] => launch.stream.isDefined
         case CPPInvocation(CPPLocal(name, _), _, _, _) =>
           cudaStreamCalls.contains(name)
@@ -1276,8 +1317,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
     cppUnit.foreach {
       case CPPCudaKernelLaunch(local: CPPLocal[Pre], _, _, _, _, _, _, _) =>
-        local.ref.foreach {
-          case RefCPPFunctionDefinition(func) => addCudaLaunched(func)
+        local.ref match {
+          case Some(RefCPPFunctionDefinition(func)) => addCudaLaunched(func)
+          case Some(RefCPPGlobalDeclaration(decls, idx)) =>
+            decls.decl.inits(idx).ref.foreach(d => addCudaLaunched(d.decl))
           case _ =>
         }
       case _ =>
@@ -1348,6 +1391,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  // Without a specifier, or with __host__ (and maybe __device__ too)
+  private def runsOnHost(func: CPPFunctionDefinition[Pre]): Boolean =
+    !func.specs.exists(_.isInstanceOf[CPPCudaDeviceFunction[Pre]]) ||
+      func.specs.exists(_.isInstanceOf[CPPCudaHostFunction[Pre]])
+
   def rewriteFunctionDef(func: CPPFunctionDefinition[Pre]): Unit = {
     func.specs.collectFirst { case k: CPPCudaKernel[Pre] => k } match {
       case Some(kernel) => return rewriteCudaKernel(func, kernel)
@@ -1358,7 +1406,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         func.specs.collectFirst { case e: CPPGpuExtractBody[Pre] =>
           throw CudaExtractBodyOnNonKernel(e)
         }
-        if (!func.specs.exists(_.isInstanceOf[CPPCudaDeviceFunction[Pre]])) {
+        if (runsOnHost(func)) {
           checkHostMemory(func)
           checkStreamParameters(func)
         }
@@ -1832,7 +1880,46 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       With(Block(extra.map(e => Eval(rw.dispatch(e)))), result)
   }
 
-  def invocation(inv: CPPInvocation[Pre]): Expr[Post] = {
+  // Calls that may fail, and that do not set cudaErrorVar themselves (see
+  // cudaMayFail)
+  private val cudaOtherErrorCalls = Set(
+    "cudaSetDevice",
+    "cudaGetDevice",
+    "cudaGetDeviceCount",
+    "cudaGetDeviceProperties",
+    "cudaDeviceGetAttribute",
+    "cudaStreamCreate",
+    "cudaStreamCreateWithFlags",
+    "cudaStreamDestroy",
+    "cudaEventCreate",
+    "cudaEventCreateWithFlags",
+    "cudaEventDestroy",
+    "cudaFree",
+    "cudaFreeHost",
+  )
+
+  def invocation(inv: CPPInvocation[Pre]): Expr[Post] =
+    inv.applicable match {
+      case CPPLocal(name, _)
+          if cudaOtherErrorCalls.contains(name) && cudaErrorVar.nonEmpty =>
+        implicit val o: Origin = inv.o
+        val err = cudaErrorVar.top
+        val status = new Variable[Post](cudaInt())(o.where(name = "status"))
+        With(
+          Block(Seq(
+            LocalDecl(status),
+            assignLocal(status.get, rewriteInvocation(inv)),
+            assignLocal(
+              err.get,
+              Select[Post](status.get !== const[Post](0), status.get, err.get),
+            ),
+          )),
+          status.get,
+        )
+      case _ => rewriteInvocation(inv)
+    }
+
+  private def rewriteInvocation(inv: CPPInvocation[Pre]): Expr[Post] = {
     val CPPInvocation(_, args, givenMap, yields) = inv
     implicit val o: Origin = inv.o
     (inv.applicable, args) match {
@@ -3939,6 +4026,29 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       orElse: => Nothing,
   ): Expr[Post] = elementCountOpt(bytes, element).getOrElse(orElse)
 
+  /** As elementCount, for a copy or a memset. These must not end within an
+    * element, since we do not know what that is then. In that case the count is
+    * -1, which their contracts forbid.
+    */
+  private def copiedElements(
+      bytes: Expr[Pre],
+      element: Type[Pre],
+      orElse: => Nothing,
+  ): Expr[Post] = {
+    implicit val o: Origin = bytes.o
+    elementCount(bytes, element, orElse) match {
+      case count @ AmbiguousTruncDiv(b, size) =>
+        Select[Post](
+          AmbiguousTruncMod[Post](b, size)(PanicBlame(
+            "The size of a type is positive."
+          )) === const[Post](0),
+          count,
+          c_const[Post](-1),
+        )
+      case count => count
+    }
+  }
+
   /** The size in bytes of the elements a pointer points to, if known. */
   private def pointerElementBytes(e: Expr[Pre]): Option[BigInt] =
     CPP.unwrappedType(e.t).asPointer.map(_.element).flatMap(elem =>
@@ -4182,11 +4292,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               if cudaErrorCalls.contains(name) =>
             true
           case inv: CPPInvocation[Pre] =>
-            inv.ref.exists {
-              case RefCPPFunctionDefinition(f) if f != func =>
-                changesCudaError(f)
-              case _ => false
-            }
+            definitionOf(inv.ref).exists(f => f != func && changesCudaError(f))
           case _ => false
         }
         changesCudaErrorMemo(func) = b
@@ -4207,10 +4313,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           if cudaErrorCalls.contains(name) =>
         true
       case inv: CPPInvocation[Pre] =>
-        inv.ref.exists {
-          case RefCPPFunctionDefinition(f) => changesCudaError(f)
-          case _ => false
-        }
+        definitionOf(inv.ref).exists(changesCudaError)
       case _ => false
     }
     implicit val o: Origin = func.o
@@ -4282,7 +4385,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val srcP = stripCasts(src)
     val element = pointerElement(dstP, throw CudaUnsupportedRuntimeCall(inv))
     val srcElement = pointerElement(srcP, throw CudaUnsupportedRuntimeCall(inv))
-    val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
+    val n = copiedElements(
+      bytes,
+      element,
+      throw CudaUnsupportedRuntimeCall(inv),
+    )
     if (!sameType(element, srcElement))
       throw CudaUnsupportedRuntimeCall(inv)
     def copy(succeeds: Expr[Post]): Expr[Post] =
@@ -4335,7 +4442,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               // Not when the source and the destination may be in one block
               Option.when(isKind(kind, 1) && !cudaManagedMemory)(
                 StreamSynchronize[Post](
-                  s,
+                  // An empty copy does not wait for anything
+                  Select[Post](n > c_const[Post](0), s, noStream),
                   giveBack = true,
                   Seq(rw.dispatch(srcP)),
                   more = false,
@@ -4353,7 +4461,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             (if (waits)
                cudaSynchronizeIf(n > c_const[Post](0), inv)
              else
-               earlyFromDefaultStream(inv, Seq(dstP, srcP))) +:
+               // With another kind, these may be memory of the host
+               earlyFromDefaultStream(
+                 inv,
+                 if (isKind(kind, 3))
+                   Seq(dstP, srcP)
+                 else
+                   Nil,
+               )) +:
               (if (isKind(kind, 2))
                  waitForBlockingStreams(inv, srcP, n)
                else
@@ -4688,9 +4803,33 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case n if isStreamWork(n) => true
     }
 
+  // The functions of cuda_runtime.h that concern streams and events
+  private def isRuntimeName(name: String): Boolean =
+    name.startsWith("cudaStream") || name.startsWith("cudaEvent") ||
+      name.startsWith("cudaMem") || name.startsWith("cuda_") ||
+      name.startsWith("__vercors_cuda") || name == "cudaDeviceSynchronize"
+
   private def mentionsStreams(contract: ApplicableContract[Pre]): Boolean =
-    contract.exists {
+    mentionsStreams(contract, Set())
+
+  // Also when a predicate hides the views
+  private def mentionsStreams(
+      node: Node[Pre],
+      seen: Set[Predicate[Pre]],
+  ): Boolean =
+    node.exists {
       case _: StreamView[Pre] => true
+      case CPPInvocation(applicable, _, _, _) if (applicable match {
+            case CPPLocal("cuda_stream", _) => false
+            case l: CPPLocal[Pre] =>
+              l.ref.exists {
+                case RefPredicate(p) if !seen.contains(p) =>
+                  p.body.exists(mentionsStreams(_, seen + p))
+                case _ => false
+              }
+            case _ => false
+          }) =>
+        true
       case CPPInvocation(
             CPPLocal("cuda_event" | "cuda_event_record", _),
             _,
@@ -4714,13 +4853,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       n.exists {
         case n if is.applyOrElse(n, (_: Node[Pre]) => false) => true
         case call: CPPInvocation[Pre] =>
+          definitionOf(call.ref).exists(f => mentionsStreams(f.contract)) ||
           call.ref.exists {
-            case RefCPPFunctionDefinition(f) => mentionsStreams(f.contract)
-            case RefCPPGlobalDeclaration(decl, _) =>
-              // The runtime itself is known
-              !decl.decl.inits.exists(d =>
-                CPP.nameFromDeclarator(d.decl).startsWith("cuda")
-              ) && mentionsStreams(decl.decl.contract)
+            case RefCPPGlobalDeclaration(decl, idx) =>
+              // The runtime itself is known: it has no definition here
+              !(decl.decl.inits(idx).ref.isEmpty && isRuntimeName(
+                CPP.nameFromDeclarator(decl.decl.inits(idx).decl)
+              )) && mentionsStreams(decl.decl.contract)
             case _ => false
           }
       }
@@ -4996,10 +5135,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           ) if on(stream.headOption) =>
         Seq(p)
       case StreamView(stream, p) if on(Some(stream)) => Seq(p)
-      case call: CPPInvocation[Pre] if call.ref.exists {
-            case RefCPPFunctionDefinition(f) => mentionsStreams(f.contract)
-            case _ => false
-          } =>
+      case call: CPPInvocation[Pre]
+          if definitionOf(call.ref).exists(f => mentionsStreams(f.contract)) =>
         call.args.filter(isPointer)
     }
     val given = (func.contract.collect(uses) ++ func.body.collect(uses)).flatten
@@ -5140,8 +5277,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               ) if hasAlias || args.exists(pointsTo) =>
             (decl, inv, inv.blame)
           case inv: CPPInvocation[Pre]
-              if inv.ref
-                .exists(_.isInstanceOf[RefCPPFunctionDefinition[Pre]]) &&
+              if definitionOf(inv.ref).isDefined &&
                 (hasAlias || inv.args.exists(pointsTo)) =>
             (decl, inv, inv.blame)
           case launch: CPPCudaKernelLaunch[Pre]
@@ -5385,7 +5521,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     implicit val o: Origin = inv.o
     val p = stripCasts(ptr)
     val element = pointerElement(p, throw CudaUnsupportedRuntimeCall(inv))
-    val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
+    val n = copiedElements(
+      bytes,
+      element,
+      throw CudaUnsupportedRuntimeCall(inv),
+    )
     val zero =
       value match {
         case CIntegerValue(v, _) => v == 0
@@ -5622,6 +5762,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           l.ref.exists(r => allocated.contains(r) || declaredDevice(r))
         case AmbiguousPlus(a, b) => device(a) || device(b)
         case AmbiguousMinus(a, _) => device(a)
+        case Select(_, a, b) => device(a) || device(b)
         case AddrOf(AmbiguousSubscript(base, _)) => device(base)
         // A function of this program that returns device memory
         case inv: CPPInvocation[Pre] =>
@@ -5683,8 +5824,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           args.find(address).foreach(a => throw StreamUsesParameter(a))
         case launch: CPPCudaKernelLaunch[Pre] =>
           launch.args.find(address).foreach(a => throw StreamUsesParameter(a))
-        case inv: CPPInvocation[Pre]
-            if inv.ref.exists(_.isInstanceOf[RefCPPFunctionDefinition[Pre]]) =>
+        case inv: CPPInvocation[Pre] if definitionOf(inv.ref).isDefined =>
           inv.args.find(address).foreach(a => throw StreamUsesParameter(a))
         // Another pointer to it, that may be given to a stream
         case CPPInit(_, Some(value)) if address(value) =>
@@ -5796,6 +5936,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case AmbiguousPlus(a, b) =>
           (isPointer(a) && host(a)) || (isPointer(b) && host(b))
         case AmbiguousMinus(a, _) => host(a)
+        case Select(_, a, b) => host(a) || host(b)
         case _ => false
       }
     def kindName(kind: BigInt): String =
@@ -5881,12 +6022,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         // other way around. (The CUDA runtime functions only have a
         // declaration; they are checked above.)
         case inv @ CPPInvocation(_, args, _, _)
-            if inv.ref.exists(_.isInstanceOf[RefCPPFunctionDefinition[Pre]]) =>
-          val definition =
-            inv.ref.get.asInstanceOf[RefCPPFunctionDefinition[Pre]].decl
-          if (
-            !definition.specs.exists(_.isInstanceOf[CPPCudaDeviceFunction[Pre]])
-          )
+            if definitionOf(inv.ref).isDefined =>
+          val definition = definitionOf(inv.ref).get
+          if (runsOnHost(definition))
             CPP.paramsFromDeclarator(definition.declarator).zip(args).foreach {
               case (param, arg) if isPointer(arg) =>
                 val paramDevice = param.specifiers
@@ -5918,6 +6056,17 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           throw CudaWrongMemoryKind(
             p,
             "cudaFree frees device memory, but this points to host memory.",
+          )
+        case CPPInvocation(CPPLocal("memset", _), p +: _, _, _) if device(p) =>
+          throw CudaWrongMemoryKind(
+            p,
+            "memset sets host memory, but this points to device memory; use cudaMemset.",
+          )
+        case CPPInvocation(CPPLocal("cudaFreeHost", _), Seq(p), _, _)
+            if device(p) =>
+          throw CudaWrongMemoryKind(
+            p,
+            "cudaFreeHost frees host memory, but this points to device memory; use cudaFree.",
           )
         case CPPInvocation(CPPLocal("__vercors_free", _), Seq(p), _, _)
             if device(p) =>
