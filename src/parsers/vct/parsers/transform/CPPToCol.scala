@@ -267,6 +267,93 @@ case class CPPToCol[G](
       case NamespaceDefinition0(_, _, _, _, _, _) => ??(nsDef)
     }
 
+  // Reference parameters of a primitive type, `void f(float &x)`. They are
+  // pointers in COL: a use of x is `*x`, and a call f(y) is f(&y).
+  // The positions of the reference parameters, by function name:
+  private val referenceParams: mutable.Map[String, Set[Int]] = mutable.Map()
+  // The reference parameters of the function that is being converted
+  private var currentReferences: Set[String] = Set()
+
+  private def isPrimitive(specs: Seq[CPPDeclarationSpecifier[G]]): Boolean =
+    specs.forall {
+      case _: CPPTypedefName[G] | _: SYCLClassDefName[G] => false
+      case _: CPPTypeSpecifier[G] => true
+      case _ => false
+    }
+
+  /** A reference always refers to something. */
+  private def withReferences(
+      contract: ApplicableContract[G],
+      references: Set[String],
+  )(implicit ctx: ParserRuleContext): ApplicableContract[G] =
+    if (references.isEmpty)
+      contract
+    else {
+      val exist = references.toSeq.sorted.flatMap { name =>
+        def ref: Expr[G] = CPPLocal[G](name, Nil)(blame(ctx))
+        Seq[Expr[G]](
+          Neq(ref, Null()),
+          GreaterEq(PointerLength(ref)(blame(ctx)), c_const(1)),
+        )
+      }
+      ApplicableContract(
+        contract.requires,
+        contract.ensures,
+        AstBuildHelpers.foldStar(exist :+ contract.contextEverywhere),
+        contract.kernelInvariant,
+        contract.signals,
+        contract.givenArgs,
+        contract.yieldsArgs,
+        contract.decreases,
+      )(contract.blame)
+    }
+
+  /** Makes the reference parameters pointers, and returns their names. */
+  private def convertReferences(
+      decl: CPPDeclarator[G]
+  ): (CPPDeclarator[G], Set[String]) =
+    decl match {
+      case f: CPPTypedFunctionDeclarator[G] =>
+        val names =
+          f.params.zipWithIndex.flatMap { case (p, i) =>
+            p.declarator match {
+              case CPPAddressingDeclarator(Seq(CPPReference()), CPPName(name))
+                  if isPrimitive(p.specifiers) =>
+                Some(name -> i)
+              case _ => None
+            }
+          }.toMap
+        if (names.isEmpty)
+          (decl, Set())
+        else {
+          referenceParams(CPP.nameFromDeclarator(f)) = names.values.toSet
+          val params = f.params.zipWithIndex.map { case (p, i) =>
+            implicit val o: Origin = p.o
+            p.declarator match {
+              case CPPAddressingDeclarator(_, inner)
+                  if names.values.exists(_ == i) =>
+                new CPPParam[G](
+                  p.specifiers,
+                  CPPAddressingDeclarator(Seq(CPPPointer[G]()), inner),
+                  p.default,
+                )
+              case _ => p
+            }
+          }
+          (
+            CPPTypedFunctionDeclarator[G](params, f.varargs, f.inner)(f.o),
+            names.keySet,
+          )
+        }
+      case CPPAddressingDeclarator(ops, inner) =>
+        val (newInner, names) = convertReferences(inner)
+        if (names.isEmpty)
+          (decl, names)
+        else
+          (CPPAddressingDeclarator(ops, newInner)(decl.o), names)
+      case _ => (decl, Set())
+    }
+
   // Not supporting attribute specifiers and virtual specifiers
   def convert(
       implicit funcDef: FunctionDefinitionContext
@@ -280,15 +367,20 @@ case class CPPToCol[G](
             None,
             body,
           ) =>
-        val convertedDeclarator = getPrependedNameDeclarator(
-          convert(declarator)
+        val (convertedDeclarator, references) = convertReferences(
+          getPrependedNameDeclarator(convert(declarator))
         )
         prependNamespace = false
+        val oldReferences = currentReferences
+        currentReferences = references
         val converted = withContract(
           maybeContract.orElse(linkageContract),
           contract =>
             new CPPFunctionDefinition(
-              contract.consumeApplicableContract(blame(funcDef)),
+              withReferences(
+                contract.consumeApplicableContract(blame(funcDef)),
+                references,
+              ),
               maybeDeclSpecs.toSeq.flatMap(convert(_)) ++
                 contract.consumeOpt(contract.kernel_dim)
                   .map(CPPGpuKernelDim[G](_)(OriginProvider(funcDef))) ++
@@ -299,6 +391,7 @@ case class CPPToCol[G](
             )(blame(funcDef)),
         )
         prependNamespace = true
+        currentReferences = oldReferences
         converted
       case FunctionDefinition0(_, _, _, _, _, _) => ??(funcDef)
     }
@@ -360,7 +453,15 @@ case class CPPToCol[G](
   // Do not support try blocks
   def convert(implicit stmnt: StatementTwoContext): Statement[G] =
     stmnt match {
+      // The barrier of a cooperative group without a contract
+      case StatementTwo0(ExpressionStatement0(Some(expr), _))
+          if isGroupBarrier(expr.getText) =>
+        groupBarrier(None)
       case StatementTwo0(exprStmnt) => convert(exprStmnt)
+      case StatementTwo8(GpgpuBarrier1(contract, expr, _)) =>
+        if (!isGroupBarrier(expr.getText))
+          fail(expr, "A contract here must belong to a barrier or a loop.")
+        groupBarrier(Some(contract))
       case StatementTwo1(compoundStmnt) => convert(compoundStmnt)
       case StatementTwo2(selectionStmnt) => convert(selectionStmnt)
       case StatementTwo3(iterStmnt) => convert(iterStmnt)
@@ -387,6 +488,122 @@ case class CPPToCol[G](
         )(blame(stmnt))
     }
 
+  // Cooperative groups. Only the threads of a block, `cg::thread_block`, are
+  // supported: its `sync` is `__syncthreads`.
+  private val cooperativeGroups: mutable.Set[String] = mutable
+    .Set("cooperative_groups")
+  private val threadBlocks: mutable.Set[String] = mutable.Set()
+
+  private def isGroupBarrier(text: String): Boolean =
+    text match {
+      case s"$block.sync()" => threadBlocks.contains(block)
+      case s"$cg::sync($block)" =>
+        cooperativeGroups.contains(cg) && threadBlocks.contains(block)
+      case _ => false
+    }
+
+  private def isThreadBlockType(text: String): Boolean =
+    text.stripPrefix("const").stripPrefix("auto") match {
+      case s"$cg::thread_block" => cooperativeGroups.contains(cg)
+      case _ => false
+    }
+
+  private def groupBarrier(
+      contract: Option[ValEmbedContractContext]
+  )(implicit stmnt: StatementTwoContext): Statement[G] =
+    withContract(
+      contract,
+      c => {
+        GpgpuBarrier(
+          AstBuildHelpers.foldStar[G](c.consume(c.requires)),
+          AstBuildHelpers.foldStar[G](c.consume(c.ensures)),
+          Seq(GpuLocalMemoryFence[G](), GpuGlobalMemoryFence[G]()),
+        )(blame(stmnt))
+      },
+    )
+
+  // Names of types. A name stands for its type specifiers.
+  private val typeNames: mutable.Map[String, Seq[CPPTypeSpecifier[G]]] = mutable
+    .Map()
+
+  /** The declaration of something that has no meaning of its own in COL. */
+  private def noDeclaration(
+      implicit decl: ParserRuleContext
+  ): CPPDeclaration[G] =
+    withContract(
+      None,
+      contract =>
+        new CPPDeclaration[G](
+          contract.consumeApplicableContract(blame(decl)),
+          specs = Seq(new CPPInt[G]()),
+          inits = Nil,
+        ),
+    )
+
+  private def declSpecifiers(
+      specs: DeclSpecifierSeqContext
+  ): Seq[DeclSpecifierContext] =
+    specs match { case DeclSpecifierSeq0(specs, _) => specs }
+
+  private def isTypedef(specs: DeclSpecifierSeqContext): Boolean =
+    declSpecifiers(specs).exists {
+      case _: DeclSpecifier4Context => true
+      case _ => false
+    }
+
+  // The name of a struct without a name of its own: typedef struct { ... } P;
+  private var typeNameOfClass: Option[String] = None
+
+  private def declareTypeNames(
+      specs: DeclSpecifierSeqContext,
+      inits: InitDeclaratorListContext,
+  )(implicit decl: ParserRuleContext): CPPDeclaration[G] = {
+    val initList = convert(inits)
+    val oldTypeName = typeNameOfClass
+    typeNameOfClass = initList.collectFirst { case CPPInit(CPPName(n), None) =>
+      n
+    }
+    val converted =
+      try {
+        declSpecifiers(specs).flatMap {
+          case _: DeclSpecifier4Context => Nil
+          case other => convert(other)
+        }
+      } finally { typeNameOfClass = oldTypeName }
+    // `typedef struct P { ... } P;` also declares the struct P
+    val classes = converted.collect { case c: CPPClassDefinition[G] => c }
+    val types = converted.map {
+      case c: CPPClassDefinition[G] => CPPTypedefName[G](c.name, Nil)
+      case t: CPPTypeSpecifier[G] => t
+      case _ => ??(decl)
+    }
+    initList.foreach {
+      case CPPInit(CPPName(name), None) =>
+        if (types != Seq(CPPTypedefName[G](name, Nil)))
+          typeNames(name) = types
+      case CPPInit(CPPAddressingDeclarator(ops, CPPName(name)), None)
+          if ops.forall(_.isInstanceOf[CPPPointer[G]]) =>
+        typeNames(name) = Seq(CPPSpecificationType(
+          ops.foldLeft[Type[G]](CPPPrimitiveType(types))((t, _) =>
+            TPointer(t, None)
+          )
+        ))
+      case _ => ??(decl)
+    }
+    if (classes.isEmpty)
+      noDeclaration
+    else
+      withContract(
+        None,
+        contract =>
+          new CPPDeclaration[G](
+            contract.consumeApplicableContract(blame(decl)),
+            specs = classes,
+            inits = Nil,
+          ),
+      )
+  }
+
   def convert(implicit spec: GpgpuMemFenceListContext): Seq[GpuMemoryFence[G]] =
     spec match {
       case GpgpuMemFenceList0(argument) => Seq(convert(argument))
@@ -406,10 +623,23 @@ case class CPPToCol[G](
     blockDecl match {
       case BlockDeclaration0(simpleDecl) => convert(simpleDecl)
       case BlockDeclaration1(decl) => ??(decl)
-      case BlockDeclaration2(decl) => ??(decl)
+      // namespace cg = cooperative_groups;
+      case BlockDeclaration2(decl) =>
+        decl.getText match {
+          case s"namespace$name=$other;" if cooperativeGroups.contains(other) =>
+            cooperativeGroups += name
+            noDeclaration(decl)
+          case _ => ??(decl)
+        }
       case BlockDeclaration3(decl) => ??(decl)
       case BlockDeclaration4(decl) => ??(decl)
       case BlockDeclaration5(decl) => ??(decl)
+      // using T = int;
+      case BlockDeclaration6(
+            decl @ AliasDeclaration0(_, name, None, _, t, _)
+          ) =>
+        typeNames(convert(name)) = Seq(CPPSpecificationType(convertType(t)))
+        noDeclaration(decl)
       case BlockDeclaration6(decl) => ??(decl)
       case BlockDeclaration7(decl) => ??(decl)
     }
@@ -419,8 +649,22 @@ case class CPPToCol[G](
       implicit simpleDecl: SimpleDeclarationContext
   ): CPPDeclaration[G] =
     simpleDecl match {
+      case SimpleDeclaration0(None, declSpecs, Some(inits), _)
+          if isTypedef(declSpecs) =>
+        declareTypeNames(declSpecs, inits)
+      // cg::thread_block threadBlock = cg::this_thread_block();
+      case SimpleDeclaration0(None, declSpecs, Some(inits), _)
+          if isThreadBlockType(declSpecs.getText) =>
+        inits.getText match {
+          case s"$name=$cg::this_thread_block()"
+              if cooperativeGroups.contains(cg) =>
+            threadBlocks += name
+            noDeclaration
+          case _ => ??(simpleDecl)
+        }
       case SimpleDeclaration0(maybeContract, declSpecs, maybeInits, _) =>
         var convertedInits: Seq[CPPInit[G]] = Nil
+        var references: Set[String] = Set()
         val oldTypeName = declarationTypeName
         declarationTypeName = convert(declSpecs).collectFirst {
           case CPPTypedefName(name, Seq()) => name
@@ -437,19 +681,32 @@ case class CPPToCol[G](
               ??(simpleDecl)
             }
             convertedInits =
-              convertedInits :+
-                CPPInit(getPrependedNameDeclarator(init.decl), init.init)
+              convertedInits :+ {
+                val (decl, refs) = convertReferences(
+                  getPrependedNameDeclarator(init.decl)
+                )
+                references = refs
+                CPPInit(decl, init.init)
+              }
           })
         }
-        withContract(
+        val oldReferences = currentReferences
+        if (references.nonEmpty)
+          currentReferences = references
+        val declaration = withContract(
           maybeContract,
           contract =>
             new CPPDeclaration[G](
-              contract.consumeApplicableContract(blame(simpleDecl)),
+              withReferences(
+                contract.consumeApplicableContract(blame(simpleDecl)),
+                references,
+              ),
               specs = convert(declSpecs),
               inits = convertedInits,
             ),
         )
+        currentReferences = oldReferences
+        declaration
       case SimpleDeclaration0(_, _, _, _) => ??(simpleDecl)
       case SimpleDeclaration1(_, _, _, _, _) => ??(simpleDecl)
     }
@@ -622,7 +879,6 @@ case class CPPToCol[G](
         convertEmbedWith(pre, convertEmbedThen(post, e))
     }
 
-  // Do not support bit operators
   def convert(
       op: AssignmentOperatorContext,
       targetNode: PointerMemberExpressionContext,
@@ -644,6 +900,15 @@ case class CPPToCol[G](
           col.AmbiguousPlus(target, value)(blame(valueNode))
         case AssignmentOperator5(_) =>
           col.AmbiguousMinus(target, value)(blame(valueNode))
+        case AssignmentOperator6(_) => shiftRight(target, value, expr)
+        case AssignmentOperator7(_) =>
+          BitShl(target, value, 0, signed = true)(blame(expr))
+        case AssignmentOperator8(_) =>
+          BitAnd(target, value, 0, signed = true)(blame(expr))
+        case AssignmentOperator9(_) =>
+          BitXor(target, value, 0, signed = true)(blame(expr))
+        case AssignmentOperator10(_) =>
+          BitOr(target, value, 0, signed = true)(blame(expr))
         case _ => ??(op)
       },
     )(blame(expr))
@@ -749,18 +1014,21 @@ case class CPPToCol[G](
       case ShiftExpression1(left, _, _, right) =>
         BitShl(convert(left), convert(right), 0, signed = true)(blame(expr))
       case ShiftExpression2(left, _, _, right) =>
-        val l = convert(left)
-        val r = convert(right)
-        // The true in BitUShr will be replaced in LangSpecificToCol. A name
-        // in a contract is not resolved yet, so its type is unknown here:
-        // then the shift is taken to be unsigned (logical).
-        val signed = scala.util.Try(isSigned(l.t) || isSigned(r.t))
-          .getOrElse(false)
-        if (signed)
-          BitShr(l, r, 0)(blame(expr))
-        else
-          BitUShr(l, r, 0, signed = true)(blame(expr))
+        shiftRight(convert(left), convert(right), expr)
     }
+
+  private def shiftRight(l: Expr[G], r: Expr[G], expr: ParserRuleContext)(
+      implicit o: Origin
+  ): Expr[G] = {
+    // The true in BitUShr will be replaced in LangSpecificToCol. A name
+    // in a contract is not resolved yet, so its type is unknown here:
+    // then the shift is taken to be unsigned (logical).
+    val signed = scala.util.Try(isSigned(l.t) || isSigned(r.t)).getOrElse(false)
+    if (signed)
+      BitShr(l, r, 0)(blame(expr))
+    else
+      BitUShr(l, r, 0, signed = true)(blame(expr))
+  }
 
   def convert(implicit expr: AdditiveExpressionContext): Expr[G] =
     expr match {
@@ -857,10 +1125,13 @@ case class CPPToCol[G](
         DerefPointer(convert(arg))(blame(expr))
       case UnaryExpression0(UnaryOperator2(_), arg) => convert(arg)
       case UnaryExpression0(UnaryOperator3(_), arg) => UMinus(convert(arg))
+      // The size and signedness follow from the type, see LangSpecificToCol
+      case UnaryExpression0(UnaryOperator4(_), arg) =>
+        BitNot(convert(arg), 0, signed = true)(blame(expr))
       case UnaryExpression0(UnaryOperator5(_), arg) => col.Not(convert(arg))
       case UnaryExpression0(UnaryOperator6(_), arg) => col.Not(convert(arg))
-      case UnaryExpression4(_, _) => ??(expr)
-      case UnaryExpression5(_, _, typeId, _) => SizeOf(convertType(typeId))
+      case UnaryExpression4(_, _, typeId, _) => SizeOf(convertType(typeId))
+      case UnaryExpression5(_, _) => ??(expr)
       case UnaryExpression6(_, _, _, _) => ??(expr)
       case UnaryExpression7(_) => ??(expr)
       case UnaryExpression8(_) => ??(expr)
@@ -936,9 +1207,13 @@ case class CPPToCol[G](
         }
       case PostfixExpression2(_, _, _, _) => ??(expr)
       case PostfixExpression3(target, _, args, _, given, yields) =>
+        val references = referenceParams.getOrElse(target.getText, Set[Int]())
         CPPInvocation(
           convert(target),
-          args.map(convert(_)) getOrElse Nil,
+          args.map(convert(_)).getOrElse(Nil).zipWithIndex.map {
+            case (arg, i) if references.contains(i) => AddrOf(arg)
+            case (arg, _) => arg
+          },
           convertEmbedGiven(given),
           convertEmbedYields(yields),
         )(blame(expr))
@@ -1057,6 +1332,11 @@ case class CPPToCol[G](
             CPPLocal(instantiate(name, args, inner), Nil)(blame(expr))(origin(
               expr
             ))
+          case CPPTypedefName(name, Seq())
+              if currentReferences.contains(name) =>
+            DerefPointer(CPPLocal(name, Nil)(blame(expr))(origin(expr)))(blame(
+              expr
+            ))(origin(expr))
           case CPPTypedefName(name, arg) =>
             CPPLocal(name, arg)(blame(expr))(origin(expr))
           case SYCLClassDefName(name, arg) =>
@@ -1230,6 +1510,8 @@ case class CPPToCol[G](
       case DeclSpecifier8(_) => Seq(CPPCudaDeviceFunction[G]())
       case DeclSpecifier9(_) => Seq(CPPCudaHostFunction[G]())
       case DeclSpecifier1(typeSpec) => convert(typeSpec)
+      // inline only matters for the compiler
+      case DeclSpecifier2(FunctionSpecifier0(_)) => Nil
       case DeclSpecifier2(_) => ??(declSpec)
       case DeclSpecifier3(_) => ??(declSpec)
       case DeclSpecifier4(_) => ??(declSpec)
@@ -1268,7 +1550,7 @@ case class CPPToCol[G](
       case TypeSpecifier2(_) => ??(typeSpec)
     }
 
-  // Do not support typeNameSpec and volatile
+  // Do not support typeNameSpec
   def convert(
       implicit typeSpec: TrailingTypeSpecifierContext
   ): Seq[CPPTypeSpecifier[G]] =
@@ -1284,6 +1566,9 @@ case class CPPToCol[G](
       // const only restricts what the program may write, which the compiler
       // checks; for verification it can be ignored
       case TrailingTypeSpecifier3(CvQualifier0(_)) => Seq(CPPConst[G]())
+      // volatile restricts the compiler. Permissions already make sure that no
+      // other thread changes what is read.
+      case TrailingTypeSpecifier3(CvQualifier1(_)) => Nil
       case TrailingTypeSpecifier3(CvQualifier2(qual)) => Seq(convert(qual))
       case TrailingTypeSpecifier3(_) => ??(typeSpec)
     }
@@ -1298,6 +1583,8 @@ case class CPPToCol[G](
           // A type parameter of the template being instantiated
           case CPPTypedefName(name, Seq()) if typeSubstitution.contains(name) =>
             typeSubstitution(name)
+          case CPPTypedefName(name, Seq()) if typeNames.contains(name) =>
+            typeNames(name)
           case other => Seq(other)
         }
       case SimpleTypeSpecifier0(Some(nestedNameSpec), typeName) =>
@@ -1585,17 +1872,19 @@ case class CPPToCol[G](
   ): CPPClassDefinition[G] =
     classSpec match {
       case ClassSpecifier0(
-            ClassHead0(
-              key,
-              None,
-              Some(ClassHeadName0(None, ClassName0(name))),
-              None,
-              None,
-            ),
+            ClassHead0(key, None, headName, None, None),
             _,
             members,
             _,
           ) =>
+        val structName =
+          (headName, typeNameOfClass) match {
+            case (Some(ClassHeadName0(None, ClassName0(name))), _) =>
+              convert(name)
+            // typedef struct { ... } P;
+            case (None, Some(name)) => name
+            case _ => ??(classSpec)
+          }
         val isStruct =
           key match {
             case ClassKey0(_) => false
@@ -1622,7 +1911,7 @@ case class CPPToCol[G](
                 member @ Memberdeclaration0(None, maybeSpecs, Some(decls), _)
               ) =>
             val convertedSpecs = maybeSpecs.toSeq.flatMap(convert(_))
-            val className = convert(name)
+            val className = structName
             // Declarations of member functions, defined outside of the class
             val (functions, dataMembers) = convert(decls)
               .partition(isFunctionDeclarator)
@@ -1643,7 +1932,7 @@ case class CPPToCol[G](
             )
           case MemberSpecificationItem0(Memberdeclaration1(funcDef)) =>
             val f = convert(funcDef)
-            val className = convert(name)
+            val className = structName
             // A constructor has the name of the class and no return type
             val isConstructor =
               CPP.nameFromDeclarator(f.declarator) == className &&
@@ -1663,7 +1952,7 @@ case class CPPToCol[G](
             Nil
           case MemberSpecificationItem0(member) => ??(member)
         }
-        CPPClassDefinition(convert(name), isStruct, fields)
+        CPPClassDefinition(structName, isStruct, fields)
       case _ => ??(classSpec)
     }
 
@@ -1811,6 +2100,10 @@ case class CPPToCol[G](
       implicit paramDeclClause: ParameterDeclarationClauseContext
   ): (Seq[CPPParam[G]], Boolean) =
     paramDeclClause match {
+      // f(void)
+      case ParameterDeclarationClause0(params, None)
+          if params.getText == "void" =>
+        (Seq(), false)
       case ParameterDeclarationClause0(paramDeclList, None) =>
         (convert(paramDeclList), false)
       case ParameterDeclarationClause0(paramDeclList, Some(_)) =>
@@ -1836,6 +2129,21 @@ case class CPPToCol[G](
           convert(declSpecs),
           convert(declarator),
           Some(convert(default)),
+        )
+      // A parameter without a name, in the declaration of a function
+      case p: ParameterDeclaration2Context
+          if p.initializerClause == null && p.declarator == null &&
+            p.attributeSpecifierSeq == null &&
+            Option(p.abstractDeclarator).forall(_.getText.forall(_ == '*')) =>
+        val name = CPPName[G](s"unnamed${p.getStart.getStartIndex}")
+        val pointers = Option(p.abstractDeclarator).map(_.getText.length)
+          .getOrElse(0)
+        new CPPParam[G](
+          convert(p.declSpecifierSeq),
+          if (pointers == 0)
+            name
+          else
+            CPPAddressingDeclarator(Seq.fill(pointers)(CPPPointer[G]()), name),
         )
       case _: ParameterDeclaration2Context => ??(paramDecl)
     }

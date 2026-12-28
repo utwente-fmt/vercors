@@ -4,6 +4,7 @@ import vct.col.ast.`type`.typeclass.TFloats.getFloatMax
 import vct.col.ast.{
   BinExpr,
   BitwiseType,
+  CPPPrimitiveType,
   CPrimitiveType,
   CSpecificationType,
   Expr,
@@ -23,7 +24,7 @@ import vct.col.ast.{
   Type,
 }
 import vct.col.origin.Origin
-import vct.col.resolve.lang.C
+import vct.col.resolve.lang.{C, CPP}
 import vct.col.typerules.{CoercionUtils, TypeSize, Types}
 import vct.result.VerificationError
 import vct.result.VerificationError.Unreachable
@@ -46,6 +47,18 @@ object BinOperatorTypes {
   def isBoolOp[G](lt: Type[G], rt: Type[G]): Boolean =
     CoercionUtils.getCoercion(lt, TBool()).isDefined &&
       CoercionUtils.getCoercion(rt, TBool()).isDefined
+
+  /** Both types are bool itself, and not a type that can become a bool. */
+  def isOnlyBoolOp[G](lt: Type[G], rt: Type[G]): Boolean = {
+    def isBool(t: Type[G]): Boolean =
+      stripTypeAnnotations(t) match {
+        case TBool() => true
+        case CPPPrimitiveType(specs) =>
+          stripTypeAnnotations(CPP.getBaseTypeFromSpecs(specs)) == TBool[G]()
+        case _ => false
+      }
+    isBool(lt) && isBool(rt)
+  }
 
   def isLLVMIntOp[G](lt: Type[G], rt: Type[G]): Boolean =
     (lt, rt) match {
@@ -204,6 +217,7 @@ trait BinExprImpl[G] {
 
   def isBoolOp: Boolean = BinOperatorTypes.isBoolOp(left.t, right.t)
 
+  def isOnlyBoolOp: Boolean = BinOperatorTypes.isOnlyBoolOp(left.t, right.t)
   def isStringOp: Boolean = BinOperatorTypes.isStringOp(left.t, right.t)
 
   def isBagOp: Boolean = BinOperatorTypes.isBagOp(left.t, right.t)

@@ -1487,6 +1487,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
     implicit val o: Origin = e.o
     e match {
       // TODO: Technically we should be able to do (1 | true) and stuff like that, but adding all these cases is a hassle
+      case op @ BitAnd(left, right, bits, signed) if op.isOnlyBoolOp =>
+        BitAnd(bool(left), bool(right), bits, signed)(op.blame)
       case op @ BitAnd(left, right, bits, signed) =>
         BitAnd(int(left), int(right), bits, signed)(op.blame)
     }
@@ -1503,6 +1505,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
   override def coerceBitOr(e: BitOr[Pre]): Expr[Pre] = {
     implicit val o: Origin = e.o
     e match {
+      case op @ BitOr(left, right, bits, signed) if op.isOnlyBoolOp =>
+        BitOr(bool(left), bool(right), bits, signed)(op.blame)
       case op @ BitOr(left, right, bits, signed) =>
         BitOr(int(left), int(right), bits, signed)(op.blame)
     }
@@ -1543,6 +1547,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
   override def coerceBitXor(e: BitXor[Pre]): Expr[Pre] = {
     implicit val o: Origin = e.o
     e match {
+      case op @ BitXor(left, right, bits, signed) if op.isOnlyBoolOp =>
+        BitXor(bool(left), bool(right), bits, signed)(op.blame)
       case op @ BitXor(left, right, bits, signed) =>
         BitXor(int(left), int(right), bits, signed)(op.blame)
     }

@@ -1940,6 +1940,106 @@ __device__ void inc(int* p) {
   vercors should fail withCode "ptrPerm" using silicon example "concepts/cuda-samples/simpleAtomicIntrinsics.cu"
   vercors should verify using silicon example "concepts/cuda-samples/asyncAPI.cu"
   vercors should verify using silicon example "concepts/cuda-samples/simpleZeroCopy.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/simpleMPI.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/clock.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/simpleStreams.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/systemWideAtomics.cu"
+  // findCudaDevice never returns -1
+  vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/inlinePTX.cu"
+
+  // Typedefs, reference parameters, (void), >>=, and &= on booleans
+  vercors should verify using silicon in "C++ features of the CUDA samples" cuda
+"""
+// vercors-only: the function unnamed is not defined
+#include <cuda_runtime.h>
+typedef unsigned int uint;
+typedef struct { int a; int b; } pair_t;
+using real = float;
+//@ context Perm(x, write) ** Perm(y, write);
+//@ ensures x == \old(y) && y == \old(x);
+__host__ __device__ inline void swap(int &x, int &y) { int t = x; x = y; y = t; }
+int count(void) { return 3; }
+//@ requires Perm(p.a, write);
+int first(pair_t p) { return p.a; }
+int unnamed(int, float);
+int main() {
+  int a = 1, b = 2;
+  swap(a, b);
+  //@ assert a == 2 && b == 1;
+  volatile uint u = 5;
+  u >>= 1;
+  real r = 1.0f;
+  bool ok = true;
+  ok &= (a == 2);
+  //@ assert ok;
+  pair_t p;
+  p.a = 7;
+  unnamed(a, r);
+  return first(p);
+}
+"""
+
+  vercors should verify using silicon in "Bitwise complement in C++" cuda
+"""
+#include <cuda_runtime.h>
+//@ ensures \result == 4;
+int masked() { int x = 6; return x & ~3; }
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "Bitwise complement in C++ (wrong)" cuda
+"""
+#include <cuda_runtime.h>
+//@ ensures \result == 6;
+int masked() { int x = 6; return x & ~3; }
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "A reference parameter changes the argument" cuda
+"""
+#include <cuda_runtime.h>
+//@ context Perm(x, write);
+//@ ensures x == \old(x);
+void inc(int &x) { x = x + 1; }
+"""
+
+  vercors should verify using silicon in "The barrier of a cooperative group" cuda
+"""
+#include <cooperative_groups.h>
+namespace cg = cooperative_groups;
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 31 - threadIdx.x;
+@*/
+__global__ void reverse(int* a) {
+  cg::thread_block block = cg::this_thread_block();
+  __shared__ int s[32];
+  s[threadIdx.x] = threadIdx.x;
+  /*@ requires Perm(s[threadIdx.x], write) ** s[threadIdx.x] == threadIdx.x;
+      ensures Perm(s[31 - threadIdx.x], write) ** s[31 - threadIdx.x] == 31 - threadIdx.x; @*/
+  cg::sync(block);
+  a[blockIdx.x * blockDim.x + threadIdx.x] = s[31 - threadIdx.x];
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "A cooperative group without its barrier" cuda
+"""
+#include <cooperative_groups.h>
+namespace cg = cooperative_groups;
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void reverse(int* a) {
+  cg::thread_block block = cg::this_thread_block();
+  __shared__ int s[32];
+  s[threadIdx.x] = threadIdx.x;
+  a[blockIdx.x * blockDim.x + threadIdx.x] = s[31 - threadIdx.x];
+}
+"""
 
   // See CudaStreamsSpec for work on streams
   vercors should verify using silicon in "Stream calls" cuda

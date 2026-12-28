@@ -8,7 +8,9 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
+#include <time.h>
 #include <vector_types.h>
 #include <vector_functions.h>
 
@@ -22,8 +24,15 @@
 #define __forceinline__
 #define __noinline__
 #define __restrict__
+#define __restrict
+// The largest number of threads in a block of this kernel. A launch with more
+// threads fails, which is one of the reasons why a launch can fail.
+#define __launch_bounds__(...)
+#define __align__(n)
 
 #define __syncthreads() __vercors_barrier__(__vercors_local_mem_fence__ | __vercors_global_mem_fence__)
+// The clock of the GPU (or the CPU). Its value is unknown.
+__host__ __device__ clock_t clock();
 // A memory fence: the memory accesses of a thread before it are seen by
 // other threads before those after it. VerCors requires it around atomics
 // that hand other memory between threads (see the kernel_invariant).
@@ -41,9 +50,24 @@ void __threadfence();
 #define atomicMin(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] < (val) ? (tgt)[0] : (val))
 #define atomicMax(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] > (val) ? (tgt)[0] : (val))
 #define atomicCAS(tgt, cmp, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] == (cmp) ? (val) : (tgt)[0])
+#define atomicInc(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] >= (val) ? 0 : (tgt)[0] + 1)
+#define atomicDec(tgt, val) __vercors_atomic_update__((tgt)[0], ((tgt)[0] == 0 || (tgt)[0] > (val)) ? (val) : (tgt)[0] - 1)
 #define atomicAnd(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] & (val))
 #define atomicOr(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] | (val))
 #define atomicXor(tgt, val) __vercors_atomic_update__((tgt)[0], (tgt)[0] ^ (val))
+// _system: also atomic with respect to the host and other GPUs. _block: only
+// atomic with respect to the threads of the block, so it is not supported.
+#define atomicAdd_system(tgt, val) atomicAdd(tgt, val)
+#define atomicSub_system(tgt, val) atomicSub(tgt, val)
+#define atomicExch_system(tgt, val) atomicExch(tgt, val)
+#define atomicMin_system(tgt, val) atomicMin(tgt, val)
+#define atomicMax_system(tgt, val) atomicMax(tgt, val)
+#define atomicCAS_system(tgt, cmp, val) atomicCAS(tgt, cmp, val)
+#define atomicInc_system(tgt, val) atomicInc(tgt, val)
+#define atomicDec_system(tgt, val) atomicDec(tgt, val)
+#define atomicAnd_system(tgt, val) atomicAnd(tgt, val)
+#define atomicOr_system(tgt, val) atomicOr(tgt, val)
+#define atomicXor_system(tgt, val) atomicXor(tgt, val)
 
 // The version of the CUDA runtime that VerCors models (12.4)
 #define CUDART_VERSION 12040
@@ -329,6 +353,9 @@ struct cudaDeviceProp {
   int canMapHostMemory;
   int concurrentKernels;
   int computeMode;
+  int managedMemory;
+  int pageableMemoryAccess;
+  int asyncEngineCount;
 };
 
 //@ context prop != NULL ** Perm(prop->name, write);
@@ -336,6 +363,10 @@ struct cudaDeviceProp {
 //@ context Perm(prop->multiProcessorCount, write) ** Perm(prop->warpSize, write);
 //@ context Perm(prop->maxThreadsPerBlock, write) ** Perm(prop->canMapHostMemory, write);
 //@ context Perm(prop->concurrentKernels, write) ** Perm(prop->computeMode, write);
+//@ context Perm(prop->managedMemory, write) ** Perm(prop->pageableMemoryAccess, write) ** Perm(prop->asyncEngineCount, write);
+//@ ensures \result == 0 ==> \initialized(prop->managedMemory) && \initialized(prop->pageableMemoryAccess) && \initialized(prop->asyncEngineCount);
+// (a compute capability such as 8.6)
+//@ ensures \result == 0 ==> 0 <= prop->major && prop->major < 100 && 0 <= prop->minor && prop->minor < 100;
 //@ ensures \result == 0 ==> \initialized(prop->name) && \initialized(prop->major) && \initialized(prop->minor);
 //@ ensures \result == 0 ==> \initialized(prop->multiProcessorCount) && \initialized(prop->warpSize);
 //@ ensures \result == 0 ==> \initialized(prop->maxThreadsPerBlock) && \initialized(prop->canMapHostMemory);
@@ -407,6 +438,12 @@ cudaError_t cudaStreamCreate(cudaStream_t* stream);
 //@ ensures \result != 0 ==> stream[0] == \old(stream[0]);
 //@ ensures cuda_assume_streams_succeed() ==> \result == 0;
 cudaError_t cudaStreamCreateWithFlags(cudaStream_t* stream, unsigned int flags);
+// A priority is only a hint for the scheduler. A stream with a priority is an
+// ordinary stream.
+#define cudaStreamCreateWithPriority(stream, flags, priority) cudaStreamCreateWithFlags(stream, flags)
+//@ context leastPriority != NULL ** \pointer_length(leastPriority) >= 1 ** Perm(leastPriority[0], write);
+//@ context greatestPriority != NULL ** \pointer_length(greatestPriority) >= 1 ** Perm(greatestPriority[0], write);
+cudaError_t cudaDeviceGetStreamPriorityRange(int* leastPriority, int* greatestPriority);
 cudaError_t cudaStreamSynchronize(cudaStream_t stream);
 // Returns cudaSuccess when all work of the stream is done: then it is as
 // cudaStreamSynchronize.
@@ -497,6 +534,9 @@ cudaError_t cudaEventElapsedTime(float* ms, cudaEvent_t start, cudaEvent_t end);
 #define cudaDevAttrMaxThreadsPerBlock 1
 #define cudaDevAttrMultiProcessorCount 16
 #define cudaDevAttrComputeMode 20
+#define cudaComputeModeDefault 0
+#define cudaComputeModeProhibited 2
+#define cudaComputeModeExclusiveProcess 3
 #define cudaDevAttrConcurrentManagedAccess 89
 #define cudaDevAttrComputeCapabilityMajor 75
 #define cudaDevAttrComputeCapabilityMinor 76

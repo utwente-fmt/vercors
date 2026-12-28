@@ -537,6 +537,10 @@ case class LangSpecificToCol[Pre <: Generation](
           sel.whenFalse,
           (l, r, _) => Select(dispatch(sel.condition), l, r)(e.o),
         )(e.o)
+      // On two booleans. Unlike && and ||, both operands are evaluated
+      case b @ BitAnd(left, right, 0, true) if b.isOnlyBoolOp =>
+        implicit val o: Origin = e.o
+        countTrue(left, right) === c_const[Post](2)
       case b @ BitAnd(left, right, 0, true) =>
         BitAnd(
           dispatch(left),
@@ -544,6 +548,9 @@ case class LangSpecificToCol[Pre <: Generation](
           determineBitVectorSize(e, left, right),
           determineBitVectorSignedness(e, left, right),
         )(b.blame)(e.o)
+      case b @ BitOr(left, right, 0, true) if b.isOnlyBoolOp =>
+        implicit val o: Origin = e.o
+        countTrue(left, right) >= c_const[Post](1)
       case b @ BitOr(left, right, 0, true) =>
         BitOr(
           dispatch(left),
@@ -551,6 +558,8 @@ case class LangSpecificToCol[Pre <: Generation](
           determineBitVectorSize(e, left, right),
           determineBitVectorSignedness(e, left, right),
         )(b.blame)(e.o)
+      case b @ BitXor(left, right, 0, true) if b.isOnlyBoolOp =>
+        Neq(dispatch(left), dispatch(right))(e.o)
       case b @ BitXor(left, right, 0, true) =>
         BitXor(
           dispatch(left),
@@ -609,6 +618,14 @@ case class LangSpecificToCol[Pre <: Generation](
       case other => super.dispatch(other)
     }
 
+  private def countTrue(left: Expr[Pre], right: Expr[Pre])(
+      implicit o: Origin
+  ): Expr[Post] = {
+    def one(e: Expr[Pre]): Expr[Post] =
+      Select(dispatch(e), c_const[Post](1), c_const[Post](0))
+    one(left) + one(right)
+  }
+
   private def setSize(t: Type[Post], size: TypeSize): Type[Post] = {
     t.storedBits = size
     t
@@ -662,14 +679,24 @@ case class LangSpecificToCol[Pre <: Generation](
       case other => other
     }
 
+  // The type of an operand of a bitwise operation. The type of a shift is that
+  // of its left operand, whatever the type of the right one is.
+  private def bitOperandType(e: Expr[Pre]): Type[Pre] =
+    e match {
+      case BitShl(left, _, _, _) => bitOperandType(left)
+      case BitShr(left, _, _) => bitOperandType(left)
+      case BitUShr(left, _, _, _) => bitOperandType(left)
+      case other => cppBaseType(other.t)
+    }
+
   private def determineBitVectorSize(
       op: Expr[Pre],
       left: Expr[Pre],
       right: Expr[Pre],
   ): Int = {
     (
-      BinOperatorTypes.getBits(cppBaseType(left.t)),
-      BinOperatorTypes.getBits(cppBaseType(right.t)),
+      BinOperatorTypes.getBits(bitOperandType(left)),
+      BinOperatorTypes.getBits(bitOperandType(right)),
     ) match {
       case (0, _) | (_, 0) => throw IndeterminableBitVectorSize(op)
       case (l, r) if l > r => l
@@ -682,7 +709,7 @@ case class LangSpecificToCol[Pre <: Generation](
       left: Expr[Pre],
       right: Expr[Pre],
   ): Boolean = {
-    (cppBaseType(left.t), cppBaseType(right.t)) match {
+    (bitOperandType(left), bitOperandType(right)) match {
       case (l: BitwiseType[Pre], r: BitwiseType[Pre]) =>
         if (l.signed == r.signed) { l.signed }
         else { throw IncompatibleBitVectorSign(op, l.signed, r.signed) }

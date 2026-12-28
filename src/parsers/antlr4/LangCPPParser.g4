@@ -143,8 +143,9 @@ unaryExpression:
 	| postfixExpression
 	| PlusPlus unaryExpression
 	| MinusMinus unaryExpression
-	| Sizeof unaryExpression
+	// First: `sizeof(T) * n` is not the size of a cast
 	| Sizeof LeftParen theTypeId RightParen
+	| Sizeof unaryExpression
 	| Alignof LeftParen theTypeId RightParen
 	| noExceptExpression
 	| newExpression
@@ -317,7 +318,10 @@ statementTwo:
     | gpgpuBarrier
     | gpgpuAtomicBlock;
 
-gpgpuBarrier: valEmbedContract? GPGPU_BARRIER LeftParen gpgpuMemFenceList RightParen;
+gpgpuBarrier:
+    valEmbedContract? GPGPU_BARRIER LeftParen gpgpuMemFenceList RightParen
+    // The barrier of a cooperative group: threadBlock.sync(); or cg::sync(threadBlock);
+    | valEmbedContract oneOrMoreExpressions Semi;
 
 gpgpuMemFenceList: gpgpuMemFence | gpgpuMemFenceList Or gpgpuMemFence;
 

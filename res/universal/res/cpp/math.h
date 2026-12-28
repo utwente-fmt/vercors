@@ -14,4 +14,16 @@ float sqrtf(float x);
 float sinf(float x);
 float cosf(float x);
 float expf(float x);
+float logf(float x);
+float rsqrtf(float x);
+float fminf(float x, float y);
+float fmaxf(float x, float y);
+float powf(float x, float y);
+double exp(double x);
+double log(double x);
+double pow(double x, double y);
+// Fast versions of CUDA
+float __fdividef(float x, float y);
+float __expf(float x);
+float __logf(float x);
 #endif

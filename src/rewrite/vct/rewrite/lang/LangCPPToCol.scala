@@ -6189,7 +6189,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
 
   /** C-style casts. `(T*) malloc(n * sizeof(T))` allocates n elements, as in
-    * the C frontend.
+    * the C frontend. Another size is divided by sizeof(T), as for cudaMalloc.
     */
   def cast(c: CPPCast[Pre]): Expr[Post] = {
     implicit val o: Origin = c.o
@@ -6204,15 +6204,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             ),
             TPointer(element, _),
           ) =>
-        val size =
-          arg match {
-            case SizeOf(t) if sameType(t, element) => c_const[Post](1)
-            case AmbiguousMult(l, SizeOf(t)) if sameType(t, element) =>
-              rw.dispatch(l)
-            case AmbiguousMult(SizeOf(t), r) if sameType(t, element) =>
-              rw.dispatch(r)
-            case _ => throw CPPUnsupportedMalloc(c)
-          }
+        val size = elementCount(arg, element, throw CPPUnsupportedMalloc(c))
         NewPointer[Post](rw.dispatch(element), size, None)(CPPMallocFailed(inv))
       case (_: Null[Pre], _: TPointer[Pre]) => rw.dispatch(c.expr)
       case (e, _) if sameType(e.t, c.castType) => rw.dispatch(e)
