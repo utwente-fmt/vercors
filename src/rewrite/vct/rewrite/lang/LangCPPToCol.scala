@@ -1946,25 +1946,33 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             CPPLocal("cudaMemcpyAsync", Seq()),
             Seq(dst, src, bytes, kind, stream @ _*),
           ) =>
-        return cudaMemcpy(
+        return withEarly(
           inv,
-          dst,
-          src,
-          bytes,
-          kind,
-          Some(cudaStream(stream.headOption)),
+          stream.headOption,
+          cudaMemcpy(
+            inv,
+            dst,
+            src,
+            bytes,
+            kind,
+            Some(cudaStream(stream.headOption)),
+          ),
         )
       case (
             CPPLocal("cudaMemsetAsync", Seq()),
             Seq(ptr, value, bytes, stream @ _*),
           ) =>
-        return cudaMemset(
+        return withEarly(
           inv,
-          ptr,
-          value,
-          bytes,
-          mayFail = true,
-          Some(cudaStream(stream.headOption)),
+          stream.headOption,
+          cudaMemset(
+            inv,
+            ptr,
+            value,
+            bytes,
+            mayFail = true,
+            Some(cudaStream(stream.headOption)),
+          ),
         )
       case (CPPLocal("cudaStreamSynchronize", Seq()), Seq(stream))
           if cudaUsesStreams =>
@@ -4335,13 +4343,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               )
           )
         case None if cudaUsesStreams =>
-          // The copy is work of the default stream, that the host waits for
+          // The copy is work of the default stream, that the host waits for. It
+          // does not wait when there is nothing to copy, nor for a copy within
+          // the device (measured on a GPU; the documentation says so for the
+          // latter). Then only memory of the device comes back: all streams
+          // are blocking here, so all later work waits.
+          val waits = Seq(0, 1, 2).exists(isKind(kind, _))
           Block(
-            (cudaSynchronize(inv, None) +:
+            (if (waits)
+               cudaSynchronizeIf(n > c_const[Post](0), inv)
+             else
+               earlyFromDefaultStream(inv, Seq(dstP, srcP))) +:
               (if (isKind(kind, 2))
                  waitForBlockingStreams(inv, srcP, n)
                else
-                 Nil)) :+ Eval(copy(succeeds))
+                 Nil) :+ Eval(copy(succeeds))
           )
         case _ => cudaOnStream(inv, stream, copy(succeeds), inv.blame)
       }
@@ -4541,6 +4557,71 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           (s +: cudaRecordedViews(inv, s, key)).map((key, _))
       }.flatten
 
+  /** Whether a local always points to memory of the device. */
+  private def isDeviceLocal: CPPLocal[Pre] => Boolean = {
+    val (isDevice, assignments) = deviceAnalysis(currentHostFunction.top)
+    l =>
+      isDevice(l) && assignments.forall { case (target, value) =>
+        !l.ref.contains(target) || isDevice(value) || isNull(value)
+      }
+  }
+
+  /** The host does not wait for the default stream, but gets back memory of the
+    * device from it. That is only right when all streams are blocking: then all
+    * later work waits for the default stream, and the host does not access this
+    * memory itself. Memory of the host stays with the stream.
+    */
+  private def earlyFromDefaultStream(
+      inv: Node[Pre],
+      devicePointers: Seq[Expr[Pre]],
+  )(implicit o: Origin): Statement[Post] = {
+    val s = c_const[Post](0)
+    val device = isDeviceLocal
+    val others = devicePointers.filter {
+      case l: CPPLocal[Pre] => !device(l)
+      case _ => true
+    }.map(rw.dispatch(_))
+    Block((s +: cudaRecordedViews(inv, s, DefaultStream)).map(view =>
+      StreamSynchronize[Post](
+        view,
+        giveBack = true,
+        others ++ streamPointers(inv, DefaultStream, device)._1,
+        more = false,
+      )
+    ))
+  }
+
+  /** Before work of a blocking stream, that waits for the default stream: the
+    * host gets back memory of the device from the default stream, so that it
+    * can give this to the work.
+    */
+  private def earlyForWork(
+      inv: Node[Pre],
+      stream: Option[Expr[Pre]],
+      devicePointers: Seq[Expr[Pre]],
+  )(implicit o: Origin): Seq[Statement[Post]] =
+    if (
+      !cudaUsesStreams || cudaNonBlockingStreams || cudaManagedMemory ||
+      currentHostFunction.isEmpty || streamKey(stream) == DefaultStream ||
+      !workMayBePending(inv, DefaultStream)
+    )
+      Nil
+    else
+      Seq(earlyFromDefaultStream(inv, devicePointers))
+
+  private def withEarly(
+      inv: Node[Pre],
+      stream: Option[Expr[Pre]],
+      work: Expr[Post],
+  ): Expr[Post] = {
+    implicit val o: Origin = inv.o
+    val early = earlyForWork(inv, stream, Nil)
+    if (early.isEmpty)
+      work
+    else
+      With[Post](Block(early), work)
+  }
+
   /** The host waits for a copy of n elements from source on the default stream.
     * So it also waits for the work of the blocking streams before that, and
     * gets back their memory of the device.
@@ -4550,11 +4631,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       source: Expr[Pre],
       n: Expr[Post],
   )(implicit o: Origin): Seq[Statement[Post]] = {
-    val (isDevice, assignments) = deviceAnalysis(currentHostFunction.top)
-    def device(l: CPPLocal[Pre]): Boolean =
-      isDevice(l) && assignments.forall { case (target, value) =>
-        !l.ref.contains(target) || isDevice(value) || isNull(value)
-      }
+    val device = isDeviceLocal
     val known =
       source match {
         case l: CPPLocal[Pre] => device(l)
@@ -4582,8 +4659,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private def workMayBePending(inv: Node[Pre], key: StreamKey): Boolean = {
     def isWork(n: Node[Pre]): Boolean =
       n match {
-        case CPPInvocation(CPPLocal("cudaMemcpy" | "cudaMemset", _), _, _, _) =>
-          false
+        case CPPInvocation(CPPLocal("cudaMemcpy", _), _, _, _) => false
+        // (Only the default stream can have this)
+        case CPPInvocation(CPPLocal("cudaMemset", _), _, _, _) =>
+          key == DefaultStream
         case _ => isStreamWork(n) && streamOf(n).mayBe(key)
       }
     def isWait(n: Node[Pre]): Boolean =
@@ -4985,6 +5064,17 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       giveBack(inv, cudaStream(stream), streamKey(stream)) +:
         cudaRecordedViews(inv, cudaStream(stream)).map(giveBack(inv, _))
     )
+
+  /** The host waits for the default stream if the condition holds. */
+  private def cudaSynchronizeIf(condition: Expr[Post], inv: Node[Pre])(
+      implicit o: Origin
+  ): Statement[Post] = {
+    val s = Select[Post](condition, c_const[Post](0), noStream)
+    Block(
+      giveBack(inv, s, DefaultStream) +:
+        cudaRecordedViews(inv, s, DefaultStream).map(giveBack(inv, _))
+    )
+  }
 
   /** Work of a stream, or synchronous work without a stream. */
   private def cudaOnStream(
@@ -6386,14 +6476,19 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     // the kernel does not run, and the error is left behind for
     // cudaGetLastError and friends (see cudaErrorVar). Under
     // cuda_assume_launch_succeeds() it always runs.
-    val use = stream.flatMap(cudaUseStream(launch, _, launch.blame))
+    val use =
+      earlyForWork(launch, launch.stream, Nil) ++
+        stream.flatMap(cudaUseStream(launch, _, launch.blame))
     if (cudaErrorVar.isEmpty)
-      return use.map(With[Post](_, run)).getOrElse(run)
+      return if (use.isEmpty)
+        run
+      else
+        With[Post](Block(use), run)
     val err = cudaErrorVar.top
     val status = new Variable[Post](cudaInt())(o.where(name = "launch_status"))
     With(
       Block(
-        use.toSeq ++ Seq(
+        use ++ Seq(
           LocalDecl(status),
           assignLocal(
             status.get,

@@ -867,6 +867,7 @@ __global__ void k(int* a) {
 
   vercors should error withCode "streamUsesLocal" in "The address of a parameter that is given to a stream" cuda
 """
+// vercors-only: nvcc does not see that the copy may read v too late
 #include <cuda_runtime.h>
 #include <stdlib.h>
 /*@
@@ -1069,5 +1070,225 @@ int main() {
   if (e == cudaErrorNoDevice || e == cudaErrorIllegalAddress) return 2;
   return 0;
 }
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "A synchronous copy within the device does not wait for the default stream" cuda """
+// vercors-only: has a race
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+
+/*@ requires n > 0 && n <= 1000 && z >= 0 && z <= n; @*/
+void run(int n, int z) {
+  /*@unique<3>*/ int *h;
+  /*@unique<5>*/ int *p;
+  /*@unique<6>*/ int *q;
+  /*@unique<1>*/ int *a;
+  /*@unique<2>*/ int *b;
+  /*@unique<4>*/ int *c;
+  cudaStream_t s;
+  check(cudaStreamCreate(&s));
+  check(cudaMallocHost(&h, n * sizeof(int)));
+  check(cudaMallocHost(&p, n * sizeof(int)));
+  check(cudaMallocHost(&q, n * sizeof(int)));
+  check(cudaMalloc(&a, n * sizeof(int)));
+  check(cudaMalloc(&b, n * sizeof(int)));
+  check(cudaMalloc(&c, n * sizeof(int)));
+  check(cudaMemset(a, 0, n * sizeof(int)));
+  check(cudaMemcpyAsync(h, a, n * sizeof(int), cudaMemcpyDeviceToHost, 0));
+  check(cudaMemcpy(c, b, n * sizeof(int), cudaMemcpyDeviceToDevice));
+  assert(h[0] == 0);
+}
+int main() { run(4, 0); return 0; }
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "A synchronous copy that may be empty does not wait for the default stream" cuda """
+// vercors-only: has a race
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+
+/*@ requires n > 0 && n <= 1000 && z >= 0 && z <= n; @*/
+void run(int n, int z) {
+  /*@unique<3>*/ int *h;
+  /*@unique<5>*/ int *p;
+  /*@unique<6>*/ int *q;
+  /*@unique<1>*/ int *a;
+  /*@unique<2>*/ int *b;
+  /*@unique<4>*/ int *c;
+  cudaStream_t s;
+  check(cudaStreamCreate(&s));
+  check(cudaMallocHost(&h, n * sizeof(int)));
+  check(cudaMallocHost(&p, n * sizeof(int)));
+  check(cudaMallocHost(&q, n * sizeof(int)));
+  check(cudaMalloc(&a, n * sizeof(int)));
+  check(cudaMalloc(&b, n * sizeof(int)));
+  check(cudaMalloc(&c, n * sizeof(int)));
+  check(cudaMemset(a, 0, n * sizeof(int)));
+  check(cudaMemcpyAsync(h, a, n * sizeof(int), cudaMemcpyDeviceToHost, 0));
+  check(cudaMemcpy(p, b, z * sizeof(int), cudaMemcpyDeviceToHost));
+  assert(h[0] == 0);
+}
+int main() { run(4, 0); return 0; }
+"""
+
+  vercors should verify using silicon in "A synchronous copy to the host waits for the default stream" cuda """
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+
+/*@ requires n > 0 && n <= 1000 && z >= 0 && z <= n; @*/
+void run(int n, int z) {
+  /*@unique<3>*/ int *h;
+  /*@unique<5>*/ int *p;
+  /*@unique<6>*/ int *q;
+  /*@unique<1>*/ int *a;
+  /*@unique<2>*/ int *b;
+  /*@unique<4>*/ int *c;
+  cudaStream_t s;
+  check(cudaStreamCreate(&s));
+  check(cudaMallocHost(&h, n * sizeof(int)));
+  check(cudaMallocHost(&p, n * sizeof(int)));
+  check(cudaMallocHost(&q, n * sizeof(int)));
+  check(cudaMalloc(&a, n * sizeof(int)));
+  check(cudaMalloc(&b, n * sizeof(int)));
+  check(cudaMalloc(&c, n * sizeof(int)));
+  check(cudaMemset(a, 0, n * sizeof(int)));
+  check(cudaMemcpyAsync(h, a, n * sizeof(int), cudaMemcpyDeviceToHost, 0));
+  check(cudaMemcpy(p, b, n * sizeof(int), cudaMemcpyDeviceToHost));
+  assert(h[0] == 0);
+}
+int main() { run(4, 0); return 0; }
+"""
+
+  vercors should verify using silicon in "A synchronous copy between host memory waits for the default stream" cuda """
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+
+/*@ requires n > 0 && n <= 1000 && z >= 0 && z <= n; @*/
+void run(int n, int z) {
+  /*@unique<3>*/ int *h;
+  /*@unique<5>*/ int *p;
+  /*@unique<6>*/ int *q;
+  /*@unique<1>*/ int *a;
+  /*@unique<2>*/ int *b;
+  /*@unique<4>*/ int *c;
+  cudaStream_t s;
+  check(cudaStreamCreate(&s));
+  check(cudaMallocHost(&h, n * sizeof(int)));
+  check(cudaMallocHost(&p, n * sizeof(int)));
+  check(cudaMallocHost(&q, n * sizeof(int)));
+  check(cudaMalloc(&a, n * sizeof(int)));
+  check(cudaMalloc(&b, n * sizeof(int)));
+  check(cudaMalloc(&c, n * sizeof(int)));
+  check(cudaMemset(a, 0, n * sizeof(int)));
+  check(cudaMemcpyAsync(h, a, n * sizeof(int), cudaMemcpyDeviceToHost, 0));
+  check(cudaMemcpy(p, q, n * sizeof(int), cudaMemcpyHostToHost));
+  assert(h[0] == 0);
+}
+int main() { run(4, 0); return 0; }
+"""
+
+  vercors should verify using silicon in "Work of a blocking stream after work of the default stream" cuda """
+#include <cuda_runtime.h>
+#include <stdlib.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && n == 32 * gridDim.x;
+  context_everywhere a != NULL && \pointer_length(a) == n;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(/*@unique<1>*/ int *a, int n) {
+  a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
+}
+/*@ requires blocks > 0 && blocks <= 1000; @*/
+void run(int blocks) {
+  int n = 32 * blocks;
+  /*@unique<1>*/ int *a;
+  cudaStream_t s; cudaStream_t t;
+  check(cudaStreamCreate(&s));
+  check(cudaStreamCreate(&t));
+  check(cudaMalloc(&a, n * sizeof(int)));
+  k<<<blocks, 32, 0, s>>>(a, n);
+  check(cudaGetLastError());
+  k<<<blocks, 32>>>(a, n);
+  check(cudaGetLastError());
+  k<<<blocks, 32, 0, t>>>(a, n);
+}
+int main() { run(4); return 0; }
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "Work of a blocking stream after a launch on the default stream that may fail" cuda """
+#include <cuda_runtime.h>
+#include <stdlib.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && n == 32 * gridDim.x;
+  context_everywhere a != NULL && \pointer_length(a) == n;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(/*@unique<1>*/ int *a, int n) {
+  a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
+}
+/*@ requires blocks > 0 && blocks <= 1000; @*/
+void run(int blocks) {
+  int n = 32 * blocks;
+  /*@unique<1>*/ int *a;
+  cudaStream_t s; cudaStream_t t;
+  check(cudaStreamCreate(&s));
+  check(cudaStreamCreate(&t));
+  check(cudaMalloc(&a, n * sizeof(int)));
+  k<<<blocks, 32, 0, s>>>(a, n);
+  check(cudaGetLastError());
+  k<<<blocks, 32>>>(a, n);
+  
+  k<<<blocks, 32, 0, t>>>(a, n);
+}
+int main() { run(4); return 0; }
+"""
+
+  vercors should verify using silicon in "A kernel on a blocking stream after a memset" cuda """
+#include <cuda_runtime.h>
+#include <stdlib.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && n == 32 * gridDim.x;
+  context_everywhere a != NULL && \pointer_length(a) == n;
+  context Perm({:a[\gtid]:}, write);
+@*/
+__global__ void k(/*@unique<1>*/ int *a, int n) {
+  a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
+}
+/*@ requires blocks > 0 && blocks <= 1000; @*/
+void run(int blocks) {
+  int n = 32 * blocks;
+  /*@unique<1>*/ int *a;
+  cudaStream_t s; cudaStream_t t;
+  check(cudaStreamCreate(&s));
+  check(cudaStreamCreate(&t));
+  check(cudaMalloc(&a, n * sizeof(int)));
+  check(cudaMemset(a, 0, n * sizeof(int)));
+  check(cudaGetLastError());
+  k<<<blocks, 32, 0, t>>>(a, n);
+}
+int main() { run(4); return 0; }
 """
 }
