@@ -5,8 +5,8 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | | Samples |
 |---|---|
 | Verified, the whole program or its main part | 16 |
-| Only the kernel verified | 16 |
-| In scope, not verified yet | 16 |
+| Only the kernel verified | 17 |
+| In scope, not verified yet | 15 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
@@ -32,10 +32,11 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (16)
+## Only the kernel (17)
 
 | Sample | What |
 |---|---|
+| convolutionSeparable | both kernels (`convolutionSeparable_kernels.cu`), with the offset added to the index instead of the pointer: the sample makes a pointer to before the array |
 | LargeKernelParameter | both kernels (`LargeKernelParameter_kernels.cu`) |
 | UnifiedMemoryPerf | the kernel that multiplies matrices (`UnifiedMemoryPerf_kernel.cu`) |
 | scan | the three kernels (`scan_kernels.cu`), for the largest arrays that a block scans |
@@ -53,7 +54,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (16)
+## In scope, not verified yet (15)
 
 | Sample | What is missing or hard |
 |---|---|
@@ -61,7 +62,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleAttributes | has a data race on purpose, so it can only be a failing test |
 | simpleAWBarrier | `cuda::barrier`, a barrier that threads arrive at and wait for separately |
 | simpleCallback | host functions in a stream (`cudaLaunchHostFunc`) and host threads |
-| convolutionSeparable | constant memory is supported now; the kernels make a pointer to before the start of the array, which VerCors does not allow |
 | eigenvalues | large; no single missing feature known yet |
 | interval | C++ operators and templates in device code |
 | sortingNetworks | device functions with reference parameters are supported now; the invariant of the sort is the work |
