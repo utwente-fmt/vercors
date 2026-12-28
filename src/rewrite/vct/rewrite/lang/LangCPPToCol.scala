@@ -208,6 +208,14 @@ case object LangCPPToCol {
       )
   }
 
+  case class CudaArgumentAssigns(assign: Node[_]) extends UserError {
+    override def code: String = "cudaArgumentAssigns"
+    override def text: String =
+      assign.o.messageInContext(
+        "An argument of a call of the CUDA runtime, or the size of a launch, cannot change a variable. Please do this before the call."
+      )
+  }
+
   case class CudaUnsupportedRuntimeCall(inv: CPPInvocation[_])
       extends UserError {
     override def code: String = "unsupportedCudaRuntimeCall"
@@ -1285,27 +1293,34 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           true
       }
     // Kernels can also access pinned memory. checkHostMemory rejects this for
-    // locals, but does not see it for a pointer in a struct or an array.
+    // locals, but does not see it for a pointer from a struct, an array or a
+    // function.
+    def fromLocal(e: Expr[Pre]): Boolean =
+      stripCasts(e) match {
+        case _: CPPLocal[Pre] => true
+        case AmbiguousPlus(a, b) =>
+          if (CPP.unwrappedType(a.t).asPointer.isDefined)
+            fromLocal(a)
+          else
+            fromLocal(b)
+        case AmbiguousMinus(a, _) => fromLocal(a)
+        case AddrOf(AmbiguousSubscript(a, _)) => fromLocal(a)
+        case Select(_, a, b) => fromLocal(a) && fromLocal(b)
+        case _ => false
+      }
     cudaManagedMemory =
       cudaManagedMemory ||
         (cppUnit.exists {
           case CPPInvocation(
                 CPPLocal("cudaMallocHost" | "cudaHostAlloc", _),
-                p +: _,
+                _,
                 _,
                 _,
               ) =>
-            stripCasts(p) match {
-              case AddrOf(_: CPPLocal[Pre]) => false
-              case _ => true
-            }
+            true
         } && cppUnit.exists { case launch: CPPCudaKernelLaunch[Pre] =>
           launch.args.exists(a =>
-            CPP.unwrappedType(a.t).asPointer.isDefined &&
-              (stripCasts(a) match {
-                case _: CPPLocal[Pre] => false
-                case _ => true
-              })
+            CPP.unwrappedType(a.t).asPointer.isDefined && !fromLocal(a)
           )
         })
     cudaUsesStreams =
@@ -1898,8 +1913,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     "cudaFreeHost",
   )
 
+  // The arguments of these calls occur more than once in their encoding
+  private def checkNoAssignment(args: Seq[Expr[Pre]]): Unit =
+    args.foreach(_.foreach {
+      case a @ (_: PreAssignExpression[Pre] | _: PostAssignExpression[Pre]) =>
+        throw CudaArgumentAssigns(a)
+      case _ =>
+    })
+
   def invocation(inv: CPPInvocation[Pre]): Expr[Post] =
     inv.applicable match {
+      case CPPLocal(name, _) if name.startsWith("cuda") && {
+            checkNoAssignment(inv.args)
+            false
+          } =>
+        rewriteInvocation(inv)
       case CPPLocal(name, _)
           if cudaOtherErrorCalls.contains(name) && cudaErrorVar.nonEmpty =>
         implicit val o: Origin = inv.o
@@ -4277,6 +4305,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     "cudaEventElapsedTime",
   )
 
+  /** A function that is only declared, with a contract about the runtime of
+    * CUDA. It may do anything that its contract allows. (Other functions that
+    * are only declared are mostly those of the C library.)
+    */
+  private def isFromOtherFile(inv: CPPInvocation[Pre]): Boolean =
+    inv.ref.exists {
+      case RefCPPGlobalDeclaration(decls, idx) =>
+        val name = CPP.nameFromDeclarator(decls.decl.inits(idx).decl)
+        decls.decl.inits(idx).ref.isEmpty && !name.startsWith("cuda") &&
+        !name.startsWith("__vercors_") && decls.decl.contract.exists {
+          case CPPInvocation(CPPLocal(n, _), _, _, _) => n.startsWith("cuda")
+        }
+      case _ => false
+    }
+
   /** Whether a call of func may change the last error: it launches a kernel or
     * resets the error, itself or through a function it calls.
     */
@@ -4289,10 +4332,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         val b = func.body.exists {
           case _: CPPCudaKernelLaunch[Pre] => true
           case CPPInvocation(CPPLocal(name, _), _, _, _)
-              if cudaErrorCalls.contains(name) =>
+              if cudaErrorCalls.contains(name) ||
+                cudaOtherErrorCalls.contains(name) =>
             true
           case inv: CPPInvocation[Pre] =>
-            definitionOf(inv.ref).exists(f => f != func && changesCudaError(f))
+            definitionOf(inv.ref)
+              .exists(f => f != func && changesCudaError(f)) ||
+            isFromOtherFile(inv)
           case _ => false
         }
         changesCudaErrorMemo(func) = b
@@ -4313,7 +4359,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           if cudaErrorCalls.contains(name) =>
         true
       case inv: CPPInvocation[Pre] =>
-        definitionOf(inv.ref).exists(changesCudaError)
+        definitionOf(inv.ref).exists(changesCudaError) || isFromOtherFile(inv)
       case _ => false
     }
     implicit val o: Origin = func.o
@@ -5766,11 +5812,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case AddrOf(AmbiguousSubscript(base, _)) => device(base)
         // A function of this program that returns device memory
         case inv: CPPInvocation[Pre] =>
-          inv.ref.exists {
-            case RefCPPFunctionDefinition(f) if f != func =>
-              returnsDeviceMemory(f)
-            case _ => false
-          }
+          definitionOf(inv.ref).exists(f => f != func && returnsDeviceMemory(f))
+        case AddrOf(DerefPointer(p)) => device(p)
+        case PreAssignExpression(_, value) => device(value)
         case _ => false
       }
     // A local that gets a pointer to device memory points to device memory
@@ -5928,6 +5972,27 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           }
       }.flatten.toSet
     def managed(l: CPPLocal[Pre]): Boolean = l.ref.exists(managedRefs)
+    val pinnedRefs: Set[CPPNameTarget[Pre]] =
+      func.body.collect {
+        case CPPInvocation(
+              CPPLocal(
+                "cudaMallocHost" | "cudaHostAlloc" | "cudaMallocManaged",
+                _,
+              ),
+              p +: _,
+              _,
+              _,
+            ) =>
+          stripCasts(p) match {
+            case AddrOf(l: CPPLocal[Pre]) => l.ref.toSeq
+            case _ => Nil
+          }
+      }.flatten.toSet
+    def pinned(e: Expr[Pre]): Boolean =
+      stripCasts(e) match {
+        case l: CPPLocal[Pre] => l.ref.exists(pinnedRefs)
+        case _ => false
+      }
     def host(e: Expr[Pre]): Boolean =
       stripCasts(e) match {
         case l: CPPLocal[Pre] => isPointer(l) && !device(l) && !managed(l)
@@ -6073,6 +6138,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           throw CudaWrongMemoryKind(
             p,
             "free frees host memory, but this points to device memory; use cudaFree.",
+          )
+        case CPPInvocation(CPPLocal("__vercors_free", _), Seq(p), _, _)
+            if pinned(p) =>
+          throw CudaWrongMemoryKind(
+            p,
+            "This memory was not allocated with malloc; use cudaFreeHost, or cudaFree for managed memory.",
           )
         case other => other.subnodes.foreach(walk)
       }
@@ -6582,6 +6653,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case _ => throw CudaMultipleDynamicSharedMemory(launch)
       }
     // A dimension is either an integer (the x dimension) or a dim3
+    checkNoAssignment(Seq(launch.blocks, launch.threads) ++ launch.stream.toSeq)
     def dims(e: Expr[Pre]): Seq[Expr[Post]] =
       CPP.unwrappedType(e.t) match {
         case CPPTClass(Ref(decl)) =>

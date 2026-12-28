@@ -133,10 +133,22 @@ class BarrierUniformity[G](
         true
     }
 
+  /** An allocation: each thread gets its own memory, such as a local array. */
+  private def isAllocation(n: Node[G]): Boolean =
+    n match {
+      case _: NewObject[G] | _: NewObjectUnique[G] | _: NewArray[G] |
+          _: NewPointer[G] | _: NewConstPointer[G] | _: NewNonNullPointer[G] |
+          _: NewNonNullConstPointer[G] | _: NewPointerArray[G] |
+          _: NewConstPointerArray[G] =>
+        true
+      case _ => false
+    }
+
   /** The first part of e that may differ between threads. */
   private def varying(e: Node[G]): Option[Node[G]] =
     e match {
       case n if isIndex(n) => Some(n)
+      case n if isAllocation(n) => Some(n)
       case n @ Local(v) => Option.when(nonUniform.contains(v.decl))(n)
       case n if !mayRead && isRead(n) => Some(n)
       // The address of it may have been taken
@@ -177,6 +189,9 @@ class BarrierUniformity[G](
           case None => throw DivergentBarrier(votes(guarded).head, rs.head)
         }
     }
+
+  private def jumps(s: Statement[G]): Boolean =
+    s.exists { case _: Return[G] | _: Break[G] | _: Continue[G] => true }
 
   private def differs(v: Variable[G], cause: Node[G]): Unit =
     if (!nonUniform.contains(v)) {
@@ -273,7 +288,15 @@ class BarrierUniformity[G](
         var c = ctx
         branches.foreach { case (cond, stat) =>
           walkCond(cond, c)
-          obligation(b, cond, b)
+          // A jump may also skip a barrier after this statement
+          obligation(
+            b,
+            cond,
+            if (guardsBarrier(b) || !jumps(b))
+              b
+            else
+              body,
+          )
           c = c.orElse(varying(cond))
           walk(stat, c)
         }
@@ -409,7 +432,8 @@ class BarrierUniformity[G](
     val escaped = addressTaken
     all.groupMap(_._1)(_._2).collect {
       case (v, Seq(Some(value))) if !escaped.contains(v) && !value.exists {
-            case n if isRead(n) || assignments(n).nonEmpty => true
+            case n if isRead(n) || assignments(n).nonEmpty || isAllocation(n) =>
+              true
             case _: AnyMethodInvocation[G] | _: Statement[G] |
                 _: AmbiguousSubscript[G] |
                 _: GpgpuAtomicUpdate[G] | _: HeapLocal[G] =>

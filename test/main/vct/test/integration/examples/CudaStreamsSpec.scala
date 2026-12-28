@@ -1579,4 +1579,200 @@ int main() {
   return 0;
 }
 """
+
+  vercors should error withCode "divergentBarrier" in "A return before a barrier that depends on a local array" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[\gtid]:}, write);
+  requires threadIdx.x == 0 ==> Perm(s[0], write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void k(int *a) {
+  __shared__ int s[1];
+  int x[1];
+  x[0] = threadIdx.x;
+  a[threadIdx.x] = 1;
+  if (threadIdx.x == 0) s[0] = 0;
+  if (x[0] == 0) return;
+  /*@
+    requires threadIdx.x == 0 ==> Perm(s[0], write);
+    requires threadIdx.x == 0 ==> s[0] == 1;
+    ensures Perm(s[0], write \ blockDim.x);
+    ensures s[0] == 1;
+  @*/
+  __syncthreads();
+  a[threadIdx.x] = s[0];
+}
+int main() {
+  int *a; int *g;
+  check(cudaMalloc(&a, 32 * sizeof(int)));
+  check(cudaMallocHost(&g, 32 * sizeof(int)));
+  k<<<1, 32>>>(a);
+  check(cudaGetLastError());
+  check(cudaMemcpy(g, a, 32 * sizeof(int), cudaMemcpyDeviceToHost));
+  assert(g[5] == 1);
+  return 0;
+}
+"""
+
+  vercors should error withCode "barrierContractUsesLocal" in "A barrier contract that uses a local array" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@
+  kernel_dim 1;
+  context blockDim.x == 2 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 2;
+  context Perm({:a[\gtid]:}, write);
+  requires Perm(s[threadIdx.x], write);
+  ensures {:a[\gtid]:} == \gtid;
+@*/
+__global__ void k(int *a) {
+  __shared__ int s[2];
+  int x[1];
+  x[0] = threadIdx.x;
+  s[threadIdx.x] = threadIdx.x;
+  /*@
+    context Perm(x[0], 1\2);
+    requires Perm(s[threadIdx.x], write);
+    requires s[threadIdx.x] == x[0];
+    ensures Perm(s[1 - threadIdx.x], write);
+    ensures s[1 - threadIdx.x] == x[0];
+  @*/
+  __syncthreads();
+  a[threadIdx.x] = s[1 - threadIdx.x];
+}
+int main() {
+  int *a; int *g;
+  check(cudaMalloc(&a, 2 * sizeof(int)));
+  check(cudaMallocHost(&g, 2 * sizeof(int)));
+  k<<<1, 2>>>(a);
+  check(cudaGetLastError());
+  check(cudaMemcpy(g, a, 2 * sizeof(int), cudaMemcpyDeviceToHost));
+  assert(g[0] == 0);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "A kernel that writes pinned memory through a field that is assigned" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 32;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void fill(int *a) { a[threadIdx.x] = 1; }
+struct Buffer { int *data; };
+int main() {
+  int *h;
+  Buffer b;
+  check(cudaMallocHost(&h, 32 * sizeof(int)));
+  b.data = h;
+  h[7] = 0;
+  fill<<<1, 32>>>(b.data);
+  check(cudaGetLastError());
+  assert(h[7] == 1);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "The error of cudaSetDevice in a called function" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+void init() { cudaSetDevice(99); }
+int main() {
+  init();
+  cudaError_t e = cudaGetLastError();
+  assert(e == cudaSuccess);
+  return 0;
+}
+"""
+
+  vercors should error withCode "cudaArgumentAssigns" in "The size of a copy changes a variable" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+int main() {
+  int *h; int *a;
+  check(cudaMallocHost(&h, 32 * sizeof(int)));
+  check(cudaMalloc(&a, 32 * sizeof(int)));
+  check(cudaMemset(a, 0, 32 * sizeof(int)));
+  h[1] = 5;
+  int k = 0;
+  check(cudaMemcpy(h, a, k += 4, cudaMemcpyDeviceToHost));
+  assert(h[1] == 0);
+  return 0;
+}
+"""
+
+  vercors should error withCode "wrongMemoryKind" in "Free of pinned memory" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+int main() {
+  int *h;
+  check(cudaMallocHost(&h, 32 * sizeof(int)));
+  h[0] = 1;
+  free(h);
+  return 0;
+}
+"""
+
+  vercors should error withCode "deviceMemoryOnHost" in "Host access to device memory of a function that is defined later" cuda """
+// vercors-only: fails at run time
+#include <cuda_runtime.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+//@ ensures status == 0;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+int *make();
+int main() {
+  int *a = make();
+  a[0] = 1;
+  return 0;
+}
+//@ ensures \result != NULL ** \pointer_length(\result) == 32;
+//@ ensures (\forall* int i; 0 <= i && i < 32; Perm(\result[i], write));
+int *make() {
+  int *d;
+  check(cudaMalloc(&d, 32 * sizeof(int)));
+  return d;
+}
+"""
 }
