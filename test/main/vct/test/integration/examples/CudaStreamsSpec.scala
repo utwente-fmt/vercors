@@ -1935,4 +1935,74 @@ void host() {
   cudaFree(a);
 }
 """
+
+  // Constant memory (__constant__) is given to a stream as other memory
+  vercors should verify using silicon in "Constant memory is copied to after the stream is done" cuda
+"""
+#include <cuda_runtime.h>
+__constant__ int c[4];
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 4; Perm({:c[k]:}, 1\1024));
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c[3];
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c[3];
+}
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int h[4];
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  h[3] = 5;
+  cudaStream_t s;
+  cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking);
+  cudaMemcpyToSymbol(c, h, 4 * sizeof(int));
+  cudaDeviceSynchronize();
+  use<<<10, 32, 0, s>>>(d);
+  cudaStreamSynchronize(s);
+  cudaMemcpyToSymbol(c, h, 4 * sizeof(int));
+  cudaDeviceSynchronize();
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "Constant memory is copied to while a stream reads it" cuda
+"""
+#include <cuda_runtime.h>
+__constant__ int c[4];
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 4; Perm({:c[k]:}, 1\1024));
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c[3];
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c[3];
+}
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int h[4];
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  h[3] = 5;
+  cudaStream_t s;
+  cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking);
+  cudaMemcpyToSymbol(c, h, 4 * sizeof(int));
+  cudaDeviceSynchronize();
+  use<<<10, 32, 0, s>>>(d);
+  cudaMemcpyToSymbol(c, h, 4 * sizeof(int));
+  cudaDeviceSynchronize();
+  return 0;
+}
+"""
 }

@@ -11,6 +11,7 @@ GPGPU_ATOMIC: '__vercors_atomic__';
 GPGPU_ATOMIC_UPDATE: '__vercors_atomic_update__';
 GPGPU_GLOBAL_MEMORY: '__vercors_global_memory__';
 GPGPU_LOCAL_MEMORY: '__vercors_local_memory__';
+GPGPU_CONSTANT_MEMORY: '__vercors_constant_memory__';
 
 GPGPU_CUDA_OPEN_EXEC_CONFIG: '<<<';
 GPGPU_CUDA_CLOSE_EXEC_CONFIG: '>>>';

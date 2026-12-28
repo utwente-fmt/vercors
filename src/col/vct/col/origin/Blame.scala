@@ -1472,6 +1472,14 @@ case class FieldUninitialized(node: Expr[_])
   override def inlineDescWithSource(source: String): String =
     s"`$source` may be read before it is written."
 }
+case class ConstantMemoryInsufficientPermission(node: Expr[_])
+    extends ClassDerefError with NodeVerificationFailure {
+  override def code: String = "constantMemoryPerm"
+  override def descInContext: String =
+    "There may be insufficient permission to read this constant memory."
+  override def inlineDescWithSource(source: String): String =
+    s"There may be insufficient permission to read constant memory `$source`."
+}
 case class LocalUninitialized(node: Expr[_])
     extends CallableFailure with NodeVerificationFailure {
   override def code: String = "localUninitialized"

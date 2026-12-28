@@ -18,6 +18,7 @@
 // Kernel syntax
 #define __global__ __cuda_kernel__
 #define __shared__ __vercors_local_memory__
+#define __constant__ __vercors_constant_memory__
 // Functions for the device or the host. Host and device share one heap in
 // VerCors; host code may not access device memory, see `device`.
 #define __device__ __vercors_device_function__

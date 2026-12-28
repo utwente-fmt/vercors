@@ -439,7 +439,8 @@ storageClassSpecifier:
 	| Thread_local
 	| Extern
 	| Mutable
-	| GPGPU_LOCAL_MEMORY;
+	| GPGPU_LOCAL_MEMORY
+	| GPGPU_CONSTANT_MEMORY;
 
 functionSpecifier: Inline | Virtual | Explicit;
 

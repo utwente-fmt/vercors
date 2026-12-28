@@ -2026,6 +2026,283 @@ int masked() { int x = 6; return x & ~3; }
 void inc(int &x) { x = x + 1; }
 """
 
+  vercors should verify using silicon in "Constant memory that the host copies to" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+__constant__ int c[4];
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 4; Perm({:c[k]:}, read));
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c[3];
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c[3];
+}
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int h[4];
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  h[3] = 5;
+  cudaMemcpyToSymbol(c, h, 4 * sizeof(int));
+  use<<<10, 32>>>(d);
+  cudaMemcpy(r, d, 320 * sizeof(int), cudaMemcpyDeviceToHost);
+  assert(r[7] == 5);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "Constant memory is 0 at the start" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+__constant__ int c[4];
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 4; Perm({:c[k]:}, read));
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c[3];
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c[3];
+}
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int h[4];
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  h[3] = 5;
+  use<<<10, 32>>>(d);
+  cudaMemcpy(r, d, 320 * sizeof(int), cudaMemcpyDeviceToHost);
+  assert(r[7] == 0);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "Constant memory without the copy" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+__constant__ int c[4];
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 4; Perm({:c[k]:}, read));
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c[3];
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c[3];
+}
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int h[4];
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  h[3] = 5;
+  use<<<10, 32>>>(d);
+  cudaMemcpy(r, d, 320 * sizeof(int), cudaMemcpyDeviceToHost);
+  assert(r[7] == 5);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "Constant memory needs read permission" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+__constant__ int c[4];
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c[3];
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c[3];
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "A copy that is longer than the constant memory" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+__constant__ int c[4];
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 4; Perm({:c[k]:}, read));
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c[3];
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c[3];
+}
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int h[4];
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  h[3] = 5;
+  int big[8];
+  cudaMemcpyToSymbol(c, big, 8 * sizeof(int));
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "A number in constant memory" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+__constant__ int c;
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  context Perm(c, read);
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c;
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c;
+}
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int h[4];
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  h[3] = 5;
+  int x = 5;
+  cudaMemcpyToSymbol(c, &x, sizeof(int));
+  use<<<10, 32>>>(d);
+  cudaMemcpy(r, d, 320 * sizeof(int), cudaMemcpyDeviceToHost);
+  assert(r[7] == 5);
+  return 0;
+}
+"""
+
+  vercors should verify using silicon in "A table in constant memory needs no permission" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+__constant__ int c[4] = {9, 0, 6, 5};
+static __constant__ const int n = 3;
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == 5;
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c[n];
+}
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int h[4];
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  h[3] = 5;
+  use<<<10, 32>>>(d);
+  cudaMemcpy(r, d, 320 * sizeof(int), cudaMemcpyDeviceToHost);
+  assert(r[7] == 5);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "ptrBlock" using silicon in "An index outside a table in constant memory" cuda
+"""
+#include <cuda_runtime.h>
+#include <assert.h>
+__constant__ int c[4] = {9, 0, 6, 5};
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == 5;
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c[threadIdx.x];
+}
+"""
+
+  vercors should error withCode "constantMemoryAssigned" in "A kernel that writes constant memory" cuda
+"""
+// vercors-only: nvcc only gives a warning
+#include <cuda_runtime.h>
+#include <assert.h>
+__constant__ int c[4];
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 4; Perm({:c[k]:}, read));
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c[3];
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  c[0] = 1; out[blockIdx.x * blockDim.x + threadIdx.x] = c[3];
+}
+"""
+
+  vercors should error withCode "deviceMemoryOnHost" in "The host reads constant memory" cuda
+"""
+// vercors-only: nvcc only gives a warning
+#include <cuda_runtime.h>
+#include <assert.h>
+__constant__ int c[4];
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere out != NULL && \pointer_length(out) == 32 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 4; Perm({:c[k]:}, read));
+  context Perm({:out[\gtid]:}, write);
+  ensures {:out[\gtid]:} == c[3];
+@*/
+__global__ void use(/*@unique<1>*/ int *out) {
+  out[blockIdx.x * blockDim.x + threadIdx.x] = c[3];
+}
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int h[4];
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  h[3] = 5;
+  int x = c[1];
+  return 0;
+}
+"""
+
   vercors should verify using silicon in "The barrier of a cooperative group" cuda
 """
 #include <cooperative_groups.h>

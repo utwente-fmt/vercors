@@ -3509,6 +3509,10 @@ final case class CPPCudaKernel[G]()(val blame: Blame[KernelFailure])(
 final case class CPPGpuShared[G]()(implicit val o: Origin)
     extends CPPDeclarationSpecifier[G] with CPPGpuSharedImpl[G]
 
+/** `__constant__`: the declared global is in GPU constant memory. */
+final case class CPPGpuConstant[G]()(implicit val o: Origin)
+    extends CPPDeclarationSpecifier[G] with CPPGpuConstantImpl[G]
+
 /** The `kernel_dim d` clause of a GPU kernel. */
 final case class CPPGpuKernelDim[G](dim: BigInt)(implicit val o: Origin)
     extends CPPDeclarationSpecifier[G] with CPPGpuKernelDimImpl[G]

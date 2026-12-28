@@ -50,7 +50,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleCallback | host functions in a stream (`cudaLaunchHostFunc`) and host threads |
 | simpleMultiCopy | arrays of streams and events in global variables; needs too much memory now, as simpleStreams |
 | sharedCtx | host code of the driver context; the kernel is simple |
-| convolutionSeparable | constant memory (`__constant__`) |
+| convolutionSeparable | constant memory is supported now; the kernels make a pointer to before the start of the array, which VerCors does not allow |
 | eigenvalues | large; no single missing feature known yet |
 | histogram | reads bytes as words, and barriers in device functions |
 | interval | C++ operators and templates in device code |
@@ -61,16 +61,16 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | cudaCompressibleMemory | the block and the grid size are both unknown (nonlinear) |
 | globalToShmemAsyncCopy | `cuda::pipeline` and asynchronous copies to shared memory |
 | newdelete | `new`, `delete` and virtual functions in kernels |
-| binomialOptions | constant memory |
+| binomialOptions | constant memory with structs |
 | BlackScholes | arrays of structs in kernel contracts |
 | dwtHaar1D | no single missing feature known yet |
-| dxtc | constant memory |
+| dxtc | constant memory with structs (`float3`) |
 | fastWalshTransform | strides that are powers of two (nonlinear) |
-| FDTD3d | constant memory |
-| quasirandomGenerator | constant memory |
+| FDTD3d | constant memory is supported now; not tried yet |
+| quasirandomGenerator | constant memory with two dimensions |
 | SobolQRNG | bit tricks (`__ffs`, Gray codes), a table of direction vectors |
 | alignedTypes | templates over struct types |
-| LargeKernelParameter | constant memory, structs with an array as parameter |
+| LargeKernelParameter | structs with an array as kernel parameter |
 | transpose | no single missing feature known yet; tiled kernels as in our own transpose example |
 | UnifiedMemoryPerf | host code with many kinds of memory; the kernel is that of matrixMul |
 

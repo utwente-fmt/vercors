@@ -1206,6 +1206,38 @@ case class CPPToCol[G](
           case _ => ??(expr)
         }
       case PostfixExpression2(_, _, _, _) => ??(expr)
+      // cudaMemcpyToSymbol(symbol, src, count, offset = 0,
+      //   kind = cudaMemcpyHostToDevice): a copy to the address of the symbol,
+      // that the device has
+      case PostfixExpression3(target, _, Some(argList), _, None, None)
+          if target.getText == "cudaMemcpyToSymbol" ||
+            target.getText == "cudaMemcpyToSymbolAsync" =>
+        def isZero(e: Expr[G]): Boolean =
+          e match {
+            case CIntegerValue(v, _) => v == 0
+            case _ => false
+          }
+        val (symbol, src, count, rest) =
+          convert(argList) match {
+            case symbol +: src +: count +: rest => (symbol, src, count, rest)
+            case _ => ??(expr)
+          }
+        // Only copies to the start of the symbol
+        if (!rest.headOption.forall(isZero))
+          ??(expr)
+        CPPInvocation(
+          CPPLocal[G](
+            if (target.getText == "cudaMemcpyToSymbol")
+              "cudaMemcpy"
+            else
+              "cudaMemcpyAsync",
+            Nil,
+          )(blame(expr)),
+          Seq(AddrOf(symbol), src, count, rest.lift(1).getOrElse(c_const(1))) ++
+            rest.drop(2),
+          Nil,
+          Nil,
+        )(blame(expr))
       case PostfixExpression3(target, _, args, _, given, yields) =>
         val references = referenceParams.getOrElse(target.getText, Set[Int]())
         CPPInvocation(
@@ -1505,6 +1537,8 @@ case class CPPToCol[G](
       case DeclSpecifier0(StorageClassSpecifier1(_)) if !inLocalDeclaration =>
         Seq()
       case DeclSpecifier0(StorageClassSpecifier5(_)) => Seq(CPPGpuShared[G]())
+      case DeclSpecifier0(StorageClassSpecifier6(_)) if !inLocalDeclaration =>
+        Seq(CPPGpuConstant[G]())
       case DeclSpecifier0(_) => ??(declSpec)
       case DeclSpecifier7(_) => Seq(CPPCudaKernel[G]()(blame(declSpec)))
       case DeclSpecifier8(_) => Seq(CPPCudaDeviceFunction[G]())

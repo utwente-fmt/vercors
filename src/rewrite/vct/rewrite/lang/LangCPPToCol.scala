@@ -120,6 +120,40 @@ case object LangCPPToCol {
     override def text: String = e.o.messageInContext(message)
   }
 
+  case class CudaWrongConstant(decl: Node[_]) extends UserError {
+    override def code: String = "wrongConstantMemory"
+    override def text: String =
+      decl.o.messageInContext(
+        "Constant memory (__constant__) is supported for a number, or for an array of numbers with one dimension and a constant size."
+      )
+  }
+
+  /** Reading a number in constant memory */
+  private case class ConstantMemoryDeref(local: CPPLocal[_])
+      extends Blame[PointerDerefError] {
+    override def blame(error: PointerDerefError): Unit =
+      error match {
+        case PointerUninitialized(_) =>
+          local.blame.blame(FieldUninitialized(local))
+        case _ => local.blame.blame(ConstantMemoryInsufficientPermission(local))
+      }
+  }
+
+  /** Reading an element of a table in constant memory */
+  private case class ConstantTableBounds(sub: AmbiguousSubscript[_])
+      extends Blame[InvocationFailure] {
+    override def blame(error: InvocationFailure): Unit =
+      sub.blame.blame(PointerBounds(sub))
+  }
+
+  case class CudaConstantAssigned(e: Expr[_]) extends UserError {
+    override def code: String = "constantMemoryAssigned"
+    override def text: String =
+      e.o.messageInContext(
+        "Kernels can only read constant memory; the host writes it with cudaMemcpyToSymbol."
+      )
+  }
+
   case class CudaExtractBodyOnNonKernel(e: CPPGpuExtractBody[_])
       extends UserError {
     override def code: String = "extractBodyOnNonKernel"
@@ -1261,6 +1295,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   def rewriteUnit(cppUnit: CPPTranslationUnit[Pre]): Unit = {
     checkOneDevice(cppUnit)
+    findConstantTables(cppUnit)
     // Without main, streams may come from code that is not here
     val hasMain = cppUnit.declarations.exists {
       case func: CPPFunctionDefinition[Pre] =>
@@ -1429,7 +1464,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         if (runsOnHost(func)) {
           checkHostMemory(func)
           checkStreamParameters(func)
-        }
+        } else
+          checkConstantsRead(func)
     }
     func.drop()
     val info = CPP.getDeclaratorInfo(func.declarator)
@@ -1534,7 +1570,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 outArgs = Nil,
                 typeArgs = Nil,
                 body = Some(withCudaError(func, info.name == "main") {
-                  rw.dispatch(func.body)
+                  if (info.name == "main" && cudaConstants.nonEmpty)
+                    Block[Post](
+                      cudaConstants.values.toSeq
+                        .map(c => Inhale[Post](c.atStart)(c.address.o)) :+
+                        rw.dispatch(func.body)
+                    )(func.body.o)
+                  else
+                    rw.dispatch(func.body)
                 }),
                 contract =
                   if (cudaLaunched.contains(func))
@@ -1560,6 +1603,241 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   private val cppGlobalConstants
       : mutable.Map[RefCPPGlobalDeclaration[Pre], Expr[Pre]] = mutable.Map()
+
+  /** Constant memory (`__constant__`): a function that gives the address, the
+    * size (None: not an array), and the assertion about its permissions and
+    * values when the program starts.
+    */
+  private case class ConstantMemory(
+      address: Function[Post],
+      isArray: Boolean,
+      length: BigInt,
+      atStart: Expr[Post],
+  )
+  private val cudaConstants
+      : mutable.LinkedHashMap[CPPNameTarget[Pre], ConstantMemory] = mutable
+    .LinkedHashMap()
+
+  /** Constant memory with an initializer that the program never writes, and
+    * only reads: a table of values, that needs no permission. For an array, the
+    * function that gives the value at an index.
+    */
+  private val cudaConstantTables
+      : mutable.Map[CPPNameTarget[Pre], Function[Post]] = mutable.Map()
+  private var cudaTableNames: Set[String] = Set.empty
+
+  /** The names of the constants in the unit that are such a table: they are not
+    * copied to, and all uses are `c[i]`, or `c` for a number.
+    */
+  private def findConstantTables(cppUnit: CPPTranslationUnit[Pre]): Unit = {
+    val tables =
+      cppUnit.declarations.collect {
+        case decl: CPPGlobalDeclaration[Pre]
+            if decl.decl.specs.exists(_.isInstanceOf[CPPGpuConstant[Pre]]) &&
+              decl.decl.inits.forall(_.init.isDefined) =>
+          (
+            CPP.nameFromDeclarator(decl.decl.inits.head.decl),
+            decl.decl.specs.exists {
+              case CPPSpecificationType(_: CPPTArray[Pre]) => true
+              case _ => false
+            },
+          )
+      }.toMap
+    def table(l: CPPLocal[Pre]): Option[String] =
+      l.ref.collect { case RefCPPGlobalDeclaration(decl, idx) =>
+        CPP.nameFromDeclarator(decl.decl.inits(idx).decl)
+      }.filter(tables.contains)
+    val others = mutable.Set[String]()
+    def walk(n: Node[Pre]): Unit =
+      n match {
+        case AmbiguousSubscript(l: CPPLocal[Pre], idx) if table(l).isDefined =>
+          walk(idx)
+        case AmbiguousLocation(e) =>
+          e.collect { case l: CPPLocal[Pre] => l }.flatMap(table)
+            .foreach(others += _)
+        case AddrOf(e) =>
+          e.collect { case l: CPPLocal[Pre] => l }.flatMap(table)
+            .foreach(others += _)
+        case l: CPPLocal[Pre] => table(l).filter(tables(_)).foreach(others += _)
+        case other => other.subnodes.foreach(walk)
+      }
+    if (tables.nonEmpty)
+      walk(cppUnit)
+    cudaTableNames = tables.keySet -- others
+  }
+
+  private def declareConstantTable(
+      ref: CPPNameTarget[Pre],
+      element: Type[Pre],
+      length: BigInt,
+      values: Seq[Expr[Pre]],
+  )(implicit o: Origin): Unit = {
+    val i = new Variable[Post](TInt())(o.where(name = "i"))
+    cudaConstantTables(ref) = rw.globalDeclarations
+      .declare(withResult((result: Result[Post]) =>
+        function[Post](
+          blame = AbstractApplicable,
+          contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
+          returnType = rw.dispatch(withoutUnique(element)),
+          args = Seq(i),
+          requires = UnitAccountedPredicate(
+            const[Post](0) <= i.get && i.get < const[Post](length)
+          ),
+          ensures = UnitAccountedPredicate(foldAnd(
+            values.zipWithIndex.map { case (v, k) =>
+              (i.get === const[Post](k)) ==> (result === rw.dispatch(v))
+            } :+
+              ((i.get >= const[Post](values.size)) ==>
+                (result === const[Post](0)))
+          )),
+        )
+      ))
+  }
+
+  private def readConstantTable(ref: CPPNameTarget[Pre], index: Expr[Post])(
+      blame: Blame[InvocationFailure]
+  )(implicit o: Origin): Expr[Post] =
+    FunctionInvocation[Post](
+      cudaConstantTables(ref).ref,
+      Seq(index),
+      Nil,
+      Nil,
+      Nil,
+    )(blame)
+
+  private def isConstantMemory(e: Expr[Pre]): Boolean =
+    e match {
+      case l: CPPLocal[Pre] => l.ref.exists(cudaConstants.contains)
+      case _ => false
+    }
+
+  /** In a kernel, the constant memory that its contract mentions is an extra
+    * parameter. So it is given to a stream as any other memory.
+    */
+  private val kernelConstants
+      : ScopedStack[Map[ConstantMemory, Variable[Post]]] = ScopedStack()
+
+  private def constantAddress(
+      memory: ConstantMemory
+  )(implicit o: Origin): Expr[Post] =
+    kernelConstants.topOption.flatMap(_.get(memory)) match {
+      case Some(v) => v.get
+      case None => constantFunction(memory)
+    }
+
+  private def constantFunction(
+      memory: ConstantMemory
+  )(implicit o: Origin): Expr[Post] =
+    FunctionInvocation[Post](memory.address.ref, Nil, Nil, Nil, Nil)(PanicBlame(
+      "The address requires nothing."
+    ))
+
+  /** Decision: constant memory is memory of the device as any other, so kernels
+    * need permission to read it. Its address is known everywhere. The program
+    * starts with all permission, and with the values of the initializer or 0.
+    */
+  private def declareConstantMemory(
+      decl: CPPGlobalDeclaration[Pre],
+      idx: Int,
+      namedO: Origin,
+  ): Unit = {
+    implicit val o: Origin = namedO
+    val init = decl.decl.inits(idx)
+    val (size, element) =
+      decl.decl.specs.collectFirst { case CPPSpecificationType(t) => t } match {
+        case Some(CPPTArray(size, element)) =>
+          val n = size.flatMap(isConstantInt).orElse(init.init.collect {
+            case CPPLiteralArray(exprs) if size.isEmpty => BigInt(exprs.size)
+          }).filter(_ > 0).getOrElse(throw CudaWrongConstant(decl))
+          (Some(n), element)
+        case Some(t) => (None, t)
+        case None => throw CudaWrongConstant(decl)
+      }
+    val length = size.getOrElse(BigInt(1))
+    val number =
+      withoutUnique(CPP.unwrappedType(element)) match {
+        case _: IntType[Pre] | _: FloatType[Pre] => true
+        case _ => false
+      }
+    if (!number)
+      throw CudaWrongConstant(decl)
+    val values: Seq[Expr[Pre]] =
+      (size, init.init) match {
+        case (_, None) => Nil
+        case (Some(n), Some(CPPLiteralArray(exprs))) if exprs.size <= n => exprs
+        case (None, Some(e)) => Seq(e)
+        case _ => throw CudaWrongConstant(decl)
+      }
+    if (cudaTableNames.contains(CPP.nameFromDeclarator(init.decl)))
+      return declareConstantTable(
+        RefCPPGlobalDeclaration(decl, idx),
+        element,
+        length,
+        values,
+      )
+    val panic = PanicBlame("Constant memory has a fixed size.")
+    val address = rw.globalDeclarations
+      .declare(withResult((result: Result[Post]) =>
+        function[Post](
+          blame = AbstractApplicable,
+          contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
+          returnType = TNonNullPointer(rw.dispatch(element), None),
+          ensures = UnitAccountedPredicate(
+            (PointerBlockLength[Post](result)(panic) === const[Post](length)) &&
+              (PointerBlockOffset[Post](result)(panic) === const[Post](0))
+          ),
+        )
+      ))
+    val p = FunctionInvocation[Post](address.ref, Nil, Nil, Nil, Nil)(panic)
+    def at(i: Expr[Post]): Expr[Post] = PointerSubscript[Post](p, i)(panic)
+    val i = new Variable[Post](TInt())(o.where(name = "i"))
+    val j = new Variable[Post](TInt())(o.where(name = "i"))
+    val perm =
+      Starall[Post](
+        Seq(i),
+        Seq(Seq(at(i.get))),
+        (const[Post](0) <= i.get && i.get < const[Post](length)) ==>
+          Perm[Post](AmbiguousLocation(at(i.get)), WritePerm()),
+      )(panic)
+    val zeros = Forall[Post](
+      Seq(j),
+      Seq(Seq(at(j.get))),
+      (const[Post](values.size) <= j.get && j.get < const[Post](length)) ==>
+        (at(j.get) === const[Post](0)),
+    )
+    cudaConstants(RefCPPGlobalDeclaration(decl, idx)) = ConstantMemory(
+      address,
+      size.isDefined,
+      length,
+      perm &* foldAnd(values.zipWithIndex.map { case (v, k) =>
+        at(const[Post](k)) === rw.dispatch(v)
+      } :+ zeros),
+    )
+  }
+
+  /** Kernels cannot write constant memory. */
+  private def checkConstantsRead(func: CPPFunctionDefinition[Pre]): Unit = {
+    def constant(e: Expr[Pre]): Boolean =
+      e match {
+        case l: CPPLocal[Pre] =>
+          isConstantMemory(l) || l.ref.exists(cudaConstantTables.contains)
+        case AmbiguousSubscript(base, _) => constant(base)
+        case DerefPointer(p) => constant(p)
+        case AmbiguousPlus(a, b) => constant(a) || constant(b)
+        case AddrOf(inner) => constant(inner)
+        case CPPCast(inner, _) => constant(inner)
+        case _ => false
+      }
+    func.body.foreach {
+      case PreAssignExpression(target, _) if constant(target) =>
+        throw CudaConstantAssigned(target)
+      case PostAssignExpression(target, _) if constant(target) =>
+        throw CudaConstantAssigned(target)
+      case update: GpgpuAtomicUpdate[Pre] if constant(update.location) =>
+        throw CudaConstantAssigned(update.location)
+      case _ =>
+    }
+  }
 
   private def isLiteral(e: Expr[Pre]): Boolean =
     e match {
@@ -1639,6 +1917,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 )(AbstractApplicable)(namedO)
               )
             declared = true
+          case None
+              if decl.decl.specs.exists(_.isInstanceOf[CPPGpuConstant[Pre]]) =>
+            declareConstantMemory(decl, idx, namedO)
           // A global constant with a literal value, such as
           // `const int N = 64;`, is that value: then it needs no permission.
           case None
@@ -1777,6 +2058,19 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         else
           Local(cppNameSuccessor.ref(ref))
       case RefCPPFunctionDefinition(_) => throw NotAValue(local)
+      case ref: RefCPPGlobalDeclaration[Pre]
+          if cudaConstantTables.contains(ref) =>
+        readConstantTable(ref, const[Post](0))(PanicBlame(
+          "The index of a number is 0."
+        ))
+      case ref: RefCPPGlobalDeclaration[Pre] if cudaConstants.contains(ref) =>
+        val memory = cudaConstants(ref)
+        if (memory.isArray)
+          constantAddress(memory)
+        else
+          DerefPointer[Post](constantAddress(memory))(ConstantMemoryDeref(
+            local
+          ))
       case ref: RefCPPGlobalDeclaration[Pre]
           if cppGlobalConstants.contains(ref) =>
         rw.dispatch(cppGlobalConstants(ref))
@@ -3685,6 +3979,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   def rewriteSubscript(sub: AmbiguousSubscript[Pre]): Expr[Post] =
     sub match {
       case AmbiguousSubscript(base: CPPLocal[Pre], index)
+          if base.ref.exists(cudaConstantTables.contains) =>
+        readConstantTable(base.ref.get, rw.dispatch(index))(ConstantTableBounds(
+          sub
+        ))(sub.o)
+      case AmbiguousSubscript(base: CPPLocal[Pre], index)
           if CPP.unwrappedType(base.t).isInstanceOf[SYCLTAccessor[Pre]] =>
         CPP.unwrappedType(base.t) match {
           case SYCLTAccessor(_, 1, _) =>
@@ -3996,6 +4295,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   private def stripCasts(e: Expr[Pre]): Expr[Pre] =
     e match {
+      // The address of an array in constant memory, see cudaMemcpyToSymbol
+      case AddrOf(l: CPPLocal[Pre])
+          if isConstantMemory(l) && cudaConstants(l.ref.get).isArray =>
+        l
       case CPPCast(inner, _) => stripCasts(inner)
       case other => other
     }
@@ -4188,14 +4491,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         val at = PointerSubscript[Post](p.get, i.get)(panic)
         val offset: Expr[Post] =
           PointerBlockOffset[Post](p.get)(panic) === const[Post](0)
-        val context = (p.get !== Null[Post]()) ==>
-          (offset &* Starall[Post](
-            Seq(i),
-            Seq(Seq(at)),
-            (const[Post](0) <= i.get &&
-              i.get < PointerBlockLength[Post](p.get)(panic)) ==>
-              Perm[Post](AmbiguousLocation(at), WritePerm()),
-          )(panic))
+        val context =
+          (p.get !== Null[Post]()) ==>
+            (offset &* Starall[Post](
+              Seq(i),
+              Seq(Seq(at)),
+              (const[Post](0) <= i.get &&
+                i.get < PointerBlockLength[Post](p.get)(panic)) ==>
+                Perm[Post](AmbiguousLocation(at), WritePerm()),
+            )(panic))
         rw.globalDeclarations.declare(
           procedure[Post](
             blame = PanicBlame("The allocation has no body."),
@@ -4958,8 +5262,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   /** Whether n always executes a call that waits, and gives no work itself. */
   private def alwaysWaits(isWait: Node[Pre] => Boolean)(n: Node[Pre]): Boolean =
     n.exists { case n if isWait(n) => true } && !n.exists {
-      case _: Branch[Pre] | _: Loop[Pre] | _: Switch[Pre] | _: Select[Pre] |
-          _: And[Pre] | _: Or[Pre] | _: AmbiguousOr[Pre] =>
+      case _: Branch[Pre] | _: Loop[Pre] | _: Switch[Pre] |
+          _: Select[Pre] | _: And[Pre] | _: Or[Pre] | _: AmbiguousOr[Pre] =>
         true
       case n if isStreamWork(n) => true
     }
@@ -5232,6 +5536,23 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     StreamTransfer[Post](from, to, pointers, more)
   }
 
+  /** The constant memory that the contract of a launched kernel mentions. */
+  private def constantsOf(launch: CPPCudaKernelLaunch[Pre]): Seq[Expr[Pre]] =
+    launch.kernel match {
+      case local: CPPLocal[Pre] =>
+        local.ref.toSeq.collect { case RefCPPFunctionDefinition(func) =>
+          constantsOf(func)
+        }.flatten
+      case _ => Nil
+    }
+
+  /** The constant memory that the contract of a kernel mentions. */
+  private def constantsOf(
+      func: CPPFunctionDefinition[Pre]
+  ): Seq[CPPLocal[Pre]] =
+    func.contract.collect { case l: CPPLocal[Pre] if isConstantMemory(l) => l }
+      .distinctBy(_.ref)
+
   /** The pointers to memory that streams may hold at inv, and whether there may
     * be more such memory. The pointers are the locals and parameters that are
     * given to a stream (or to a function that is specified with streams), or
@@ -5261,6 +5582,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     def base(e: Expr[Pre]): Option[CPPLocal[Pre]] =
       stripCasts(e) match {
         case l: CPPLocal[Pre] => Some(l)
+        case AddrOf(l: CPPLocal[Pre]) if isConstantMemory(l) => Some(l)
         case AmbiguousPlus(a, b) =>
           base(
             if (isPointer(a))
@@ -5275,7 +5597,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     def on(stream: Option[Expr[Pre]]): Boolean = streamKey(stream).mayBe(key)
     val uses: PartialFunction[Node[Pre], Seq[Expr[Pre]]] = {
       case launch: CPPCudaKernelLaunch[Pre] if on(launch.stream) =>
-        launch.args.filter(isPointer)
+        launch.args.filter(isPointer) ++ constantsOf(launch)
       case CPPInvocation(
             CPPLocal("cudaMemcpyAsync", _),
             Seq(dst, src, _, _, stream @ _*),
@@ -5623,9 +5945,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val allocations = func.body.collect {
       case CPPInvocation(
             CPPLocal(
-              "cudaMalloc" |
-              "cudaMallocAsync" | "cudaMallocHost" | "cudaMallocManaged" |
-              "cudaHostAlloc" | "cudaHostGetDevicePointer",
+              "cudaMalloc" | "cudaMallocAsync" |
+              "cudaMallocHost" | "cudaMallocManaged" | "cudaHostAlloc" |
+              "cudaHostGetDevicePointer",
               _,
             ),
             p +: _,
@@ -5653,6 +5975,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     used.toSeq.collect {
       case (ref: RefCPPParam[Pre], l) => (l, read(ref, l))
       case (ref, l) if declared.contains(ref) => (l, read(ref, l))
+      // (its address, also when it is not an array)
+      case (ref, l) if cudaConstants.contains(ref) =>
+        (l, constantAddress(cudaConstants(ref)))
     }
   }
 
@@ -5941,7 +6266,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     def device(e: Expr[Pre]): Boolean =
       stripCasts(e) match {
         case l: CPPLocal[Pre] =>
-          l.ref.exists(r => allocated.contains(r) || declaredDevice(r))
+          l.ref.exists(r =>
+            allocated.contains(r) || declaredDevice(r) ||
+              cudaConstants.contains(r)
+          )
+        case AddrOf(l: CPPLocal[Pre]) => isConstantMemory(l)
         case AmbiguousPlus(a, b) => device(a) || device(b)
         case AmbiguousMinus(a, _) => device(a)
         case Select(_, a, b) => device(a) || device(b)
@@ -6133,6 +6462,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       stripCasts(e) match {
         case l: CPPLocal[Pre] => isPointer(l) && !device(l) && !managed(l)
         case AddrOf(AmbiguousSubscript(base, _)) => host(base)
+        case AddrOf(l: CPPLocal[Pre]) => !isConstantMemory(l)
         case AddrOf(_) => true
         case AmbiguousPlus(a, b) =>
           (isPointer(a) && host(a)) || (isPointer(b) && host(b))
@@ -6171,6 +6501,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case _: Assert[Pre] | _: Assume[Pre] | _: Inhale[Pre] | _: Exhale[Pre] |
             _: Refute[Pre] | _: Fold[Pre] | _: Unfold[Pre] |
             _: LoopContract[Pre] =>
+        case AddrOf(l: CPPLocal[Pre]) if isConstantMemory(l) =>
+        case l: CPPLocal[Pre] if l.ref.exists(cudaConstantTables.contains) =>
+          throw CudaDeviceMemoryOnHost(l)
+        case l: CPPLocal[Pre]
+            if isConstantMemory(l) && !cudaConstants(l.ref.get).isArray =>
+          throw CudaDeviceMemoryOnHost(l)
         // Taking the address of an element does not access it
         case AddrOf(AmbiguousSubscript(base, idx)) =>
           walk(base)
@@ -6500,6 +6836,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case _ =>
     }
 
+    checkConstantsRead(func)
     cudaDynamicSharedMem.clear()
     cudaSharedMem.clear()
     cudaGlobalMem.clear()
@@ -6513,37 +6850,67 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case _ =>
       }
     }
+    val constants = constantsOf(func).map(l =>
+      cudaConstants(l.ref.get) -> new Variable[Post](
+        cudaConstants(l.ref.get).address.returnType
+      )(l.o.where(name = l.name))
+    )
     val kernelSucc =
-      currentCudaKernel.having(kernel) {
-        val params =
-          rw.variables.collect { info.params.get.foreach(rw.dispatch) }._1
-        val (sharedMemory, body) = collectSharedMemory(func.body)
-        val contract = func.contract.rewrite(requires = {
-          // \old in the precondition of a kernel refers to the state at
-          // kernel launch, which is the current state.
-          rw.c.inRequiresOfKernel = true
-          try { rw.dispatch(func.contract.requires) }
-          finally { rw.c.inRequiresOfKernel = false }
-        })
-        // The host continues after a launch, and uses the postcondition of the
-        // kernel before the kernel is done. That is only sound when the kernel
-        // terminates, so for launched kernels this is checked: a loop in the
-        // kernel needs a decreases clause.
-        val kernelContract =
-          if (cudaLaunched.contains(func))
-            terminating(contract)
-          else
-            contract
-        rw.labelDecls.scope {
-          new GpuKernel[Post](
-            params = params,
-            sharedMemory = sharedMemory,
-            body = Some(rw.dispatch(body)),
-            contract = kernelContract,
-            extractBody = func.specs
-              .exists(_.isInstanceOf[CPPGpuExtractBody[Pre]]),
-            kernelDim = kernelDim,
-          )(CudaKernelBlame(kernel, func.blame))(namedO)
+      kernelConstants.having(constants.toMap) {
+        currentCudaKernel.having(kernel) {
+          val params =
+            rw.variables.collect { info.params.get.foreach(rw.dispatch) }._1 ++
+              constants.map(_._2)
+          val (sharedMemory, body) = collectSharedMemory(func.body)
+          val contract = func.contract.rewrite(
+            requires = {
+              // \old in the precondition of a kernel refers to the state at
+              // kernel launch, which is the current state.
+              rw.c.inRequiresOfKernel = true
+              try { rw.dispatch(func.contract.requires) }
+              finally { rw.c.inRequiresOfKernel = false }
+            },
+            contextEverywhere = {
+              implicit val o: Origin = func.contract.contextEverywhere.o
+              val panic = PanicBlame("Constant memory has a fixed size.")
+              constants.map { case (memory, v) =>
+                (PointerBlockLength[Post](v.get)(panic) ===
+                  const[Post](memory.length)) &&
+                (PointerBlockOffset[Post](v.get)(panic) === const[Post](0))
+              }.foldRight(rw.dispatch(func.contract.contextEverywhere))(_ &* _)
+            },
+          )
+          // The host continues after a launch, and uses the postcondition of the
+          // kernel before the kernel is done. That is only sound when the kernel
+          // terminates, so for launched kernels this is checked: a loop in the
+          // kernel needs a decreases clause.
+          val kernelContract =
+            if (cudaLaunched.contains(func))
+              terminating(contract)
+            else
+              contract
+          rw.labelDecls.scope {
+            new GpuKernel[Post](
+              params = params,
+              sharedMemory = sharedMemory,
+              body = Some {
+                // A launch always gives the address of the constant memory, that
+                // the functions the kernel calls use
+                implicit val o: Origin = func.body.o
+                val same = constants.map { case (memory, v) =>
+                  Inhale[Post](v.get === constantFunction(memory))
+                }
+                if (same.isEmpty)
+                  rw.dispatch(body)
+                else
+                  Block[Post](same :+ rw.dispatch(body))
+              },
+              contract = kernelContract,
+              extractBody = func.specs
+                .exists(_.isInstanceOf[CPPGpuExtractBody[Pre]]),
+              kernelDim = kernelDim,
+            )(CudaKernelBlame(kernel, func.blame))(namedO)
+          }
         }
       }
     cppKernelSuccessor(func) = rw.globalDeclarations.declare(kernelSucc)
@@ -6810,7 +7177,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         cppKernelSuccessor.ref(func),
         gridDims = dims(launch.blocks),
         blockDims = dims(launch.threads),
-        args = launch.args.map(rw.dispatch),
+        args =
+          launch.args.map(rw.dispatch) ++
+            constantsOf(func)
+              .map(l => constantAddress(cudaConstants(l.ref.get))),
         sharedSizes = sharedSizes,
         givenArgs = launch.givenArgs.map { case (Ref(v), e) =>
           (rw.succ(v), rw.dispatch(e))
