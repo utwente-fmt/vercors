@@ -258,7 +258,12 @@ case class LangSpecificToCol[Pre <: Generation](
 
       case unit: CPPTranslationUnit[Pre] => cpp.rewriteUnit(unit)
       case cppParam: CPPParam[Pre] => cpp.rewriteParam(cppParam)
-      case func: CPPFunctionDefinition[Pre] => cpp.rewriteFunctionDef(func)
+      case func: CPPFunctionDefinition[Pre] =>
+        cpp.inDeviceFunction =
+          func.specs.exists(_.isInstanceOf[CPPCudaDeviceFunction[Pre]]) &&
+            !func.specs.exists(_.isInstanceOf[CPPCudaHostFunction[Pre]])
+        try { cpp.rewriteFunctionDef(func) }
+        finally { cpp.inDeviceFunction = false }
       case decl: CPPGlobalDeclaration[Pre] => cpp.rewriteGlobalDecl(decl)
       case decl: CPPLocalDeclaration[Pre] => ???
       case func: Function[Pre] => {
@@ -335,7 +340,8 @@ case class LangSpecificToCol[Pre <: Generation](
         cpp.blockWithStreamLocals(block)
       case scope: CPPLifetimeScope[Pre] => cpp.rewriteLifetimeScope(scope)
       case goto: CGoto[Pre] => c.rewriteGoto(goto)
-      case barrier: GpgpuBarrier[Pre] if cpp.inCudaKernel =>
+      case barrier: GpgpuBarrier[Pre]
+          if cpp.inCudaKernel || cpp.inDeviceFunction =>
         cpp.gpuBarrier(barrier)
       case barrier: GpgpuBarrier[Pre] => c.gpuBarrier(barrier)
       case atomic: GpgpuAtomic[Pre] => c.gpuAtomic(atomic)
@@ -688,7 +694,30 @@ case class LangSpecificToCol[Pre <: Generation](
       case BitShr(left, _, _) => bitOperandType(left)
       case BitUShr(left, _, _, _) => bitOperandType(left)
       case AmbiguousBitShr(left, _) => bitOperandType(left)
+      case AmbiguousMinus(left, right) => arithmeticType(left, right)
+      case AmbiguousPlus(left, right) => arithmeticType(left, right)
+      case AmbiguousMult(left, right) => arithmeticType(left, right)
+      // threadIdx and the like are unsigned numbers of 32 bits
+      case acc: CPPClassMethodOrFieldAccess[Pre]
+          if acc.ref.exists(_.isInstanceOf[RefCudaVecDim[Pre]]) =>
+        val t = TCInt[Pre]()
+        t.storedBits = TypeSize.Exact(32)
+        t.signed = false
+        t
       case other => cppBaseType(other.t)
+    }
+
+  /** The usual arithmetic conversions: of two numbers of the same size, the
+    * result is unsigned if one of them is.
+    */
+  private def arithmeticType(left: Expr[Pre], right: Expr[Pre]): Type[Pre] =
+    (bitOperandType(left), bitOperandType(right)) match {
+      case (l: TCInt[Pre], r: TCInt[Pre]) if l.storedBits == r.storedBits =>
+        if (l.signed)
+          r
+        else
+          l
+      case (l, _) => l
     }
 
   private def determineBitVectorSize(

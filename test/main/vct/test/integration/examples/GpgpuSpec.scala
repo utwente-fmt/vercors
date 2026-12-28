@@ -1964,6 +1964,8 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/BlackScholes_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/binomialOptions_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/transpose_kernels.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/scalarProd_kernel.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/scan_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/mergeHistogram_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/simpleMultiCopy.cu"
   // The host uses the buffers before it waits for the event
@@ -2573,6 +2575,151 @@ int main() {
   if (cudaMalloc(&d, 8 * sizeof(int)) != cudaSuccess) return 1;
   memcpy(a, d, 8 * sizeof(int));
   return 0;
+}
+"""
+
+  vercors should verify using silicon in "A device function with a barrier" cuda
+"""
+#include <cuda_runtime.h>
+__device__ int index() { return blockIdx.x * blockDim.x + threadIdx.x; }
+__device__ int swap(int *s, int x) {
+  s[threadIdx.x] = x;
+  /*@ requires Perm(s[threadIdx.x], write) ** s[threadIdx.x] == threadIdx.x;
+      ensures Perm(s[31 - threadIdx.x], write) ** s[31 - threadIdx.x] == 31 - threadIdx.x; @*/
+  __syncthreads();
+  return s[31 - threadIdx.x];
+}
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  requires Perm(tmp[threadIdx.x], write);
+  ensures {:a[\gtid]:} == 31 - threadIdx.x;
+@*/
+__global__ void reverse(int *a) {
+  __shared__ int tmp[32];
+  int i = index();
+  a[i] = swap(tmp, threadIdx.x);
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "A device function that lacks its barrier" cuda
+"""
+#include <cuda_runtime.h>
+__device__ int index() { return blockIdx.x * blockDim.x + threadIdx.x; }
+__device__ int swap(int *s, int x) {
+  s[threadIdx.x] = x;
+  return s[31 - threadIdx.x];
+}
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  requires Perm(tmp[threadIdx.x], write);
+  ensures {:a[\gtid]:} == 31 - threadIdx.x;
+@*/
+__global__ void reverse(int *a) {
+  __shared__ int tmp[32];
+  int i = index();
+  a[i] = swap(tmp, threadIdx.x);
+}
+"""
+
+  vercors should error withCode "gpuFunctionReturn" in "An early return in a device function with a barrier" cuda
+"""
+// vercors-only: not supported
+#include <cuda_runtime.h>
+__device__ int index() { return blockIdx.x * blockDim.x + threadIdx.x; }
+__device__ int swap(int *s, int x) {
+  if (x < 0) return 0;
+  s[threadIdx.x] = x;
+  /*@ requires Perm(s[threadIdx.x], write) ** s[threadIdx.x] == threadIdx.x;
+      ensures Perm(s[31 - threadIdx.x], write) ** s[31 - threadIdx.x] == 31 - threadIdx.x; @*/
+  __syncthreads();
+  return s[31 - threadIdx.x];
+}
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  requires Perm(tmp[threadIdx.x], write);
+  ensures {:a[\gtid]:} == 31 - threadIdx.x;
+@*/
+__global__ void reverse(int *a) {
+  __shared__ int tmp[32];
+  int i = index();
+  a[i] = swap(tmp, threadIdx.x);
+}
+"""
+
+  vercors should error withCode "gpuFunctionRecursive" in "A recursive device function with a barrier" cuda
+"""
+// vercors-only: not supported
+#include <cuda_runtime.h>
+__device__ int f(int n) {
+  __syncthreads();
+  int r = f(n - 1);
+  return r;
+}
+/*@ kernel_dim 1; context blockDim.x == 32; @*/
+__global__ void k() { int x = f(3); }
+"""
+
+  vercors should error withCode "gpuFunctionCall" in "A device function with a barrier in a condition" cuda
+"""
+// vercors-only: not supported
+#include <cuda_runtime.h>
+__device__ int index() { return blockIdx.x * blockDim.x + threadIdx.x; }
+__device__ int swap(int *s, int x) {
+  s[threadIdx.x] = x;
+  /*@ requires Perm(s[threadIdx.x], write) ** s[threadIdx.x] == threadIdx.x;
+      ensures Perm(s[31 - threadIdx.x], write) ** s[31 - threadIdx.x] == 31 - threadIdx.x; @*/
+  __syncthreads();
+  return s[31 - threadIdx.x];
+}
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  requires Perm(tmp[threadIdx.x], write);
+  ensures {:a[\gtid]:} == 31 - threadIdx.x;
+@*/
+__global__ void reverse(int *a) {
+  __shared__ int tmp[32];
+  int i = index();
+  if (swap(tmp, threadIdx.x) > 3) a[i] = 1;
+}
+"""
+
+  vercors should verify using silicon in "A device function that gets and returns a struct" cuda
+"""
+#include <cuda_runtime.h>
+__device__ int2 both(int2 v) {
+  v.x += threadIdx.x;
+  return v;
+}
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == threadIdx.x + 12;
+@*/
+__global__ void k(int *a) {
+  int2 v;
+  v.x = 5;
+  v.y = 2;
+  int2 w = both(v);
+  a[blockIdx.x * blockDim.x + threadIdx.x] = v.x + w.x + w.y;
 }
 """
 

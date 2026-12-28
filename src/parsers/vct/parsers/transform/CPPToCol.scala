@@ -1261,7 +1261,10 @@ case class CPPToCol[G](
         val references = referenceParams.getOrElse(target.getText, Set[Int]())
         CPPInvocation(
           convert(target),
-          args.map(convert(_)).getOrElse(Nil).zipWithIndex.map {
+          args.map(convert(_)).getOrElse(Nil).filterNot {
+            case CPPLocal(name, Nil) => threadBlocks.contains(name)
+            case _ => false
+          }.zipWithIndex.map {
             case (arg, i) if references.contains(i) => AddrOf(arg)
             case (arg, _) => arg
           },
@@ -2178,7 +2181,14 @@ case class CPPToCol[G](
   ): Seq[CPPParam[G]] =
     paramDeclList match {
       case value: ParameterDeclarationList0Context =>
-        value.parameterDeclaration.asScala.toSeq.map(convert(_))
+        // cg::thread_block block: the threads of a block are always the same
+        value.parameterDeclaration.asScala.toSeq.filterNot {
+          case ParameterDeclaration0(declSpecs, name)
+              if isThreadBlockType(declSpecs.getText) =>
+            threadBlocks += name.getText
+            true
+          case _ => false
+        }.map(convert(_))
     }
 
   // only support params in form of 'declSpecifiers declarator'

@@ -1091,6 +1091,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private val cudaSharedMem: mutable.Set[CPPNameTarget[Pre]] = mutable.Set()
   private val cudaGlobalMem: mutable.Set[CPPNameTarget[Pre]] = mutable.Set()
   def inCudaKernel: Boolean = currentCudaKernel.nonEmpty
+  // In a function that only runs on the GPU. With a barrier, or an index of the
+  // thread, it is inlined in the kernel later, see InlineGpuFunctions
+  var inDeviceFunction: Boolean = false
 
   val cppFunctionSuccessor
       : SuccessionMap[CPPFunctionDefinition[Pre], Procedure[Post]] =
@@ -7223,7 +7226,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   }
 
   def cudaDeref(dim: RefCudaVecDim[Pre])(implicit o: Origin): Expr[Post] = {
-    if (!inCudaKernel)
+    if (!inCudaKernel && !inDeviceFunction)
       throw CudaIndexOutsideKernel(o)
     val d =
       dim match {

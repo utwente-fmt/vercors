@@ -5,8 +5,8 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | | Samples |
 |---|---|
 | Verified, the whole program or its main part | 16 |
-| Only the kernel verified | 12 |
-| In scope, not verified yet | 20 |
+| Only the kernel verified | 14 |
+| In scope, not verified yet | 18 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
@@ -32,15 +32,17 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (12)
+## Only the kernel (14)
 
 | Sample | What |
 |---|---|
+| scan | the three kernels (`scan_kernels.cu`), for the largest arrays that a block scans |
+| scalarProd | the kernel (`scalarProd_kernel.cu`) |
 | transpose | seven of the eight kernels (`transpose_kernels.cu`) |
 | cudaCompressibleMemory | both kernels (`saxpy_kernels.cu`), also that the result is right |
 | alignedTypes | the kernel (`alignedTypes_kernel.cu`), for two of the twelve types |
 | quasirandomGenerator | the kernel that generates the numbers (`quasirandomGenerator_kernel.cu`), with a constant table of one dimension |
-| histogram | the two kernels that merge partial histograms (`mergeHistogram_kernels.cu`) |
+| histogram | the two kernels that merge partial histograms (`mergeHistogram_kernels.cu`); the others use shared memory first normally and then atomically, which an atomic invariant cannot express |
 | BlackScholes | the kernel (`BlackScholes_kernel.cu`); the host uses arrays of float as arrays of float2 |
 | binomialOptions | the kernel (`binomialOptions_kernel.cu`), for floats |
 | vectorAddDrv | the kernel (`vectorAdd_kernel.cu`); the host uses the driver API |
@@ -49,7 +51,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (20)
+## In scope, not verified yet (18)
 
 | Sample | What is missing or hard |
 |---|---|
@@ -60,8 +62,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | convolutionSeparable | constant memory is supported now; the kernels make a pointer to before the start of the array, which VerCors does not allow |
 | eigenvalues | large; no single missing feature known yet |
 | interval | C++ operators and templates in device code |
-| scalarProd | sizes that are products of two unknowns |
-| scan | barriers in device functions |
 | sortingNetworks | device functions with reference parameters are supported now; the invariant of the sort is the work |
 | threadFenceReduction | templates with a bool argument, and fences |
 | globalToShmemAsyncCopy | `cuda::pipeline` and asynchronous copies to shared memory |

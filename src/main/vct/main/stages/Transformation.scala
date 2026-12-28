@@ -44,6 +44,7 @@ import vct.rewrite.{
   EncodeBoundsChecks,
   EncodeByValueClassUsage,
   EncodeGpuKernels,
+  InlineGpuFunctions,
   EncodeStreams,
   EncodeIntegerPointerCast,
   EncodePointerArrays,
@@ -437,6 +438,9 @@ case class SilverTransformation(
         Disambiguate, // Resolve overloaded operators (+, subscript, etc.)
         DisambiguateLocation, // Resolve location type
         DisambiguatePredicateExpression,
+
+        // Functions with a barrier are verified in the kernels that call them
+        InlineGpuFunctions,
 
         // Before the encoding of kernels and streams, so that it is only about
         // the code of the user
