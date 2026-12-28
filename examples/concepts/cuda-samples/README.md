@@ -5,8 +5,8 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | | Samples |
 |---|---|
 | Verified, the whole program or its main part | 16 |
-| Only the kernel verified | 14 |
-| In scope, not verified yet | 18 |
+| Only the kernel verified | 16 |
+| In scope, not verified yet | 16 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
@@ -32,10 +32,12 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (14)
+## Only the kernel (16)
 
 | Sample | What |
 |---|---|
+| LargeKernelParameter | both kernels (`LargeKernelParameter_kernels.cu`) |
+| UnifiedMemoryPerf | the kernel that multiplies matrices (`UnifiedMemoryPerf_kernel.cu`) |
 | scan | the three kernels (`scan_kernels.cu`), for the largest arrays that a block scans |
 | scalarProd | the kernel (`scalarProd_kernel.cu`) |
 | transpose | seven of the eight kernels (`transpose_kernels.cu`) |
@@ -51,7 +53,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (18)
+## In scope, not verified yet (16)
 
 | Sample | What is missing or hard |
 |---|---|
@@ -71,8 +73,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | fastWalshTransform | strides that are powers of two (nonlinear) |
 | FDTD3d | constant memory is supported now; not tried yet |
 | SobolQRNG | bit tricks (`__ffs`, Gray codes), a table of direction vectors |
-| LargeKernelParameter | structs with an array as kernel parameter |
-| UnifiedMemoryPerf | host code with many kinds of memory; the kernel is that of matrixMul |
 
 ## Out of scope (122)
 

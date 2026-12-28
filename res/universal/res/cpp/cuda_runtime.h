@@ -31,6 +31,7 @@
 // threads fails, which is one of the reasons why a launch can fail.
 #define __launch_bounds__(...)
 #define __align__(n)
+#define __grid_constant__
 
 #define __syncthreads() __vercors_barrier__(__vercors_local_mem_fence__ | __vercors_global_mem_fence__)
 // The clock of the GPU (or the CPU). Its value is unknown.

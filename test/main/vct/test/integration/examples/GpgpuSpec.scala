@@ -1964,6 +1964,8 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/BlackScholes_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/binomialOptions_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/transpose_kernels.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/UnifiedMemoryPerf_kernel.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/LargeKernelParameter_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/scalarProd_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/scan_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/mergeHistogram_kernels.cu"
@@ -2721,6 +2723,22 @@ __global__ void k(int *a) {
   int2 w = both(v);
   a[blockIdx.x * blockDim.x + threadIdx.x] = v.x + w.x + w.y;
 }
+"""
+
+  // The place of p.a[k] depends on another field, which used to crash
+  vercors should verify using silicon in "A struct with an array as kernel parameter" cuda
+"""
+#include <cuda_runtime.h>
+struct S { int a[8]; };
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 1 && gridDim.x == 1;
+  context Perm(p.a, 1\2) ** p.a != NULL ** \pointer_length(p.a) == 8;
+  context (\forall* int k; 0 <= k && k < 8; Perm({:p.a[k]:}, 1\2));
+  context result != NULL && \pointer_length(result) == 1 ** Perm(result[0], write);
+@*/
+__global__ void k(S p, /*@unique<1>*/ int *result) { result[0] = p.a[3]; }
 """
 
   vercors should verify using silicon in "The barrier of a cooperative group" cuda
