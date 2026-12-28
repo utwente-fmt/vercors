@@ -5,8 +5,8 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | | Samples |
 |---|---|
 | Verified, the whole program or its main part | 16 |
-| Only the kernel verified | 17 |
-| In scope, not verified yet | 15 |
+| Only the kernel verified | 18 |
+| In scope, not verified yet | 14 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
@@ -32,10 +32,11 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (17)
+## Only the kernel (18)
 
 | Sample | What |
 |---|---|
+| FDTD3d | the kernel (`FDTD3d_kernel.cu`) |
 | convolutionSeparable | both kernels (`convolutionSeparable_kernels.cu`), with the offset added to the index instead of the pointer: the sample makes a pointer to before the array |
 | LargeKernelParameter | both kernels (`LargeKernelParameter_kernels.cu`) |
 | UnifiedMemoryPerf | the kernel that multiplies matrices (`UnifiedMemoryPerf_kernel.cu`) |
@@ -54,7 +55,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (15)
+## In scope, not verified yet (14)
 
 | Sample | What is missing or hard |
 |---|---|
@@ -71,7 +72,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | dwtHaar1D | no single missing feature known yet |
 | dxtc | constant memory with structs (`float3`) |
 | fastWalshTransform | strides that are powers of two (nonlinear) |
-| FDTD3d | constant memory is supported now; not tried yet |
 | SobolQRNG | bit tricks (`__ffs`, Gray codes), a table of direction vectors |
 
 ## Out of scope (122)
