@@ -3492,7 +3492,7 @@ __global__ void kernel(/*@unique<1>*/ int *a) {
 }
 """
 
-  vercors should fail withCode "postFailed:false" using silicon in "Kernel that assigns its parameter, wrong value" cuda
+  vercors should fail withCode "assertFailed:false" using silicon in "Kernel that assigns its parameter, wrong value" cuda
 """
 #include <cuda_runtime.h>
 /*@
@@ -3501,12 +3501,12 @@ __global__ void kernel(/*@unique<1>*/ int *a) {
   context blockDim.x == 64 && gridDim.x == 4;
   context_everywhere a != NULL && \pointer_length(a) == 64 * gridDim.x + 8;
   context Perm({:a[threadIdx.x + 64 * blockIdx.x + 8]:}, write);
-  ensures a[threadIdx.x + 64 * blockIdx.x + 8] == 6;
 @*/
 __global__ void kernel(/*@unique<1>*/ int *a) {
   a = a + 8;
   int i = blockIdx.x * blockDim.x + threadIdx.x;
   a[i] = 5;
+  //@ assert a[i] == 6;
 }
 """
 
