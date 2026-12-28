@@ -1964,6 +1964,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/BlackScholes_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/binomialOptions_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/transpose_kernels.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/SobolQRNG_kernel.cu"
   vercors should verify using silicon flags("--no-dead-code-check", "--no-infer-heap-context-into-frame") example "concepts/cuda-samples/FDTD3d_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/convolutionSeparable_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/UnifiedMemoryPerf_kernel.cu"
@@ -3470,6 +3471,58 @@ int main() {
   cudaSetDevice(0);
   cudaSetDevice(1);
   return 0;
+}
+"""
+
+  vercors should verify using silicon in "Kernel that assigns its parameter" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  extract_body
+  context blockDim.x == 64 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 64 * gridDim.x + 8;
+  context Perm({:a[threadIdx.x + 64 * blockIdx.x + 8]:}, write);
+  ensures a[threadIdx.x + 64 * blockIdx.x + 8] == 5;
+@*/
+__global__ void kernel(/*@unique<1>*/ int *a) {
+  a = a + 8;
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  a[i] = 5;
+}
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "The contract of a kernel that assigns its parameter is about the argument" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  extract_body
+  context blockDim.x == 64 && gridDim.x == 4;
+  context_everywhere a != NULL && \pointer_length(a) == 64 * gridDim.x + 8;
+  context Perm({:a[threadIdx.x + 64 * blockIdx.x + 8]:}, write);
+  ensures \pointer_length(a) == 64 * gridDim.x;
+@*/
+__global__ void kernel(/*@unique<1>*/ int *a) {
+  a = a + 8;
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  a[i] = 5;
+}
+"""
+
+  vercors should verify using silicon in "Lowest set bit" cuda
+"""
+#include <cuda_runtime.h>
+void f() {
+  int r = __ffs(1024);
+  //@ assert r == 11;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "Lowest set bit counts from one" cuda
+"""
+#include <cuda_runtime.h>
+void f() {
+  int r = __ffs(1024);
+  //@ assert r == 10;
 }
 """
 }

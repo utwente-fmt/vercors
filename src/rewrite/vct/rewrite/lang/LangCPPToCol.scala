@@ -2106,11 +2106,50 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     result
   }
 
+  // In the body of a kernel: the parameters that it assigns are locals of the
+  // thread. Outside the body, such as in the contract, they are the arguments.
+  private var assignedParams: Map[CPPParam[Pre], Variable[Post]] = Map.empty
+
+  private def withAssignedParams(
+      func: CPPFunctionDefinition[Pre],
+      body: => Statement[Post],
+  ): Statement[Post] = {
+    implicit val o: Origin = func.body.o
+    def param(e: Expr[Pre]): Option[CPPParam[Pre]] =
+      e match {
+        case l: CPPLocal[Pre] => l.ref.collect { case RefCPPParam(p) => p }
+        case _ => None
+      }
+    val params =
+      func.body.collect {
+        case PreAssignExpression(target, _) => param(target)
+        case PostAssignExpression(target, _) => param(target)
+      }.flatten.distinct
+    if (params.isEmpty)
+      return body
+    val copies = params.map { p =>
+      val arg = Local[Post](cppNameSuccessor.ref(RefCPPParam(p)))
+      val v = new Variable[Post](cppNameSuccessor(RefCPPParam(p)).t)(p.o)
+      (p, v, arg)
+    }
+    assignedParams = copies.map { case (p, v, _) => p -> v }.toMap
+    try {
+      Scope(
+        copies.map(_._2),
+        Block(copies.map { case (_, v, arg) =>
+          assignLocal(v.get, arg)
+        } :+ body),
+      )
+    } finally { assignedParams = Map.empty }
+  }
+
   def local(local: CPPLocal[Pre]): Expr[Post] = {
     implicit val o: Origin = local.o
     local.ref.get match {
       case spec: SpecNameTarget[Pre] => rw.specLocal(spec, local, local.blame)
       case _: SpecInvocationTarget[Pre] => throw NotAValue(local)
+      case ref: RefCPPParam[Pre] if assignedParams.contains(ref.decl) =>
+        assignedParams(ref.decl).get
       case ref: RefCPPParam[Pre] =>
         if (cppCurrentDefinitionParamSubstitutions.nonEmpty)
           Local(cppNameSuccessor.ref(RefCPPParam(
@@ -7097,9 +7136,11 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                   Inhale[Post](v.get === constantFunction(memory))
                 }
                 if (same.isEmpty)
-                  rw.dispatch(body)
+                  withAssignedParams(func, rw.dispatch(body))
                 else
-                  Block[Post](same :+ rw.dispatch(body))
+                  Block[Post](
+                    same :+ withAssignedParams(func, rw.dispatch(body))
+                  )
               },
               contract = kernelContract,
               extractBody = func.specs
