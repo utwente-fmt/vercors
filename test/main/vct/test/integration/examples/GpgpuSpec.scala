@@ -1959,6 +1959,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/clock.cu"
   vercors should verify using silicon example "concepts/cuda-samples/simpleStreams.cu"
   vercors should verify using silicon example "concepts/cuda-samples/systemWideAtomics.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/streamOrderedAllocation.cu"
   // findCudaDevice never returns -1
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/inlinePTX.cu"
 

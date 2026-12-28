@@ -1020,6 +1020,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private val cudaStreamCalls = Set(
     "cudaMemcpyAsync",
     "cudaMemsetAsync",
+    "cudaMallocAsync",
+    "cudaFreeAsync",
     "cudaStreamCreate",
     "cudaStreamCreateWithFlags",
     // The host can access managed and mapped memory while a kernel runs, so
@@ -1913,6 +1915,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     "cudaEventCreateWithFlags",
     "cudaEventDestroy",
     "cudaFree",
+    "cudaFreeAsync",
     "cudaFreeHost",
   )
 
@@ -1963,6 +1966,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         return FreePointer[Post](rw.dispatch(ptr))(inv.blame)
       case (CPPLocal("cudaMalloc", Seq()), Seq(ptr, bytes)) =>
         return cudaMalloc(inv, ptr, bytes)
+      case (CPPLocal("cudaMallocAsync", Seq()), Seq(ptr, bytes, stream)) =>
+        return withEarly(
+          inv,
+          Some(stream),
+          cudaMalloc(inv, ptr, bytes, Some(cudaStream(Some(stream)))),
+        )
+      case (CPPLocal("cudaFreeAsync", Seq()), Seq(ptr, stream)) =>
+        return withEarly(inv, Some(stream), cudaFreeAsync(inv, ptr, stream))
       // Pinned host memory: allocated as with cudaMalloc (one heap); the
       // flags do not matter for verification
       case (
@@ -4099,11 +4110,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   /** `cudaMalloc(&p, n * sizeof(T))` allocates n elements of T in p, when it
     * succeeds (see cudaMayFail). Decision: host and device memory are one heap.
+    * With `cudaMallocAsync(&p, n * sizeof(T), stream)`, the memory exists after
+    * the earlier work of the stream. So the stream gets the permissions: as if
+    * it does work that needs all of the memory, and that writes nothing.
     */
   private def cudaMalloc(
       inv: CPPInvocation[Pre],
       ptr: Expr[Pre],
       bytes: Expr[Pre],
+      stream: Option[Expr[Post]] = None,
   ): Expr[Post] = {
     implicit val o: Origin = inv.o
     val target =
@@ -4113,14 +4128,30 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
     val element = pointerElement(target, throw CudaUnsupportedRuntimeCall(inv))
     val n = elementCount(bytes, element, throw CudaUnsupportedRuntimeCall(inv))
-    val allocate = Block[Post](Seq(
-      Assign(
-        rw.dispatch(target),
-        NewNonNullPointer[Post](rw.dispatch(element), n, None)(CPPMallocFailed(
-          inv
-        )),
-      )(AssignLocalOk)
-    ))
+    val allocate = Block[Post](
+      Seq(
+        Assign(
+          rw.dispatch(target),
+          NewNonNullPointer[Post](rw.dispatch(element), n, None)(
+            CPPMallocFailed(inv)
+          ),
+        )(AssignLocalOk)
+      ) ++ stream.map(s =>
+        cudaOnStream(
+          inv,
+          Some(s),
+          ProcedureInvocation[Post](
+            streamMemory(pointerParameter(element), frees = false).ref,
+            Seq(rw.dispatch(target)),
+            Nil,
+            Nil,
+            Nil,
+            Nil,
+          )(inv.blame),
+          inv.blame,
+        )
+      )
+    )
     // With `given {reserved = true}`, the allocation takes its bytes from
     // cuda_device_memory and does not fail
     if (inv.givenArgs.nonEmpty)
@@ -4138,6 +4169,82 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       )
     else
       cudaMayFail(inv, "__vercors_cuda_alloc_status", allocate)
+  }
+
+  private val streamMemories
+      : mutable.Map[(Type[Post], Boolean), Procedure[Post]] = mutable.Map()
+
+  /** Work that needs the whole block of memory that its argument points to. If
+    * it frees the memory, the permissions are gone after it.
+    */
+  private def streamMemory(ptrT: Type[Post], frees: Boolean)(
+      implicit o: Origin
+  ): Procedure[Post] =
+    streamMemories.getOrElseUpdate(
+      (ptrT, frees), {
+        val p = new Variable[Post](ptrT)(o.where(name = "p"))
+        val i = new Variable[Post](cudaInt())(o.where(name = "i"))
+        val panic = PanicBlame("The contract of the allocation is framed.")
+        val at = PointerSubscript[Post](p.get, i.get)(panic)
+        val offset: Expr[Post] =
+          PointerBlockOffset[Post](p.get)(panic) === const[Post](0)
+        val context = (p.get !== Null[Post]()) ==>
+          (offset &* Starall[Post](
+            Seq(i),
+            Seq(Seq(at)),
+            (const[Post](0) <= i.get &&
+              i.get < PointerBlockLength[Post](p.get)(panic)) ==>
+              Perm[Post](AmbiguousLocation(at), WritePerm()),
+          )(panic))
+        rw.globalDeclarations.declare(
+          procedure[Post](
+            blame = PanicBlame("The allocation has no body."),
+            contractBlame = UnsafeDontCare.Satisfiability("generated contract"),
+            args = Seq(p),
+            requires = UnitAccountedPredicate(context),
+            ensures = UnitAccountedPredicate(
+              if (frees)
+                tt[Post]
+              else
+                context
+            ),
+          )(o.where(name =
+            if (frees)
+              "__vercors_cuda_free_async"
+            else
+              "__vercors_cuda_malloc_async"
+          ))
+        )
+      },
+    )
+
+  /** `cudaFreeAsync(p, stream)` frees p after the earlier work of the stream.
+    * Decision: also when it fails, the memory cannot be used any more.
+    */
+  private def cudaFreeAsync(
+      inv: CPPInvocation[Pre],
+      ptr: Expr[Pre],
+      stream: Expr[Pre],
+  ): Expr[Post] = {
+    implicit val o: Origin = inv.o
+    val p = stripCasts(ptr)
+    val element = pointerElement(p, throw CudaUnsupportedRuntimeCall(inv))
+    With(
+      cudaOnStream(
+        inv,
+        Some(cudaStream(Some(stream))),
+        ProcedureInvocation[Post](
+          streamMemory(pointerParameter(element), frees = true).ref,
+          Seq(rw.dispatch(p)),
+          Nil,
+          Nil,
+          Nil,
+          Nil,
+        )(inv.blame),
+        inv.blame,
+      ),
+      cudaStatus(),
+    )
   }
 
   private def cudaGhostCall(
@@ -4289,6 +4396,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   private val cudaErrorCalls = Set(
     "cudaMalloc",
+    "cudaMallocAsync",
     "cudaMallocHost",
     "cudaMallocManaged",
     "cudaHostAlloc",
@@ -4661,6 +4769,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         streamKey(args.lift(4))
       case CPPInvocation(CPPLocal("cudaMemsetAsync", _), args, _, _) =>
         streamKey(args.lift(3))
+      case CPPInvocation(CPPLocal("cudaMallocAsync", _), args, _, _) =>
+        streamKey(args.lift(2))
+      case CPPInvocation(CPPLocal("cudaFreeAsync", _), args, _, _) =>
+        streamKey(args.lift(1))
       case CPPInvocation(
             CPPLocal("cudaStreamSynchronize" | "cudaStreamQuery", _),
             Seq(s),
@@ -4949,6 +5061,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           "cudaMemcpyAsync",
           "cudaMemsetAsync",
           "cudaMemset",
+          "cudaMallocAsync",
+          "cudaFreeAsync",
           "cudaStreamWaitEvent",
         ).contains(name)
       case _ => false
@@ -5182,6 +5296,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             _,
             _,
           ) if on(stream.headOption) =>
+        Seq(p)
+      case CPPInvocation(CPPLocal("cudaMallocAsync", _), Seq(p, _, s), _, _)
+          if on(Some(s)) =>
+        stripCasts(p) match {
+          case AddrOf(target) => Seq(target)
+          case _ => Nil
+        }
+      case CPPInvocation(CPPLocal("cudaFreeAsync", _), Seq(p, s), _, _)
+          if on(Some(s)) =>
         Seq(p)
       case StreamView(stream, p) if on(Some(stream)) => Seq(p)
       case call: CPPInvocation[Pre]
@@ -5418,6 +5541,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             _,
           ) =>
         Seq(s)
+      case CPPInvocation(CPPLocal("cudaMallocAsync", _), Seq(_, _, s), _, _) =>
+        Seq(s)
+      case CPPInvocation(CPPLocal("cudaFreeAsync", _), Seq(_, s), _, _) =>
+        Seq(s)
       case StreamView(s, _) => Seq(s)
     }.map { case (l, s) => (streamKey(Some(l)), s) }
 
@@ -5496,7 +5623,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val allocations = func.body.collect {
       case CPPInvocation(
             CPPLocal(
-              "cudaMalloc" | "cudaMallocHost" | "cudaMallocManaged" |
+              "cudaMalloc" |
+              "cudaMallocAsync" | "cudaMallocHost" | "cudaMallocManaged" |
               "cudaHostAlloc" | "cudaHostGetDevicePointer",
               _,
             ),
@@ -5776,7 +5904,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   ): (Expr[Pre] => Boolean, Seq[(CPPNameTarget[Pre], Expr[Pre])]) = {
     val allocated = mutable.Set[CPPNameTarget[Pre]]()
     func.body.foreach {
-      case CPPInvocation(CPPLocal("cudaMalloc", _), Seq(p, _), _, _) =>
+      case CPPInvocation(
+            CPPLocal("cudaMalloc" | "cudaMallocAsync", _),
+            Seq(p, _*),
+            _,
+            _,
+          ) =>
         stripCasts(p) match {
           case AddrOf(l: CPPLocal[Pre]) => l.ref.foreach(allocated += _)
           case _ =>
@@ -6120,7 +6253,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             p,
             "cudaMemset sets device memory, but this points to host memory.",
           )
-        case CPPInvocation(CPPLocal("cudaFree", _), Seq(p), _, _) if host(p) =>
+        case CPPInvocation(
+              CPPLocal("cudaFree" | "cudaFreeAsync", _),
+              p +: _,
+              _,
+              _,
+            ) if host(p) =>
           throw CudaWrongMemoryKind(
             p,
             "cudaFree frees device memory, but this points to host memory.",

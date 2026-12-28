@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <math.h>
 #include <time.h>
@@ -457,6 +458,22 @@ cudaError_t cudaStreamDestroy(cudaStream_t stream);
 // work may still fail later; then cudaStreamSynchronize returns the error.
 cudaError_t cudaMemcpyAsync(void* dst, void* src, size_t count, int kind, cudaStream_t stream = 0);
 cudaError_t cudaMemsetAsync(void* devPtr, int value, size_t count, cudaStream_t stream = 0);
+
+// Stream ordered allocation: the memory exists after the earlier work of the
+// stream, and until its later cudaFreeAsync. Another stream, or the host, can
+// only use the memory when it waited for the allocation, and the memory can
+// only be freed when all work that uses it is done before that.
+cudaError_t cudaMallocAsync(void** devPtr, size_t size, cudaStream_t stream);
+cudaError_t cudaFreeAsync(void* devPtr, cudaStream_t stream);
+
+// Memory pools. The attributes of a pool have no influence on verification.
+typedef long cudaMemPool_t;
+#define cudaMemPoolAttrReleaseThreshold 4
+#define cudaDevAttrMemoryPoolsSupported 119
+//@ context memPool != NULL ** \pointer_length(memPool) >= 1 ** Perm(memPool[0], write);
+//@ ensures \initialized(memPool[0]);
+cudaError_t cudaDeviceGetDefaultMemPool(cudaMemPool_t* memPool, int device);
+cudaError_t cudaMemPoolSetAttribute(cudaMemPool_t memPool, int attr, void* value);
 
 //@ decreases;
 void cuda_from_host(void* p);

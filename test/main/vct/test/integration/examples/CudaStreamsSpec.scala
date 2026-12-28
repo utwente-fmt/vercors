@@ -1775,4 +1775,164 @@ int *make() {
   return d;
 }
 """
+
+  // cudaMallocAsync and cudaFreeAsync: the memory belongs to the stream
+  vercors should verify using silicon in "Stream ordered allocation" cuda
+"""
+#include <cuda_runtime.h>
+/*@ kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void one(/*@unique<1>*/ int* a) { a[blockIdx.x * 32 + threadIdx.x] = 1; }
+
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_streams_succeed() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed();
+void host() {
+  cudaStream_t s;
+  cudaStream_t t;
+  cudaStreamCreate(&s);
+  cudaStreamCreate(&t);
+  /*@unique<1>*/ int* a;
+  int h[1];
+  cudaMallocAsync(&a, 320 * sizeof(int), s);
+  one<<<10, 32, 0, s>>>(a);
+  cudaMemcpyAsync(h, a, sizeof(int), cudaMemcpyDeviceToHost, s);
+  cudaFreeAsync(a, s);
+  cudaStreamSynchronize(s);
+  //@ assert h[0] == 1;
+  cudaStreamDestroy(s);
+}
+"""
+
+  vercors should verify using silicon in "Memory of a stream is used by another stream after a synchronisation" cuda
+"""
+#include <cuda_runtime.h>
+/*@ kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void one(/*@unique<1>*/ int* a) { a[blockIdx.x * 32 + threadIdx.x] = 1; }
+
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_streams_succeed() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed();
+void host() {
+  cudaStream_t s;
+  cudaStream_t t;
+  cudaStreamCreate(&s);
+  cudaStreamCreate(&t);
+  /*@unique<1>*/ int* a;
+  int h[1];
+  cudaMallocAsync(&a, 320 * sizeof(int), s);
+  cudaStreamSynchronize(s);
+  one<<<10, 32, 0, t>>>(a);
+  cudaDeviceSynchronize();
+  cudaFree(a);
+}
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "Memory of a stream is used by another stream too early" cuda
+"""
+#include <cuda_runtime.h>
+/*@ kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void one(/*@unique<1>*/ int* a) { a[blockIdx.x * 32 + threadIdx.x] = 1; }
+
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_streams_succeed() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed();
+void host() {
+  cudaStream_t s;
+  cudaStream_t t;
+  cudaStreamCreate(&s);
+  cudaStreamCreate(&t);
+  /*@unique<1>*/ int* a;
+  int h[1];
+  cudaMallocAsync(&a, 320 * sizeof(int), s);
+  one<<<10, 32, 0, t>>>(a);
+  cudaDeviceSynchronize();
+}
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "Memory is used after cudaFreeAsync" cuda
+"""
+#include <cuda_runtime.h>
+/*@ kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void one(/*@unique<1>*/ int* a) { a[blockIdx.x * 32 + threadIdx.x] = 1; }
+
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_streams_succeed() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed();
+void host() {
+  cudaStream_t s;
+  cudaStream_t t;
+  cudaStreamCreate(&s);
+  cudaStreamCreate(&t);
+  /*@unique<1>*/ int* a;
+  int h[1];
+  cudaMallocAsync(&a, 320 * sizeof(int), s);
+  cudaFreeAsync(a, s);
+  one<<<10, 32, 0, s>>>(a);
+  cudaDeviceSynchronize();
+}
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "cudaFreeAsync in another stream does not wait" cuda
+"""
+#include <cuda_runtime.h>
+/*@ kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void one(/*@unique<1>*/ int* a) { a[blockIdx.x * 32 + threadIdx.x] = 1; }
+
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_streams_succeed() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed();
+void host() {
+  cudaStream_t s;
+  cudaStream_t t;
+  cudaStreamCreate(&s);
+  cudaStreamCreate(&t);
+  /*@unique<1>*/ int* a;
+  int h[1];
+  cudaMallocAsync(&a, 320 * sizeof(int), s);
+  one<<<10, 32, 0, s>>>(a);
+  cudaFreeAsync(a, t);
+  cudaDeviceSynchronize();
+}
+"""
+
+  vercors should fail withCode "ptrFreePerm" using silicon in "Memory is freed twice, with cudaFreeAsync and cudaFree" cuda
+"""
+#include <cuda_runtime.h>
+/*@ kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  context Perm({:a[\gtid]:}, write);
+  ensures {:a[\gtid]:} == 1;
+@*/
+__global__ void one(/*@unique<1>*/ int* a) { a[blockIdx.x * 32 + threadIdx.x] = 1; }
+
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_streams_succeed() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed();
+void host() {
+  cudaStream_t s;
+  cudaStream_t t;
+  cudaStreamCreate(&s);
+  cudaStreamCreate(&t);
+  /*@unique<1>*/ int* a;
+  int h[1];
+  cudaMallocAsync(&a, 320 * sizeof(int), s);
+  cudaFreeAsync(a, s);
+  cudaDeviceSynchronize();
+  cudaFree(a);
+}
+"""
 }
