@@ -213,7 +213,7 @@ int main() {
 
   // A barrier in a 2D kernel that hands out more permission than the threads of
   // the block have: TILE threads each get 1\8 of a column element of Bs
-  vercors should fail withCode "inconsistent:perm,kernelBarrierUnsatisfiable" using silicon in "Barrier that hands out too much permission in 2D" cuda
+  vercors should fail withCode "inconsistent:perm" using silicon in "Barrier that hands out too much permission in 2D" cuda
 """
 #include <cuda.h>
 
