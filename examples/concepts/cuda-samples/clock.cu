@@ -28,6 +28,7 @@
 //:: cases CudaSamplesClock
 //:: tool silicon
 //:: verdict Pass
+// vercors-only: the functions that replace the CUB reduction have no body
 
 /* From NVIDIA/cuda-samples, cpp/0_Introduction/clock/clock.cu, with VerCors annotations.
  * Changes: the reduction of the library CUB is a function with a contract, and

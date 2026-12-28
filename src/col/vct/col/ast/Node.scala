@@ -3372,14 +3372,11 @@ final case class GpuBlockDim[G](dim: Int, t: Type[G])(implicit val o: Origin)
 final case class GpuGridDim[G](dim: Int, t: Type[G])(implicit val o: Origin)
     extends Expr[G] with GpuGridDimImpl[G]
 
-/** The linear id of the current thread: `\ltid` when `global` is false, `\gtid`
-  * otherwise.
-  */
+/** `\ltid` when `global` is false, `\gtid` otherwise. */
 final case class GpuLinearId[G](global: Boolean, t: Type[G])(
     implicit val o: Origin
 ) extends Expr[G] with GpuLinearIdImpl[G]
 
-/** The size of dynamic shared memory `memory`, as given at kernel launch. */
 final case class GpuSharedMemSize[G](memory: Ref[G, Variable[G]], t: Type[G])(
     implicit val o: Origin
 ) extends Expr[G] with GpuSharedMemSizeImpl[G]

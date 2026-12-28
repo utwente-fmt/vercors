@@ -461,9 +461,7 @@ case class ParBlockEncoder[Pre <: Generation]() extends Rewriter[Pre] {
         val block = blockDecl(decl)
         // A barrier is only reached by a thread of the block, so the block is
         // not empty. A part of the contract that does not depend on all thread
-        // variables is therefore scaled by the size of the others, instead of
-        // being quantified over them: e.g. every thread receiving
-        // Perm(s[0], 1\n), or in 2D a thread receiving a row of a tile.
+        // variables is therefore scaled by the size of the others
         IndetBranch[Post](Seq(
           // Prove the barrier for all threads (and inhale false)
           Block(Seq(

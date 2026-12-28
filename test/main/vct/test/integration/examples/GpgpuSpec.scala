@@ -42,6 +42,7 @@ class GpgpuSpec extends VercorsSpec {
   vercors should error withCode "wrongGPUDimension" in "Wrong gpu dimension" opencl """
 // vercors-only: the wrong dimension is only used in the specification
 /*@
+  extract_body
   kernel_dim 1;
   context get_local_size(4) == 32;
 @*/
@@ -66,10 +67,8 @@ __kernel void addArrays(__global int* a, int size) {
 }
       """
 
-  vercors should fail withCode "postExtractedKernelFailed:false,postExtractedKernelUnsatisfiable" using silicon in "Extracted kernel with an unsatisfiable postcondition" c
+  vercors should fail withCode "postExtractedKernelFailed:false,postExtractedKernelUnsatisfiable" using silicon in "Extracted kernel with an unsatisfiable postcondition" opencl
     """
-#include <opencl.h>
-
 /*@ extract_body
   kernel_dim 1;
   context get_local_size(0) == 32;
@@ -214,11 +213,12 @@ int main() {
 
   // A barrier in a 2D kernel that hands out more permission than the threads of
   // the block have: TILE threads each get 1\8 of a column element of Bs
-  vercors should fail withCode "inconsistent:perm" using silicon in "Barrier that hands out too much permission in 2D" cuda
+  vercors should fail withCode "inconsistent:perm,kernelBarrierUnsatisfiable" using silicon in "Barrier that hands out too much permission in 2D" cuda
 """
 #include <cuda.h>
 
 /*@
+  extract_body
   kernel_dim 2;
   context blockDim.x == 16 && blockDim.y == 16 && gridDim.x == 1 && gridDim.y == 1;
   requires Perm({:Bs[threadIdx.y * 16 + threadIdx.x]:}, write);
@@ -538,6 +538,7 @@ __global__ void k(int* a) {
 #include <cuda_runtime.h>
 // vercors-only: valid CUDA; the specification cannot be triggered
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 32 && gridDim.x == 2;
   context_everywhere a != NULL && \pointer_length(a) == 256;
@@ -560,6 +561,7 @@ __global__ void scale(float* a) {
 """
 #include <cuda.h>
 /*@
+  extract_body
   kernel_dim 2;
   context blockDim.x == 16 && blockDim.y == 16 && gridDim.x == 1 && gridDim.y == 1;
   requires threadIdx.x == 0 && threadIdx.y == 0 ==> Perm(s[0], write);
@@ -578,6 +580,7 @@ __global__ void k() {
 """
 #include <cuda.h>
 /*@
+  extract_body
   kernel_dim 2;
   context blockDim.x == 16 && blockDim.y == 16 && gridDim.x == 1 && gridDim.y == 1;
   requires threadIdx.x == 0 && threadIdx.y == 0 ==> Perm(s[0], write);
@@ -653,9 +656,9 @@ __global__ void count(int* out) {
 """
 // vercors-only: valid OpenCL; VerCors rejects the barrier specification
 /*@
+  extract_body
   kernel_dim 1;
   context get_local_size(0) == 32;
-  context get_num_groups(0) > 0;
 
   context in != NULL && out != NULL;
   context \pointer_length(in) == 1;
@@ -668,7 +671,7 @@ __global__ void count(int* out) {
 
   ensures \gtid<n ==> {:out[\gtid]:} == \old(out[\gtid]) + in[0];
 @*/
-__kernel void blur_x(global int* in, global int* out, int n) {
+__kernel void blur_x(/*@unique<1>*/ global int* in, global int* out, int n) {
   local int s[1];
   int tid = get_global_id(0);
   if(get_local_id(0) == 0) {
@@ -702,6 +705,7 @@ __kernel void blur_x(global int* in, global int* out, int n) {
 #include <cuda.h>
 
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 32;
   context gridDim.x == 1;
@@ -723,6 +727,7 @@ void host() {
 #include <cuda.h>
 
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 32;
   context gridDim.x == 1;
@@ -745,6 +750,7 @@ void host() {
 #include <cuda.h>
 
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 32;
   context gridDim.x == 1;
@@ -764,6 +770,7 @@ void host() {
 #include <cuda.h>
 
 /*@
+  extract_body
   kernel_dim 1;
   context get_local_size(0) == 32;
 @*/
@@ -778,6 +785,7 @@ __global__ void k(int* a) {
 #include <cuda.h>
 
 /*@
+  extract_body
   context blockDim.x == 32 && gridDim.x == 1;
 @*/
 __global__ void k(int* a) {
@@ -790,6 +798,7 @@ __global__ void k(int* a) {
 #include <cuda.h>
 
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 32 && gridDim.x == 1;
 @*/
@@ -804,6 +813,7 @@ __global__ void k(int* a) {
 #include <cuda.h>
 
 /*@
+  extract_body
   kernel_dim 4;
   context blockDim.x == 32 && gridDim.x == 1;
 @*/
@@ -826,6 +836,7 @@ void f(int* a) {
 // vercors-only: valid CUDA; VerCors rejects the specification
 
 /*@
+  extract_body
   kernel_dim 1;
   context blockDim.x == 32 && blockDim.y == 1;
   context gridDim.x == 1;
@@ -843,6 +854,7 @@ __global__ void k(int* a) {
 #include <cuda.h>
 
 /*@
+  extract_body
   kernel_dim 2;
   context blockDim.x == 4 && blockDim.y == 4 && gridDim.x == 1;
   context a != NULL && \pointer_length(a) == 16;
@@ -859,6 +871,7 @@ __global__ void k(int* a) {
 #include <cuda.h>
 
 /*@
+  extract_body
   kernel_dim 2;
   context blockDim.x == 32 && gridDim.x == 1;
 @*/
@@ -2011,6 +2024,7 @@ namespace cg = cooperative_groups;
   kernel_dim 1;
   context blockDim.x == 32;
   context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  requires Perm(s[threadIdx.x], write);
   context Perm({:a[\gtid]:}, write);
   ensures {:a[\gtid]:} == 31 - threadIdx.x;
 @*/
@@ -2033,6 +2047,7 @@ namespace cg = cooperative_groups;
   kernel_dim 1;
   context blockDim.x == 32;
   context_everywhere a != NULL && \pointer_length(a) == 32 * gridDim.x;
+  requires Perm(s[threadIdx.x], write);
   context Perm({:a[\gtid]:}, write);
 @*/
 __global__ void reverse(int* a) {
