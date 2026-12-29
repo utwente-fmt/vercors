@@ -41,7 +41,6 @@
  *   array devVec.
  * - sizeof *p is written with the type, and an element of the input is written member by member.
  * - The random numbers have a fixed seed.
- * - The check of the compute capability is unchanged.
  *
  * Verified: memory safety and race freedom of the host, for the sizes of the sample.
  *
