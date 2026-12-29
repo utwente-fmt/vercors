@@ -5,8 +5,8 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | | Samples |
 |---|---|
 | Verified, the whole program or its main part | 16 |
-| Only the kernel verified | 22 |
-| In scope, not verified yet | 10 |
+| Only the kernel verified | 23 |
+| In scope, not verified yet | 9 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
@@ -32,10 +32,11 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (22)
+## Only the kernel (23)
 
 | Sample | What |
 |---|---|
+| simpleAttributes | the kernel: VerCors reports its data race, which is on purpose (`simpleAttributes_race.cu`); with atomic operations it verifies (`simpleAttributes_atomic.cu`) |
 | dwtHaar1D | both kernels, for blocks of 512 threads: in every level half of the threads, on elements twice as far apart |
 | sortingNetworks | all six kernels: at every barrier the threads exchange elements in shared memory, in a pattern that depends on the stride; not that the result is sorted |
 | fastWalshTransform | the three kernels: radix-4 stages with a different ownership for every stride, in shared memory exchanged at the barriers; powers of two as arithmetic |
@@ -59,12 +60,11 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (10)
+## In scope, not verified yet (9)
 
 | Sample | What is missing or hard |
 |---|---|
 | fp16ScalarProduct | half precision floats |
-| simpleAttributes | has a data race on purpose, so it can only be a failing test |
 | simpleAWBarrier | `cuda::barrier`, a barrier that threads arrive at and wait for separately |
 | simpleCallback | host functions in a stream (`cudaLaunchHostFunc`) and host threads |
 | eigenvalues | large; no single missing feature known yet |

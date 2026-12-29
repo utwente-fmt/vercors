@@ -343,6 +343,13 @@ case class EncodeGpuKernels[Pre <: Generation](
       : ScopedStack[ListMap[(IdxKind, Int), Variable[Post]]] = ScopedStack()
 
   private val currentBlock: ScopedStack[ParBlockDecl[Post]] = ScopedStack()
+  // The kernel invariant; and the part of it about shared memory, if any, which
+  // each block has for itself
+  private val currentSharedInvariant: ScopedStack[ParInvariantDecl[Post]] =
+    ScopedStack()
+  private def invariants: Seq[Ref[Post, ParInvariantDecl[Post]]] =
+    currentInvariant.top.ref[ParInvariantDecl[Post]] +:
+      currentSharedInvariant.topOption.toSeq.map(_.ref[ParInvariantDecl[Post]])
   private val currentInvariant: ScopedStack[ParInvariantDecl[Post]] =
     ScopedStack()
 
@@ -1208,7 +1215,16 @@ case class EncodeGpuKernels[Pre <: Generation](
                 .map(v => (v.get: Expr[Post], const[Post](0))).toMap
             )
 
-            val content =
+            val (gridInvariant, sharedInvariant) = unfoldStar(
+              contract.kernelInvariant
+            ).partition(noShared)
+            val sharedDecl =
+              if (sharedInvariant.isEmpty)
+                None
+              else
+                Some(new ParInvariantDecl[Post]())
+
+            def content: Statement[Post] =
               if (kernel.extractBody) {
                 def bounds(idxs: Vec, dims: Vec): Expr[Post] =
                   foldStar(getIters(idxs, dims).map {
@@ -1246,7 +1262,7 @@ case class EncodeGpuKernels[Pre <: Generation](
                 ))
               } else { dispatchBody(impl) }
 
-            val innerContent = ParStatement(
+            val threadsContent = ParStatement(
               ParBlock(
                 decl = blockDecl,
                 iters = getIters(threadIdxVec, currentBlockDim.top),
@@ -1257,9 +1273,25 @@ case class EncodeGpuKernels[Pre <: Generation](
                 ),
                 requires = sub.dispatch(dispatch(contractRequires)),
                 ensures = sub.dispatch(dispatch(contractEnsures)),
-                content = content,
+                content =
+                  sharedDecl match {
+                    case None => content
+                    case Some(decl) =>
+                      currentSharedInvariant.having(decl) { content }
+                  },
               )(KernelParFailure(kernel))
             )
+
+            val innerContent =
+              sharedDecl match {
+                case None => threadsContent
+                case Some(decl) =>
+                  ParInvariant(
+                    decl = decl,
+                    inv = foldStar(sharedInvariant.map(dispatch)),
+                    content = threadsContent,
+                  )(KernelInvFailure(kernel))
+              }
 
             def allInBlock(e: Expr[Pre]): Expr[Post] =
               allThreadsInBlock(KernelNotInjective(kernel))(e)
@@ -1301,7 +1333,7 @@ case class EncodeGpuKernels[Pre <: Generation](
             val parStmt =
               ParInvariant(
                 decl = invDecl,
-                inv = dispatch(contract.kernelInvariant),
+                inv = foldStar(gridInvariant.map(dispatch)),
                 content = outerContent,
               )(KernelInvFailure(kernel))
 
@@ -1402,7 +1434,7 @@ case class EncodeGpuKernels[Pre <: Generation](
         // The ghost code in the with and then blocks is executed atomically,
         // together with the atomic itself.
         ParAtomic[Post](
-          Seq(currentInvariant.top.ref),
+          invariants,
           Block(Seq(
             dispatch(atomic.before),
             dispatch(atomic.impl),
@@ -1428,7 +1460,7 @@ case class EncodeGpuKernels[Pre <: Generation](
           Block(Seq(
             LocalDecl(old),
             ParAtomic[Post](
-              Seq(currentInvariant.top.ref),
+              invariants,
               Block(Seq(
                 dispatch(before),
                 assignLocal(old.get, dispatch(location)),

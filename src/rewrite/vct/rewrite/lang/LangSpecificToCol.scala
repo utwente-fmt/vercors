@@ -578,7 +578,7 @@ case class LangSpecificToCol[Pre <: Generation](
           dispatch(left),
           dispatch(right),
           determineBitVectorSize(e, left, right),
-          isSigned(left.t),
+          isSigned(bitOperandType(left)),
         )(b.blame)(e.o)
       case b @ AmbiguousBitShr(left, right) =>
         if (isSigned(bitOperandType(left))) {
@@ -609,7 +609,7 @@ case class LangSpecificToCol[Pre <: Generation](
           dispatch(left),
           dispatch(right),
           determineBitVectorSize(e, left, right),
-          isSigned(left.t),
+          isSigned(bitOperandType(left)),
         )(b.blame)(e.o)
       case b @ BitNot(arg, 0, true) =>
         BitNot(

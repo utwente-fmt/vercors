@@ -1971,6 +1971,8 @@ __device__ void inc(int* p) {
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicMergeShared.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicMergeGlobal.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_oddEvenMergeGlobal.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/simpleAttributes_atomic.cu"
+  vercors should fail withCode "ptrPerm" using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/simpleAttributes_race.cu"
   // Not sortingNetworks_oddEvenMergeSortShared.cu: it takes 8 minutes, and a test can take 5
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/dwtHaar1D_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/SobolQRNG_kernel.cu"
@@ -3618,5 +3620,46 @@ __host__ __device__ void set(/*@unique<1>*/ int &a, /*@unique<2>*/ int &b) { a =
   context Perm(k[1], write) ** Perm(v[1], write);
 @*/
 void f(/*@unique<1>*/ int *k, /*@unique<2>*/ int *v) { set(k[1], v[1]); }
+"""
+
+  vercors should verify using silicon in "Atomic operations on shared memory in the kernel invariant" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  kernel_invariant Perm(count[0], write);
+@*/
+__global__ void kernel() {
+  __shared__ int count[1];
+  atomicAdd(&count[0], 1);
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "Access that is not atomic to shared memory in the kernel invariant" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32;
+  kernel_invariant Perm(count[0], write);
+@*/
+__global__ void kernel() {
+  __shared__ int count[1];
+  int c = count[0];
+}
+"""
+
+  vercors should verify using silicon flag "--opaque-bitwise-operators" in "Shift of an unsigned typedef" cuda
+"""
+#include <cuda_runtime.h>
+#include <cstdint>
+//@ requires 0 <= x && x < 4294967296;
+void f(uint32_t x) {
+  x ^= x << 13;
+  x ^= x >> 17;
+}
 """
 }
