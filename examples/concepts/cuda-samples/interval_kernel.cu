@@ -32,7 +32,7 @@
 
 /* From NVIDIA/cuda-samples, cpp/2_Concepts_and_Techniques/interval/cuda_interval.h, with VerCors
  * annotations. The kernel with the implementation that the sample uses by default
- * (newton_interval_naive), without the host code.
+ * (newton_interval_naive). The host is in interval.cu.
  *
  * Changes:
  * - VerCors does not support class templates and operators. So interval_gpu is a struct of two
@@ -134,6 +134,8 @@ __device__ bool should_bisect(interval_gpu x, interval_gpu x1, interval_gpu x2, 
   // The stack with the results of each thread, interleaved in global memory
   context (\forall* int k; 0 <= k && k < 128; Perm({:buffer[\gtid + 65536 * k].low:}, write) ** Perm({:buffer[\gtid + 65536 * k].up:}, write));
   context Perm({:nresults[\gtid]:}, write);
+  ensures {:nresults[\gtid]:} >= 0;
+  ensures {:nresults[\gtid]:} <= 128;
 @*/
 __global__ void test_interval_newton(/*@unique<1>*/ interval_gpu *buffer, /*@unique<2>*/ int *nresults, double low, double up)
 {
@@ -203,5 +205,6 @@ __global__ void test_interval_newton(/*@unique<1>*/ interval_gpu *buffer, /*@uni
         }
     }
 
+    //@ assert free_index / 65536 == results;
     nresults[thread_id] = free_index / THREADS;
 }
