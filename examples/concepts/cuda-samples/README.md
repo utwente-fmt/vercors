@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 17 |
-| Only the kernel verified | 27 |
+| Verified, the whole program or its main part | 18 |
+| Only the kernel verified | 26 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (17)
+## Verified (18)
 
 | Sample | What |
 |---|---|
+| StreamPriorities | whole program, also that the copies are right, after one synchronisation is added. Without it, VerCors rejects the program (`StreamPriorities_race.cu`): the kernels may start before their input is on the GPU |
 | simpleCallback | whole program, also that the result is right: a stream copies, runs a kernel, copies back, and calls a function on the host; without the struct and the worker thread |
 | simpleMultiCopy | the main loop for one stream, with its optional input and output. VerCors rejects the order of the sample (`simpleMultiCopy_race.cu`): the host uses buffers before it waits for the GPU. A repaired version verifies |
 | sharedCtx | the function that runs a kernel on a non-blocking stream, without freeing memory on its error path: there, a copy may still use it |
@@ -33,7 +34,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (27)
+## Only the kernel (26)
 
 | Sample | What |
 |---|---|
@@ -63,7 +64,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | vectorAddMMAP | the same kernel; the host uses the driver API |
 | vectorAdd_nvrtc | the same kernel; the host compiles it at run time |
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
-| StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
 ## In scope, not verified yet (4)
 
