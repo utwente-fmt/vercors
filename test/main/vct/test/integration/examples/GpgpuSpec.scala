@@ -1986,7 +1986,8 @@ __device__ void inc(int* p) {
   vercors should fail withCode "ptrBlock" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_index.cu"
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_pipeline_original.cu"
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_pipeline_four.cu"
-  // Not sortingNetworks_oddEvenMergeSortShared.cu and globalToShmem_pipeline.cu: they take 8 minutes, and a test can take 5
+  // Not sortingNetworks_oddEvenMergeSortShared.cu, globalToShmem_pipeline.cu, simpleMultiCopy_cycle.cu
+  // and simpleMultiCopy_streams.cu: they take 6 to 9 minutes, and a test can take 5
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/dwtHaar1D_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/SobolQRNG_kernel.cu"
   vercors should verify using silicon flags("--no-dead-code-check", "--no-infer-heap-context-into-frame") example "concepts/cuda-samples/FDTD3d_kernel.cu"
@@ -1999,6 +2000,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/simpleMultiCopy.cu"
   // The host uses the buffers before it waits for the event
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/simpleMultiCopy_race.cu"
+  vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/simpleMultiCopy_cycle_race.cu"
   vercors should verify using silicon example "concepts/cuda-samples/saxpy_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/alignedTypes_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/quasirandomGenerator_kernel.cu"
