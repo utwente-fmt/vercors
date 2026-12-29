@@ -5016,7 +5016,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
 
   /** The value 0 for each of the numbers of a type */
   private def zeros(t: Type[Pre])(implicit o: Origin): Seq[Expr[Post]] =
-    CPP.unwrappedType(t) match {
+    CPP.unwrappedType(withoutUnique(t)) match {
       case CPPTClass(Ref(decl)) =>
         CPP.classDefinition(decl).toSeq.flatMap(_.members).flatMap(field =>
           zeros(

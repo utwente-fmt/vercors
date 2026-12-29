@@ -487,6 +487,17 @@ void test(/*@ device @*/ struct Pair* d) {
 }
 """
 
+  vercors should verify using silicon in "cudaMemset of characters with a unique number" cuda
+"""
+#include <cuda_runtime.h>
+
+//@ requires d != NULL ** \pointer_length(d) == 16;
+//@ requires (\forall* int i; 0 <= i && i < 16; Perm(d[i], write));
+void test(/*@ device @*/ /*@unique<1>*/ unsigned char* d) {
+  cudaMemset(d, 0, 16 * sizeof(unsigned char));
+}
+"""
+
   vercors should fail withCode "assertFailed:false" using silicon in "cudaMemset of structs to another value" cuda
 """
 #include <cuda_runtime.h>
