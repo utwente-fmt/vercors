@@ -72,7 +72,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | eigenvalues | large; no single missing feature known yet |
 | threadFenceReduction | templates with a bool argument, and fences |
 | newdelete | `new`, `delete` and virtual functions in kernels |
-| dxtc | tiles (groups of 16 threads in a block), and large. One function is verified: it has a data race (`dxtc_colorSums_race.cu`), and a repaired version verifies (`dxtc_colorSums.cu`) |
+| dxtc | the first half of the kernel, which uses tiles (groups of 16 threads in a block). One function of it has a data race (`dxtc_colorSums_race.cu`), and verifies after a repair (`dxtc_colorSums.cu`). The second half of the kernel verifies (`dxtc_errors.cu`) |
 
 ## Out of scope (122)
 
