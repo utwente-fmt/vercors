@@ -41,7 +41,7 @@
  * Also changed: the condition of the inner loop, which is wrong in the sample. See
  * globalToShmem_pipeline_original.cu. Here at most 3 stages are loaded ahead.
  *
- * Verified: memory safety and race freedom, for A of 128 by 32 and B of 32 by 128 elements. It
+ * Verified: memory safety and race freedom, for the default sizes of the sample (1280 by 1280). It
  * takes 8 minutes, which is too long for a regression test.
  *
  * Use --no-infer-heap-context-into-frame and --no-dead-code-check, which save time.
@@ -71,7 +71,7 @@
   context pipe != NULL && \pointer_length(pipe) == 2;
   context Perm(pipe[0], 1\2);
   context src != NULL && \pointer_length(src) >= 1;
-  context Perm(src[0], 1\2048);
+  context Perm(src[0], 1\3276800);
   requires dst != NULL && \pointer_length(dst) >= 1;
   requires Perm(dst[0], write);
   ensures pipe[0] == \old(pipe[0]);
@@ -97,15 +97,15 @@ __device__ void consumer_wait(int *pipe);
   extract_body
   kernel_dim 2;
   context blockDim.x == 16 && blockDim.y == 16;
-  context gridDim.x == 2 && gridDim.y == 2;
-  // A is 128 wide and 32 high, and B is 32 wide and 128 high
-  context_everywhere wA == 128 && wB == 32;
-  context_everywhere A != NULL && \pointer_length(A) == 4096;
-  context_everywhere B != NULL && \pointer_length(B) == 4096;
-  context_everywhere C != NULL && \pointer_length(C) == 1024;
-  context (\forall* int k; 0 <= k && k < 4096; Perm({:A[k]:}, 1\2048));
-  context (\forall* int k; 0 <= k && k < 4096; Perm({:B[k]:}, 1\2048));
-  context Perm({:C[(blockIdx.y * 16 + threadIdx.y) * 32 + blockIdx.x * 16 + threadIdx.x]:}, write);
+  context gridDim.x == 80 && gridDim.y == 80;
+  // A and B are 1280 wide and high
+  context_everywhere wA == 1280 && wB == 1280;
+  context_everywhere A != NULL && \pointer_length(A) == 1638400;
+  context_everywhere B != NULL && \pointer_length(B) == 1638400;
+  context_everywhere C != NULL && \pointer_length(C) == 1638400;
+  context (\forall* int k; 0 <= k && k < 1638400; Perm({:A[k]:}, 1\3276800));
+  context (\forall* int k; 0 <= k && k < 1638400; Perm({:B[k]:}, 1\3276800));
+  context Perm({:C[(blockIdx.y * 16 + threadIdx.y) * 1280 + blockIdx.x * 16 + threadIdx.x]:}, write);
   requires Perm({:As[0][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[0][threadIdx.y][threadIdx.x]:}, write);
   requires Perm({:As[1][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[1][threadIdx.y][threadIdx.x]:}, write);
   requires Perm({:As[2][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[2][threadIdx.y][threadIdx.x]:}, write);
@@ -150,16 +150,16 @@ __global__ void MatrixMulAsyncCopyMultiStage(/*@unique<1>*/ float *C, /*@unique<
     // Loop over all the sub-matrices of A and B
     // required to compute the block sub-matrix
     /*@
-      loop_invariant 0 <= i && i <= 8 && aStep == 16 && bStep == 512;
-      loop_invariant aBegin == 2048 * blockIdx.y && aEnd == aBegin + 127 && bBegin == 16 * blockIdx.x;
-      loop_invariant a == aBegin + 16 * i && b == bBegin + 512 * i;
-      loop_invariant i <= iStage && iStage <= 8 && iStage <= i + 2;
-      loop_invariant aStage == aBegin + 16 * iStage && bStage == bBegin + 512 * iStage;
+      loop_invariant 0 <= i && i <= 80 && aStep == 16 && bStep == 20480;
+      loop_invariant aBegin == 20480 * blockIdx.y && aEnd == aBegin + 1279 && bBegin == 16 * blockIdx.x;
+      loop_invariant a == aBegin + 16 * i && b == bBegin + 20480 * i;
+      loop_invariant i <= iStage && iStage <= 80 && iStage <= i + 2;
+      loop_invariant aStage == aBegin + 16 * iStage && bStage == bBegin + 20480 * iStage;
       loop_invariant Perm(pipe[0], write) ** Perm(pipe[1], write);
       loop_invariant pipe[0] == iStage && pipe[1] == i;
-      loop_invariant (\forall* int k; 0 <= k && k < 4096; Perm({:A[k]:}, 1\2048));
-      loop_invariant (\forall* int k; 0 <= k && k < 4096; Perm({:B[k]:}, 1\2048));
-      loop_invariant Perm({:C[(blockIdx.y * 16 + threadIdx.y) * 32 + blockIdx.x * 16 + threadIdx.x]:}, write);
+      loop_invariant (\forall* int k; 0 <= k && k < 1638400; Perm({:A[k]:}, 1\3276800));
+      loop_invariant (\forall* int k; 0 <= k && k < 1638400; Perm({:B[k]:}, 1\3276800));
+      loop_invariant Perm({:C[(blockIdx.y * 16 + threadIdx.y) * 1280 + blockIdx.x * 16 + threadIdx.x]:}, write);
       loop_invariant stageIn(0, i) < iStage ==> copying(stageIn(0, i), &As[0][threadIdx.y][threadIdx.x]) ** copying(stageIn(0, i), &Bs[0][threadIdx.y][threadIdx.x]);
       loop_invariant stageIn(0, i) >= iStage && !(i > 0 && stageIn(0, i) == i + 3) ==> Perm({:As[0][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[0][threadIdx.y][threadIdx.x]:}, write);
       loop_invariant i > 0 && stageIn(0, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:As[0][threadIdx.y][k]:}, 1\16));
@@ -176,18 +176,18 @@ __global__ void MatrixMulAsyncCopyMultiStage(/*@unique<1>*/ float *C, /*@unique<
       loop_invariant stageIn(3, i) >= iStage && !(i > 0 && stageIn(3, i) == i + 3) ==> Perm({:As[3][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[3][threadIdx.y][threadIdx.x]:}, write);
       loop_invariant i > 0 && stageIn(3, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:As[3][threadIdx.y][k]:}, 1\16));
       loop_invariant i > 0 && stageIn(3, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:Bs[3][k][threadIdx.x]:}, 1\16));
-      decreases 8 - i;
+      decreases 80 - i;
     @*/
     for (int a = aBegin, b = bBegin; a <= aEnd; a += aStep, b += bStep) {
         // Load the matrices from device memory to shared memory; each thread loads
         // one element of each matrix
         /*@
-          loop_invariant i <= iStage && iStage <= 8 && iStage <= i + 3;
-          loop_invariant aStage == aBegin + 16 * iStage && bStage == bBegin + 512 * iStage;
+          loop_invariant i <= iStage && iStage <= 80 && iStage <= i + 3;
+          loop_invariant aStage == aBegin + 16 * iStage && bStage == bBegin + 20480 * iStage;
           loop_invariant Perm(pipe[0], write) ** Perm(pipe[1], write);
           loop_invariant pipe[0] == iStage && pipe[1] == i;
-          loop_invariant (\forall* int k; 0 <= k && k < 4096; Perm({:A[k]:}, 1\2048));
-          loop_invariant (\forall* int k; 0 <= k && k < 4096; Perm({:B[k]:}, 1\2048));
+          loop_invariant (\forall* int k; 0 <= k && k < 1638400; Perm({:A[k]:}, 1\3276800));
+          loop_invariant (\forall* int k; 0 <= k && k < 1638400; Perm({:B[k]:}, 1\3276800));
           loop_invariant stageIn(0, i) < iStage ==> copying(stageIn(0, i), &As[0][threadIdx.y][threadIdx.x]) ** copying(stageIn(0, i), &Bs[0][threadIdx.y][threadIdx.x]);
           loop_invariant stageIn(0, i) >= iStage && !(i > 0 && stageIn(0, i) == i + 3) ==> Perm({:As[0][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[0][threadIdx.y][threadIdx.x]:}, write);
           loop_invariant i > 0 && stageIn(0, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:As[0][threadIdx.y][k]:}, 1\16));
@@ -204,7 +204,7 @@ __global__ void MatrixMulAsyncCopyMultiStage(/*@unique<1>*/ float *C, /*@unique<
           loop_invariant stageIn(3, i) >= iStage && !(i > 0 && stageIn(3, i) == i + 3) ==> Perm({:As[3][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[3][threadIdx.y][threadIdx.x]:}, write);
           loop_invariant i > 0 && stageIn(3, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:As[3][threadIdx.y][k]:}, 1\16));
           loop_invariant i > 0 && stageIn(3, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:Bs[3][k][threadIdx.x]:}, 1\16));
-          decreases 8 - iStage;
+          decreases 80 - iStage;
         @*/
         for (; aStage <= aEnd && aStage < a + aStep * (maxPipelineStages - 1); aStage += aStep, bStage += bStep) {
             // Rotating buffer
