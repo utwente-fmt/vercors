@@ -6870,6 +6870,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   def cast(c: CPPCast[Pre]): Expr[Post] = {
     implicit val o: Origin = c.o
     val target = CPP.unwrappedType(c.castType)
+    // An element of a pointer with a unique element type is an ordinary number
+    def number(t: Type[Pre]): Type[Pre] = withoutUnique(CPP.unwrappedType(t))
     (c.expr, target) match {
       case (
             inv @ CPPInvocation(
@@ -6884,11 +6886,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         NewPointer[Post](rw.dispatch(element), size, None)(CPPMallocFailed(inv))
       case (_: Null[Pre], _: TPointer[Pre]) => rw.dispatch(c.expr)
       case (e, _) if sameType(e.t, c.castType) => rw.dispatch(e)
-      case (e, _) if isInt(e.t) && isInt(target) =>
+      case (e, _) if isInt(number(e.t)) && isInt(target) =>
         Cast(rw.dispatch(e), TypeValue(rw.dispatch(target)))
       case (e, _)
-          if (isFloat(target) && (isInt(e.t) || isFloat(e.t))) ||
-            (isInt(target) && isFloat(e.t)) =>
+          if (isFloat(target) &&
+            (isInt(number(e.t)) || isFloat(number(e.t)))) ||
+            (isInt(target) && isFloat(number(e.t))) =>
         CastFloat[Post](rw.dispatch(e), rw.dispatch(target))
       case (e, TPointer(tElement, _))
           if CPP.unwrappedType(e.t).asPointer.isDefined =>

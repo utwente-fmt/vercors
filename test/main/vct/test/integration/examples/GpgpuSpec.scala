@@ -2005,7 +2005,7 @@ __device__ void inc(int* p) {
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/simpleMultiCopy_cycle_race.cu"
   vercors should verify using silicon example "concepts/cuda-samples/saxpy_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/alignedTypes_kernel.cu"
-  vercors should verify using silicon example "concepts/cuda-samples/quasirandomGenerator_kernel.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/quasirandomGenerator.cu"
   // The errors of copies and synchronisations are assumed not to happen
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/sharedCtx.cu"
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/simpleCallback.cu"
@@ -3871,6 +3871,21 @@ int main() {
   cudaMemcpy(r, d, 320 * sizeof(int), cudaMemcpyDeviceToHost);
   assert(r[7] == 6);
   return 0;
+}
+"""
+
+  vercors should verify using silicon in "Cast of an element of a unique pointer" cuda
+"""
+#include <cuda_runtime.h>
+//@ requires p != NULL && \pointer_length(p) == 1;
+//@ requires Perm(p[0], 1\2);
+//@ requires q != NULL && \pointer_length(q) == 1;
+//@ requires Perm(q[0], 1\2);
+//@ ensures \result == p[0];
+float f(/*@unique<1>*/ float *p, /*@unique<2>*/ int *q) {
+  float y = (float) q[0];
+  double x = (double) p[0];
+  return (float) x;
 }
 """
 }

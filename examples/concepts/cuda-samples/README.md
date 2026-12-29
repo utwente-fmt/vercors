@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 23 |
-| Only the kernel verified | 21 |
+| Verified, the whole program or its main part | 24 |
+| Only the kernel verified | 20 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (23)
+## Verified (24)
 
 | Sample | What |
 |---|---|
+| quasirandomGenerator | whole program with both kernels; functions that compute one number have only a contract |
 | sortingNetworks | whole program with the bitonic sort, with all six kernels in their own files (`sortingNetworks_*.cu`): at every barrier the threads exchange elements in shared memory, in a pattern that depends on the stride; not that the result is sorted |
 | fastWalshTransform | whole program, with the kernels in their own files (`fastWalshTransform_shared.cu`, `fastWalshTransform_global.cu`): radix-4 stages with a different ownership for every stride |
 | convolutionSeparable | whole program, with the offset added to the index instead of the pointer: the sample makes a pointer to before the array |
@@ -39,7 +40,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (21)
+## Only the kernel (20)
 
 | Sample | What |
 |---|---|
@@ -56,7 +57,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | transpose | seven of the eight kernels (`transpose_kernels.cu`) |
 | cudaCompressibleMemory | both kernels (`saxpy_kernels.cu`), also that the result is right |
 | alignedTypes | the kernel (`alignedTypes_kernel.cu`), for two of the twelve types |
-| quasirandomGenerator | the kernel that generates the numbers (`quasirandomGenerator_kernel.cu`), with a constant table of one dimension |
 | histogram | the two kernels that merge partial histograms (`mergeHistogram_kernels.cu`); the others use shared memory first normally and then atomically, which an atomic invariant cannot express |
 | BlackScholes | the kernel (`BlackScholes_kernel.cu`); the host uses arrays of float as arrays of float2 |
 | binomialOptions | the kernel (`binomialOptions_kernel.cu`), for floats |
