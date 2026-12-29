@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 30 |
-| Only the kernel verified | 14 |
+| Verified, the whole program or its main part | 31 |
+| Only the kernel verified | 13 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (30)
+## Verified (31)
 
 | Sample | What |
 |---|---|
+| scan | main part: the whole program for one short and one large array length; the kernels have arrays of `uint` instead of `uint4` (`scan_kernels.cu` has the original types) |
 | BlackScholes | whole program, for the sizes of the sample; the kernel has arrays of `float` instead of `float2` (`BlackScholes_kernel.cu` has the original types) |
 | FDTD3d | main part: the function that runs the steps and swaps the buffers, for one size, with the kernel in its own file (`FDTD3d_kernel.cu`) |
 | transpose | whole program with all eight kernels (`transpose_kernels.cu`, `transpose_diagonal.cu`), without its time measurement; two of them also have the right result |
@@ -46,7 +47,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (14)
+## Only the kernel (13)
 
 | Sample | What |
 |---|---|
@@ -56,7 +57,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | SobolQRNG | the kernel: direction vectors in shared memory, Gray codes with `__ffs`, the kernel moves its pointer parameters; `-(g \& 1)` is written as a condition |
 | LargeKernelParameter | both kernels (`LargeKernelParameter_kernels.cu`) |
 | UnifiedMemoryPerf | the kernel that multiplies matrices (`UnifiedMemoryPerf_kernel.cu`) |
-| scan | the three kernels (`scan_kernels.cu`), for the largest arrays that a block scans |
 | cudaCompressibleMemory | both kernels (`saxpy_kernels.cu`), also that the result is right |
 | alignedTypes | the kernel (`alignedTypes_kernel.cu`), for two of the twelve types |
 | histogram | the two kernels that merge partial histograms (`mergeHistogram_kernels.cu`); the others use shared memory first normally and then atomically, which an atomic invariant cannot express |
