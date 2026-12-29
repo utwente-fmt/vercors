@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 33 |
-| Only the kernel verified | 11 |
+| Verified, the whole program or its main part | 34 |
+| Only the kernel verified | 10 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (33)
+## Verified (34)
 
 | Sample | What |
 |---|---|
+| SobolQRNG | main part: 100000 vectors and 100 dimensions, on a GPU with at most 25 multiprocessors; the direction numbers have only a contract |
 | dwtHaar1D | main part: the decomposition of a signal of 4096 values, in two steps; reading and writing files is left out |
 | alignedTypes | main part: three of the twelve types, each with its own memory; the byte-wise filling and comparison have only a contract |
 | scan | main part: the whole program for one short and one large array length; the kernels have arrays of `uint` instead of `uint4` (`scan_kernels.cu` has the original types) |
@@ -49,13 +50,12 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (11)
+## Only the kernel (10)
 
 | Sample | What |
 |---|---|
 | dxtc | the kernel in three parts (`dxtc_load.cu`, `dxtc_colorSums.cu`, `dxtc_errors.cu`), with a block of 16 threads instead of a tile, and without one statement that is only safe if all ranks of a sort are different. **colorSums has a data race** (`dxtc_colorSums_race.cu`), so it is repaired |
 | interval | the kernel with its default implementation, without C++ classes. The sample does not check whether its stacks are full; here the search stops then |
-| SobolQRNG | the kernel: direction vectors in shared memory, Gray codes with `__ffs`, the kernel moves its pointer parameters; `-(g \& 1)` is written as a condition |
 | LargeKernelParameter | both kernels (`LargeKernelParameter_kernels.cu`) |
 | UnifiedMemoryPerf | the kernel that multiplies matrices (`UnifiedMemoryPerf_kernel.cu`) |
 | cudaCompressibleMemory | both kernels (`saxpy_kernels.cu`), also that the result is right |
