@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 28 |
-| Only the kernel verified | 16 |
+| Verified, the whole program or its main part | 29 |
+| Only the kernel verified | 15 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (28)
+## Verified (29)
 
 | Sample | What |
 |---|---|
+| FDTD3d | main part: the function that runs the steps and swaps the buffers, for one size, with the kernel in its own file (`FDTD3d_kernel.cu`) |
 | transpose | whole program with all eight kernels (`transpose_kernels.cu`, `transpose_diagonal.cu`), without its time measurement; two of them also have the right result |
 | globalToShmemAsyncCopy | main part: the host with one of the eight kernels (`globalToShmem_pipeline.cu`), after repair; another repaired kernel verifies too (`globalToShmem_fixed.cu`). **Five kernels compute wrong products** for matrices that are not constant, which the sample does not notice. VerCors reports both causes: a wrong index (`globalToShmem_index.cu`), and 5 stages in 4 buffers (`globalToShmem_pipeline_original.cu`). It also rejects the obvious repair of the second (`globalToShmem_pipeline_four.cu`), which is a data race |
 | binomialOptions | whole program, with its input in constant memory and its output in a global array of the device |
@@ -44,7 +45,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (16)
+## Only the kernel (15)
 
 | Sample | What |
 |---|---|
@@ -52,7 +53,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | interval | the kernel with its default implementation, without C++ classes. The sample does not check whether its stacks are full; here the search stops then |
 | dwtHaar1D | both kernels, for blocks of 512 threads: in every level half of the threads, on elements twice as far apart |
 | SobolQRNG | the kernel: direction vectors in shared memory, Gray codes with `__ffs`, the kernel moves its pointer parameters; `-(g \& 1)` is written as a condition |
-| FDTD3d | the kernel (`FDTD3d_kernel.cu`) |
 | LargeKernelParameter | both kernels (`LargeKernelParameter_kernels.cu`) |
 | UnifiedMemoryPerf | the kernel that multiplies matrices (`UnifiedMemoryPerf_kernel.cu`) |
 | scan | the three kernels (`scan_kernels.cu`), for the largest arrays that a block scans |

@@ -30,7 +30,7 @@
 //:: verdict Pass
 
 /* From NVIDIA/cuda-samples, cpp/5_Domain_Specific/FDTD3d/inc/FDTD3dGPUKernel.cuh, with VerCors
- * annotations. The kernel, with unchanged code. The host code is left out.
+ * annotations. The kernel, with unchanged code. The host is in FDTD3d.cu.
  *
  * Verified: memory safety and race freedom, for a volume of 384 x 384 x 128 and blocks of
  * 32 x 16 threads. (For these sizes, no thread is outside the volume, so the test runs with
@@ -57,13 +57,13 @@ __constant__ float stencil[RADIUS + 1];
   context_everywhere dimx == 384 && dimy == 384 && dimz == 128;
   context_everywhere output != NULL && \pointer_length(output) == 20898304;
   context_everywhere input != NULL && \pointer_length(input) == 20898304;
-  context (\forall* int k; 0 <= k && k < 20898304; Perm({:input[k]:}, read));
-  context (\forall* int k; 0 <= k && k < 5; Perm({:stencil[k]:}, read));
+  context (\forall* int k; 0 <= k && k < 20898304; Perm({:input[k]:}, 1\1048576));
+  context (\forall* int k; 0 <= k && k < 5; Perm({:stencil[k]:}, 1\1048576));
   context (\forall* int z; 0 <= z && z < 128; Perm({:output[616228 + threadIdx.x + 32 * blockIdx.x + 392 * threadIdx.y + 6272 * blockIdx.y + 153664 * z]:}, write));
   requires (\forall* int r, int c; 0 <= r && r < 24 && 0 <= c && c < 40 && ((4 <= r && r < 20) || (4 <= c && c < 36)); Perm({:tile[r][c]:}, 1\512));
 @*/
 __global__ void
-FiniteDifferencesKernel(/*@unique<1>*/ float *output, /*@unique<2>*/ const float *input, const int dimx, const int dimy, const int dimz)
+FiniteDifferencesKernel(/*@unique<1>*/ float *output, /*@unique<1>*/ const float *input, const int dimx, const int dimy, const int dimz)
 {
     bool      validr = true;
     bool      validw = true;
@@ -111,7 +111,7 @@ FiniteDifferencesKernel(/*@unique<1>*/ float *output, /*@unique<2>*/ const float
       loop_invariant -1 <= i && i <= 2 && inputIndex == base + (2 - i) * 153664;
       loop_invariant behind != NULL && \pointer_length(behind) == 4;
       loop_invariant (\forall* int k; 0 <= k && k < 4; Perm({:behind[k]:}, write));
-      loop_invariant (\forall* int k; 0 <= k && k < 20898304; Perm({:input[k]:}, read));
+      loop_invariant (\forall* int k; 0 <= k && k < 20898304; Perm({:input[k]:}, 1\1048576));
       decreases i + 1;
     @*/
     for (int i = RADIUS - 2; i >= 0; i--) {
@@ -131,7 +131,7 @@ FiniteDifferencesKernel(/*@unique<1>*/ float *output, /*@unique<2>*/ const float
       loop_invariant 0 <= i && i <= 4 && inputIndex == base + (4 + i) * 153664;
       loop_invariant infront != NULL && \pointer_length(infront) == 4;
       loop_invariant (\forall* int k; 0 <= k && k < 4; Perm({:infront[k]:}, write));
-      loop_invariant (\forall* int k; 0 <= k && k < 20898304; Perm({:input[k]:}, read));
+      loop_invariant (\forall* int k; 0 <= k && k < 20898304; Perm({:input[k]:}, 1\1048576));
       decreases 4 - i;
     @*/
     for (int i = 0; i < RADIUS; i++) {
@@ -149,8 +149,8 @@ FiniteDifferencesKernel(/*@unique<1>*/ float *output, /*@unique<2>*/ const float
       loop_invariant inputIndex == base + (8 + iz) * 153664 && outputIndex == base + (3 + iz) * 153664;
       loop_invariant infront != NULL && \pointer_length(infront) == 4 && behind != NULL && \pointer_length(behind) == 4;
       loop_invariant (\forall* int k; 0 <= k && k < 4; Perm({:infront[k]:}, write)) ** (\forall* int k; 0 <= k && k < 4; Perm({:behind[k]:}, write));
-      loop_invariant (\forall* int k; 0 <= k && k < 20898304; Perm({:input[k]:}, read));
-      loop_invariant (\forall* int k; 0 <= k && k < 5; Perm({:stencil[k]:}, read));
+      loop_invariant (\forall* int k; 0 <= k && k < 20898304; Perm({:input[k]:}, 1\1048576));
+      loop_invariant (\forall* int k; 0 <= k && k < 5; Perm({:stencil[k]:}, 1\1048576));
       loop_invariant (\forall* int z; 0 <= z && z < 128; Perm({:output[616228 + threadIdx.x + 32 * blockIdx.x + 392 * threadIdx.y + 6272 * blockIdx.y + 153664 * z]:}, write));
       loop_invariant (\forall* int r, int c; 0 <= r && r < 24 && 0 <= c && c < 40 && ((4 <= r && r < 20) || (4 <= c && c < 36)); Perm({:tile[r][c]:}, 1\512));
       decreases 128 - iz;
@@ -233,7 +233,7 @@ FiniteDifferencesKernel(/*@unique<1>*/ float *output, /*@unique<2>*/ const float
           loop_invariant 1 <= i && i <= 5;
           loop_invariant infront != NULL && \pointer_length(infront) == 4 && behind != NULL && \pointer_length(behind) == 4;
           loop_invariant (\forall* int k; 0 <= k && k < 4; Perm({:infront[k]:}, write)) ** (\forall* int k; 0 <= k && k < 4; Perm({:behind[k]:}, write));
-          loop_invariant (\forall* int k; 0 <= k && k < 5; Perm({:stencil[k]:}, read));
+          loop_invariant (\forall* int k; 0 <= k && k < 5; Perm({:stencil[k]:}, 1\1048576));
           loop_invariant (\forall* int r, int c; 0 <= r && r < 24 && 0 <= c && c < 40 && ((4 <= r && r < 20) || (4 <= c && c < 36)); Perm({:tile[r][c]:}, 1\512));
           decreases 5 - i;
         @*/
