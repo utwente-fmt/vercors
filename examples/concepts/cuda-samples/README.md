@@ -5,8 +5,8 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | | Samples |
 |---|---|
 | Verified, the whole program or its main part | 17 |
-| Only the kernel verified | 26 |
-| In scope, not verified yet | 5 |
+| Only the kernel verified | 27 |
+| In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
@@ -33,10 +33,11 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (26)
+## Only the kernel (27)
 
 | Sample | What |
 |---|---|
+| dxtc | the kernel in three parts (`dxtc_load.cu`, `dxtc_colorSums.cu`, `dxtc_errors.cu`), with a block of 16 threads instead of a tile, and without one statement that is only safe if all ranks of a sort are different. **colorSums has a data race** (`dxtc_colorSums_race.cu`), so it is repaired |
 | globalToShmemAsyncCopy | two of the eight kernels, after repair; a third is that of matrixMul. **Five kernels compute wrong products** for matrices that are not constant, which the sample does not notice. VerCors reports both causes: a wrong index (`globalToShmem_index.cu`), and 5 stages in 4 buffers (`globalToShmem_pipeline_original.cu`). It also rejects the obvious repair of the second (`globalToShmem_pipeline_four.cu`), which is a data race |
 | interval | the kernel with its default implementation, without C++ classes. The sample does not check whether its stacks are full; here the search stops then |
 | fp16ScalarProduct | both kernels, each in its own file; the operators on `half2` are written as functions, and what these compute is not specified |
@@ -64,7 +65,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (5)
+## In scope, not verified yet (4)
 
 | Sample | What is missing or hard |
 |---|---|
@@ -72,7 +73,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | eigenvalues | large; no single missing feature known yet |
 | threadFenceReduction | templates with a bool argument, and fences |
 | newdelete | `new`, `delete` and virtual functions in kernels |
-| dxtc | the first half of the kernel, which uses tiles (groups of 16 threads in a block). One function of it has a data race (`dxtc_colorSums_race.cu`), and verifies after a repair (`dxtc_colorSums.cu`). The second half of the kernel verifies (`dxtc_errors.cu`) |
 
 ## Out of scope (122)
 
