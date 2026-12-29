@@ -378,6 +378,7 @@ struct cudaDeviceProp {
 //@ ensures \result == 0 ==> 0 <= prop->major && prop->major < 100 && 0 <= prop->minor && prop->minor < 100;
 //@ ensures \result == 0 ==> \initialized(prop->name) && \initialized(prop->major) && \initialized(prop->minor);
 //@ ensures \result == 0 ==> \initialized(prop->multiProcessorCount) && \initialized(prop->warpSize);
+//@ ensures \result == 0 ==> prop->multiProcessorCount > 0;
 //@ ensures \result == 0 ==> \initialized(prop->maxThreadsPerBlock) && \initialized(prop->canMapHostMemory);
 //@ ensures \result == 0 ==> \initialized(prop->concurrentKernels) && \initialized(prop->computeMode);
 cudaError_t cudaGetDeviceProperties(cudaDeviceProp* prop, int dev);

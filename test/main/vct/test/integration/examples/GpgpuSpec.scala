@@ -470,6 +470,39 @@ int main() {
 }
 """
 
+  // Every number in the structs is 0
+  vercors should verify using silicon in "cudaMemset of structs to zero" cuda
+"""
+#include <cuda_runtime.h>
+
+struct Inner { unsigned char r; int c; };
+struct Pair { int a; int b; struct Inner in; };
+
+//@ requires d != NULL ** \pointer_length(d) == 16;
+//@ requires (\forall* int i; 0 <= i && i < 16; Perm(d[i], write));
+void test(/*@ device @*/ struct Pair* d) {
+  if (cudaMemset(d, 0, 16 * sizeof(struct Pair)) == cudaSuccess) {
+    //@ assert d[3].a == 0 && d[4].b == 0 && d[5].in.c == 0;
+  }
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "cudaMemset of structs to another value" cuda
+"""
+#include <cuda_runtime.h>
+
+struct Inner { unsigned char r; int c; };
+struct Pair { int a; int b; struct Inner in; };
+
+//@ requires d != NULL ** \pointer_length(d) == 16;
+//@ requires (\forall* int i; 0 <= i && i < 16; Perm(d[i], write));
+void test(/*@ device @*/ struct Pair* d) {
+  if (cudaMemset(d, 1, 16 * sizeof(struct Pair)) == cudaSuccess) {
+    //@ assert d[3].a == 0 && d[4].b == 0 && d[5].in.c == 0;
+  }
+}
+"""
+
   // The status of the runtime is unknown, so the check of the error is reachable
   vercors should verify using silicon in "cudaMemset to zero and checking for errors" cuda
 """

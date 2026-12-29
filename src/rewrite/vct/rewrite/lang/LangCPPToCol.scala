@@ -5014,6 +5014,19 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case _ => Seq(e => e)
     }
 
+  /** The value 0 for each of the numbers of a type */
+  private def zeros(t: Type[Pre])(implicit o: Origin): Seq[Expr[Post]] =
+    CPP.unwrappedType(t) match {
+      case CPPTClass(Ref(decl)) =>
+        CPP.classDefinition(decl).toSeq.flatMap(_.members).flatMap(field =>
+          zeros(
+            CPP.typeOrReturnTypeFromDeclarator(field.specs, field.declarator)
+          )
+        )
+      case TChar() => Seq(CharValue(0))
+      case _ => Seq(const(0))
+    }
+
   private def cudaMemcpy(
       inv: CPPInvocation[Pre],
       dst: Expr[Pre],
@@ -6222,6 +6235,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case _ => false
       }
     val ptrT = pointerParameter(element)
+    // For a struct, the values of all its fields
+    val parts = numbers(element, throw CudaUnsupportedRuntimeCall(inv))
     val proc = memsets.getOrElseUpdate(
       (ptrT, zero), {
         val dst = new Variable[Post](ptrT)(o.where(name = "p"))
@@ -6249,13 +6264,16 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             Forall[Post](
               Seq(i2),
               Seq(Seq(at(i2))),
-              (range(i2) && succeeds.get) ==> (at(i2) === const[Post](0)),
+              (range(i2) && succeeds.get) ==> foldAnd(
+                parts.zip(zeros(element)).map { case (f, z) => f(at(i2)) === z }
+              ),
             )
           else
             Forall[Post](
               Seq(i2),
               Seq(Seq(at(i2))),
-              (range(i2) && succeeds.get) ==> Initialized[Post](at(i2)),
+              (range(i2) && succeeds.get) ==>
+                foldAnd(parts.map(f => Initialized[Post](f(at(i2))))),
             )
         rw.globalDeclarations.declare(
           procedure[Post](

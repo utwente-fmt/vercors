@@ -27,4 +27,8 @@ int findCudaDevice(int argc, const char **argv);
 
 // Whether the device has at least the given compute capability (unknown)
 bool checkCudaCapabilities(int major_version, int minor_version);
+
+// The number of cores per multiprocessor (unknown)
+//@ ensures \result >= 64;
+int _ConvertSMVer2Cores(int major, int minor);
 #endif
