@@ -2040,6 +2040,7 @@ __device__ void inc(int* p) {
   // Not sortingNetworks_oddEvenMergeSortShared.cu, globalToShmem_pipeline.cu, simpleMultiCopy_cycle.cu
   // and simpleMultiCopy_streams.cu: they take 6 to 9 minutes, and a test can take 5
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/dwtHaar1D_kernels.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check", "--opaque-bitwise-operators") example "concepts/cuda-samples/dwtHaar1D.cu"
   vercors should verify using silicon example "concepts/cuda-samples/SobolQRNG_kernel.cu"
   vercors should verify using silicon flags("--no-dead-code-check", "--no-infer-heap-context-into-frame") example "concepts/cuda-samples/FDTD3d_kernel.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/FDTD3d.cu"

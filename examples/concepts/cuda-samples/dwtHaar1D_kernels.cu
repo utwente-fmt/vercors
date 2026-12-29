@@ -30,7 +30,7 @@
 //:: verdict Pass
 
 /* From NVIDIA/cuda-samples, cpp/5_Domain_Specific/dwtHaar1D/dwtHaar1D_kernel.cuh and constants of
- * dwtHaar1D.cu, with VerCors annotations. The kernels, without the host code. Changes: none,
+ * dwtHaar1D.cu, with VerCors annotations. The kernels, and the host is in dwtHaar1D.cu. Changes: none,
  * except for annotations.
  *
  * Verified: memory safety and race freedom, for blocks of 512 threads and 10 levels, which is the
@@ -59,7 +59,7 @@ const unsigned int NUM_BANKS     = 16;
   context_everywhere od != NULL && \pointer_length(od) >= 512 * gridDim.x;
   context Perm({:od[threadIdx.x + 512 * blockIdx.x]:}, write);
 @*/
-__global__ void initValue(/*@unique<1>*/ float *od, float value)
+__global__ void initValue(/*@unique<2>*/ float *od, float value)
 {
     // Handle to thread block group
     cg::thread_block cta = cg::this_thread_block();
@@ -163,7 +163,7 @@ __global__ void initValue(/*@unique<1>*/ float *od, float value)
   context_everywhere od != NULL && \pointer_length(od) == 1024 * gridDim.x;
   context_everywhere approx_final != NULL && \pointer_length(approx_final) == 1024 * gridDim.x;
   context \shared_mem_size(shared) == 1088;
-  context (\forall* int j; 0 <= j && j < 2; Perm({:id[1024 * blockIdx.x + threadIdx.x + 512 * j]:}, read));
+  context (\forall* int j; 0 <= j && j < 2; Perm({:id[1024 * blockIdx.x + threadIdx.x + 512 * j]:}, 1\2));
   // The detail coefficients of every level
   context threadIdx.x < 512 ==> Perm({:od[512 * gridDim.x + 512 * blockIdx.x + threadIdx.x]:}, write);
   context threadIdx.x < 256 ==> Perm({:od[256 * gridDim.x + 256 * blockIdx.x + threadIdx.x]:}, write);
