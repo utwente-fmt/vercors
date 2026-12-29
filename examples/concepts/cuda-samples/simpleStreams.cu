@@ -28,6 +28,7 @@
 //:: cases CudaSamplesSimpleStreams
 //:: tool silicon
 //:: verdict Pass
+// vercors-only: run_multi_stream has no body
 
 /* From NVIDIA/cuda-samples, cpp/0_Introduction/simpleStreams/simpleStreams.cu,
  * with VerCors annotations.
@@ -36,8 +37,8 @@
  * and that h_out has the squares of h_in. The sample does not check whether the
  * calls succeed, so that is assumed.
  *
- * The function run_multi_stream, which divides the work over an array of four
- * streams, is left out: its verification needs too much memory.
+ * Changes: the function run_multi_stream only has a contract here. It is in simpleStreams_multi.cu,
+ * since both together need about 8 GB of memory. Its result, the time, is left out.
  */
 
 /*
@@ -135,6 +136,17 @@ float run_default_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out
     return ms;
 }
 
+// Split the work over 4 streams
+/*@
+  requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
+  context n == 16777216;
+  context h_in != NULL && \pointer_length(h_in) == 16777216 && h_out != NULL && \pointer_length(h_out) == 16777216;
+  context (\forall* int k; 0 <= k && k < 16777216; Perm({:h_in[k]:}, 1\2));
+  context (\forall* int k; 0 <= k && k < 16777216; Perm({:h_out[k]:}, write));
+  ensures (\forall int k; 0 <= k && k < 16777216; {:h_out[k]:} == h_in[k] * h_in[k]);
+@*/
+void run_multi_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out, int n);
+
 //@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
 int main(){
 
@@ -174,6 +186,7 @@ int main(){
 
     //////////////////////////////////////////////////////////////////////
     // time execution with 4 streams
+    run_multi_stream(h_in, h_out, N);
 
     printf("Single stream = %.3f ms\n", t1);
 

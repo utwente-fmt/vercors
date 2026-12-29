@@ -27,7 +27,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleAtomicIntrinsics | the kernels with intrinsics: the atomic ones verify, and VerCors reports the data races of the others |
 | simpleMPI | the GPU part, without MPI |
 | simplePrintf | whole program |
-| simpleStreams | the part with one stream; an array of four streams needs more than 8 GB |
+| simpleStreams | whole program without its time measurement, with one stream, and with an array of four streams (`simpleStreams_multi.cu`), also that the result is right |
 | simpleVoteIntrinsics | whole program; what the votes return is only partly modelled |
 | simpleZeroCopy | whole program for its default options; the kernel computes the sum |
 | streamOrderedAllocation | whole program for any size, also that the result is the sum; without the events that measure time |
