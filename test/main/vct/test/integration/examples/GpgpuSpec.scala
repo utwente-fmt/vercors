@@ -1973,6 +1973,8 @@ __device__ void inc(int* p) {
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_oddEvenMergeGlobal.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/simpleAttributes_atomic.cu"
   vercors should fail withCode "ptrPerm" using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/simpleAttributes_race.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/dxtc_colorSums.cu"
+  vercors should fail withCode "perm" using silicon example "concepts/cuda-samples/dxtc_colorSums_race.cu"
   // Not sortingNetworks_oddEvenMergeSortShared.cu and fp16ScalarProduct_*.cu: they take 6 to 8 minutes, and a test can take 5
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/dwtHaar1D_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/SobolQRNG_kernel.cu"

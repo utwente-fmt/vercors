@@ -66,13 +66,13 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | Sample | What is missing or hard |
 |---|---|
-| simpleAWBarrier | `cuda::barrier`, a barrier that threads arrive at and wait for separately |
+| simpleAWBarrier | `cuda::barrier`, but also warp primitives, tiles and a barrier for the whole grid |
 | eigenvalues | large; no single missing feature known yet |
 | interval | C++ operators and templates in device code |
 | threadFenceReduction | templates with a bool argument, and fences |
 | globalToShmemAsyncCopy | `cuda::pipeline` and asynchronous copies to shared memory |
 | newdelete | `new`, `delete` and virtual functions in kernels |
-| dxtc | constant memory with structs (`float3`) |
+| dxtc | tiles (groups of 16 threads in a block), and large. One function is verified: it has a data race (`dxtc_colorSums_race.cu`), and a repaired version verifies (`dxtc_colorSums.cu`) |
 
 ## Out of scope (122)
 
