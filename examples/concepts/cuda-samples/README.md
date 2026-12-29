@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 18 |
-| Only the kernel verified | 26 |
+| Verified, the whole program or its main part | 19 |
+| Only the kernel verified | 25 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (18)
+## Verified (19)
 
 | Sample | What |
 |---|---|
+| simpleAttributes | whole program, with atomic operations where the sample has a data race on purpose, which VerCors reports (`simpleAttributes_race.cu`) |
 | StreamPriorities | whole program, also that the copies are right, after one synchronisation is added. Without it, VerCors rejects the program (`StreamPriorities_race.cu`): the kernels may start before their input is on the GPU |
 | simpleCallback | whole program, also that the result is right: a stream copies, runs a kernel, copies back, and calls a function on the host; without the struct and the worker thread |
 | simpleMultiCopy | the main loop with one stream, and with an array of four streams (`simpleMultiCopy_streams.cu`, `simpleMultiCopy_cycle.cu`), with its optional input and output. VerCors rejects the order of the sample (`simpleMultiCopy_race.cu`, `simpleMultiCopy_cycle_race.cu`): the host uses buffers before it waits for the GPU. A repaired version verifies |
@@ -34,7 +35,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (26)
+## Only the kernel (25)
 
 | Sample | What |
 |---|---|
@@ -42,7 +43,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | globalToShmemAsyncCopy | two of the eight kernels, after repair; a third is that of matrixMul. **Five kernels compute wrong products** for matrices that are not constant, which the sample does not notice. VerCors reports both causes: a wrong index (`globalToShmem_index.cu`), and 5 stages in 4 buffers (`globalToShmem_pipeline_original.cu`). It also rejects the obvious repair of the second (`globalToShmem_pipeline_four.cu`), which is a data race |
 | interval | the kernel with its default implementation, without C++ classes. The sample does not check whether its stacks are full; here the search stops then |
 | fp16ScalarProduct | both kernels, each in its own file; the operators on `half2` are written as functions, and what these compute is not specified |
-| simpleAttributes | the kernel: VerCors reports its data race, which is on purpose (`simpleAttributes_race.cu`); with atomic operations it verifies (`simpleAttributes_atomic.cu`) |
 | dwtHaar1D | both kernels, for blocks of 512 threads: in every level half of the threads, on elements twice as far apart |
 | sortingNetworks | all six kernels: at every barrier the threads exchange elements in shared memory, in a pattern that depends on the stride; not that the result is sorted |
 | fastWalshTransform | the three kernels: radix-4 stages with a different ownership for every stride, in shared memory exchanged at the barriers; powers of two as arithmetic |

@@ -1973,7 +1973,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicMergeShared.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicMergeGlobal.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_oddEvenMergeGlobal.cu"
-  vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/simpleAttributes_atomic.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/simpleAttributes.cu"
   vercors should fail withCode "ptrPerm" using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/simpleAttributes_race.cu"
   vercors should verify using silicon example "concepts/cuda-samples/dxtc_colorSums.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/dxtc_errors.cu"

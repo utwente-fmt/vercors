@@ -359,6 +359,9 @@ struct cudaDeviceProp {
   int managedMemory;
   int pageableMemoryAccess;
   int asyncEngineCount;
+  // Sizes in bytes
+  int l2CacheSize;
+  int persistingL2CacheMaxSize;
 };
 
 //@ context prop != NULL ** Perm(prop->name, write);
@@ -367,6 +370,9 @@ struct cudaDeviceProp {
 //@ context Perm(prop->maxThreadsPerBlock, write) ** Perm(prop->canMapHostMemory, write);
 //@ context Perm(prop->concurrentKernels, write) ** Perm(prop->computeMode, write);
 //@ context Perm(prop->managedMemory, write) ** Perm(prop->pageableMemoryAccess, write) ** Perm(prop->asyncEngineCount, write);
+//@ context Perm(prop->l2CacheSize, write) ** Perm(prop->persistingL2CacheMaxSize, write);
+//@ ensures \result == 0 ==> \initialized(prop->l2CacheSize) && \initialized(prop->persistingL2CacheMaxSize);
+//@ ensures \result == 0 ==> prop->l2CacheSize >= 0 && prop->persistingL2CacheMaxSize >= 0;
 //@ ensures \result == 0 ==> \initialized(prop->managedMemory) && \initialized(prop->pageableMemoryAccess) && \initialized(prop->asyncEngineCount);
 // (a compute capability such as 8.6)
 //@ ensures \result == 0 ==> 0 <= prop->major && prop->major < 100 && 0 <= prop->minor && prop->minor < 100;
