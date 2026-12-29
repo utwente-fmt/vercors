@@ -110,8 +110,8 @@ __device__ inline void Comparator(/*@unique<1>*/ uint &keyA, /*@unique<2>*/ uint
   requires dir == 0 || dir == 1;
   context (\forall* int i; 0 <= i && i < 2; Perm({:d_DstKey[threadIdx.x + 512 * i + 1024 * blockIdx.x]:}, write));
   context (\forall* int i; 0 <= i && i < 2; Perm({:d_DstVal[threadIdx.x + 512 * i + 1024 * blockIdx.x]:}, write));
-  context (\forall* int i; 0 <= i && i < 2; Perm({:d_SrcKey[threadIdx.x + 512 * i + 1024 * blockIdx.x]:}, read));
-  context (\forall* int i; 0 <= i && i < 2; Perm({:d_SrcVal[threadIdx.x + 512 * i + 1024 * blockIdx.x]:}, read));
+  context (\forall* int i; 0 <= i && i < 2; Perm({:d_SrcKey[threadIdx.x + 512 * i + 1024 * blockIdx.x]:}, 1\2));
+  context (\forall* int i; 0 <= i && i < 2; Perm({:d_SrcVal[threadIdx.x + 512 * i + 1024 * blockIdx.x]:}, 1\2));
   requires Perm({:s_key[threadIdx.x]:}, write) ** Perm({:s_key[threadIdx.x + 512]:}, write);
   requires Perm({:s_val[threadIdx.x]:}, write) ** Perm({:s_val[threadIdx.x + 512]:}, write);
 @*/
