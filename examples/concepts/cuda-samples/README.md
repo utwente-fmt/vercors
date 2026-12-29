@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 21 |
-| Only the kernel verified | 23 |
+| Verified, the whole program or its main part | 22 |
+| Only the kernel verified | 22 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (21)
+## Verified (22)
 
 | Sample | What |
 |---|---|
+| fastWalshTransform | whole program, with the kernels in their own files (`fastWalshTransform_shared.cu`, `fastWalshTransform_global.cu`): radix-4 stages with a different ownership for every stride |
 | convolutionSeparable | whole program, with the offset added to the index instead of the pointer: the sample makes a pointer to before the array |
 | scalarProd | whole program |
 | simpleAttributes | whole program, with atomic operations where the sample has a data race on purpose, which VerCors reports (`simpleAttributes_race.cu`) |
@@ -37,7 +38,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (23)
+## Only the kernel (22)
 
 | Sample | What |
 |---|---|
@@ -47,7 +48,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | fp16ScalarProduct | both kernels, each in its own file; the operators on `half2` are written as functions, and what these compute is not specified |
 | dwtHaar1D | both kernels, for blocks of 512 threads: in every level half of the threads, on elements twice as far apart |
 | sortingNetworks | all six kernels: at every barrier the threads exchange elements in shared memory, in a pattern that depends on the stride; not that the result is sorted |
-| fastWalshTransform | the three kernels: radix-4 stages with a different ownership for every stride, in shared memory exchanged at the barriers; powers of two as arithmetic |
 | SobolQRNG | the kernel: direction vectors in shared memory, Gray codes with `__ffs`, the kernel moves its pointer parameters; `-(g \& 1)` is written as a condition |
 | FDTD3d | the kernel (`FDTD3d_kernel.cu`) |
 | LargeKernelParameter | both kernels (`LargeKernelParameter_kernels.cu`) |

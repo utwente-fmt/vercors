@@ -1968,6 +1968,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/transpose_kernels.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/fastWalshTransform_shared.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/fastWalshTransform_global.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/fastWalshTransform.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicSortShared.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicSortShared1.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicMergeShared.cu"
@@ -3819,6 +3820,56 @@ void f(pair_t *x) {
   x[i++] = x[3];
   x[i++] = flip(x[0]);
   //@ assert i == 4;
+}
+"""
+
+  vercors should verify using silicon in "Launch of a kernel that is only declared" cuda
+"""
+// vercors-only: the kernel has no body
+#include <cuda_runtime.h>
+#include <assert.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere d != NULL && \pointer_length(d) == 32 * gridDim.x;
+  context Perm({:d[\gtid]:}, write);
+  ensures {:d[\gtid]:} == 5;
+@*/
+__global__ void five(/*@unique<1>*/ int *d);
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  five<<<10, 32>>>(d);
+  cudaMemcpy(r, d, 320 * sizeof(int), cudaMemcpyDeviceToHost);
+  assert(r[7] == 5);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:false" using silicon in "Launch of a kernel that is only declared, wrong value" cuda
+"""
+// vercors-only: the kernel has no body
+#include <cuda_runtime.h>
+#include <assert.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32;
+  context_everywhere d != NULL && \pointer_length(d) == 32 * gridDim.x;
+  context Perm({:d[\gtid]:}, write);
+  ensures {:d[\gtid]:} == 5;
+@*/
+__global__ void five(/*@unique<1>*/ int *d);
+//@ requires cuda_assume_launch_succeeds() && cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+int main() {
+  /*@unique<1>*/ int *d;
+  int r[320];
+  cudaMalloc(&d, 320 * sizeof(int));
+  five<<<10, 32>>>(d);
+  cudaMemcpy(r, d, 320 * sizeof(int), cudaMemcpyDeviceToHost);
+  assert(r[7] == 6);
+  return 0;
 }
 """
 }

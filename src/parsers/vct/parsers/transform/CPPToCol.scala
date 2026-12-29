@@ -216,12 +216,40 @@ case class CPPToCol[G](
         convert(declSeq) ++ convert(decl)
     }
 
+  /** A kernel that is only declared, with a contract that has a kernel_dim. The
+    * contract is trusted, as for other functions without a body: the kernel
+    * gets a body that has nothing to verify.
+    */
+  private def declaredKernel(
+      declaration: CPPDeclaration[G]
+  )(implicit decl: DeclarationContext): Option[CPPFunctionDefinition[G]] =
+    declaration match {
+      case CPPDeclaration(contract, specs, Seq(CPPInit(declarator, None)))
+          if specs.exists(_.isInstanceOf[CPPCudaKernel[G]]) &&
+            specs.exists(_.isInstanceOf[CPPGpuKernelDim[G]]) =>
+        Some(
+          new CPPFunctionDefinition(
+            contract,
+            specs :+ CPPGpuExtractBody[G](),
+            declarator,
+            // (The label says that this is not code of the user, see
+            // LangCPPToCol.CudaRuntimeLabel)
+            Block(Seq(Inhale(ff[G])(
+              OriginProvider(decl).withContent(LabelContext("cuda runtime"))
+            ))),
+          )(blame(decl))
+        )
+      case _ => None
+    }
+
   // Only support block declarations, function declarations, namespace declarations, empty declarations, and VerCors global declarations
   def convert(implicit decl: DeclarationContext): Seq[GlobalDeclaration[G]] =
     decl match {
       case Declaration0(funcDecl) => Seq(asOutOfClassMember(convert(funcDecl)))
       case Declaration1(blockDecl) =>
-        val global = new CPPGlobalDeclaration(convert(blockDecl))
+        val declaration = convert(blockDecl)
+        val global = declaredKernel(declaration)
+          .getOrElse(new CPPGlobalDeclaration(declaration))
         // Member functions defined in a class are placed after the class
         val methods = pendingMemberFunctions.toSeq
         pendingMemberFunctions.clear()
@@ -708,7 +736,9 @@ case class CPPToCol[G](
                 contract.consumeApplicableContract(blame(simpleDecl)),
                 references,
               ),
-              specs = convert(declSpecs),
+              specs =
+                convert(declSpecs) ++ contract.consumeOpt(contract.kernel_dim)
+                  .map(CPPGpuKernelDim[G](_)(OriginProvider(simpleDecl))),
               inits = convertedInits,
             ),
         )

@@ -137,9 +137,9 @@ __global__ void fwtBatch2Kernel(/*@unique<1>*/ float *d_Output, /*@unique<1>*/ f
   context blockDim.x == 256 && gridDim.x == 128;
   context_everywhere d_A != NULL && d_B != NULL && N > 0 && N <= 1073741824 && \pointer_length(d_A) == N && \pointer_length(d_B) == N;
   context (\forall* int k; 0 <= k && k < 32768 && threadIdx.x + 256 * blockIdx.x + 32768 * k < N; Perm({:d_A[threadIdx.x + 256 * blockIdx.x + 32768 * k]:}, write));
-  context (\forall* int k; 0 <= k && k < N; Perm({:d_B[k]:}, read));
+  context (\forall* int k; 0 <= k && k < N; Perm({:d_B[k]:}, 1\65536));
 @*/
-__global__ void modulateKernel(/*@unique<1>*/ float *d_A, /*@unique<2>*/ float *d_B, int N)
+__global__ void modulateKernel(/*@unique<1>*/ float *d_A, /*@unique<1>*/ float *d_B, int N)
 {
     int   tid        = blockIdx.x * blockDim.x + threadIdx.x;
     int   numThreads = blockDim.x * gridDim.x;
@@ -149,7 +149,7 @@ __global__ void modulateKernel(/*@unique<1>*/ float *d_A, /*@unique<2>*/ float *
     /*@
       loop_invariant 0 <= m && pos == tid + 32768 * m && numThreads == 32768;
       loop_invariant (\forall* int k; 0 <= k && k < 32768 && tid + 32768 * k < N; Perm({:d_A[tid + 32768 * k]:}, write));
-      loop_invariant (\forall* int k; 0 <= k && k < N; Perm({:d_B[k]:}, read));
+      loop_invariant (\forall* int k; 0 <= k && k < N; Perm({:d_B[k]:}, 1\65536));
       decreases N + 32768 - pos;
     @*/
     for (int pos = tid; pos < N; pos += numThreads) {
