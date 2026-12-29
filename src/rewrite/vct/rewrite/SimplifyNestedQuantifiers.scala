@@ -514,6 +514,7 @@ case class SimplifyNestedQuantifiers[Pre <: Generation]()
     // or is not present in a trigger
     // (so it does not fundamentally change existing triggers)
     quantifierData.checkSingleValueVariables()
+    quantifierData.checkSolvedVariables()
 
     // We __only__ want to further reshape quantifiers, which are explicitly marked with a trigger.
     // There should also not be other quantifiers present (complicates things too much)
@@ -805,6 +806,51 @@ case class SimplifyNestedQuantifiers[Pre <: Generation]()
             return
           }
         }
+      }
+    }
+
+    /** We check if there are binding variables that are not in the triggers,
+      * and that are equal to an expression over the other variables. There is
+      * at most one value of such a variable for each value of the others, so it
+      * is not needed. E.g. (\forall* int t, int k; 0 <= t && t < 8 && 0 <= k &&
+      * k < 64 && t == k / 2 % 8; Perm({:xs[k]:}, write)) ==> (\forall* int k; 0
+      * <= k && k < 64 && 0 <= k / 2 % 8 && k / 2 % 8 < 8; Perm({:xs[k]:},
+      * write)). Without this, the quantifier has no valid trigger.
+      */
+    def checkSolvedVariables(): Unit = {
+      if (triggers.isEmpty || triggers.exists(_.isEmpty))
+        return
+      val solved =
+        bindings.toSeq.filterNot(triggerContainVar(triggers, _)).flatMap(v =>
+          dependentConditions.collectFirst {
+            case eq @ Eq(Local(Ref(`v`)), value) if indepOfV(v, value) =>
+              (v, value, eq)
+            case eq @ Eq(value, Local(Ref(`v`))) if indepOfV(v, value) =>
+              (v, value, eq)
+          }
+        ).headOption
+
+      solved.foreach { case (v, value, eq) =>
+        newQuantifier = true
+        val sub = Substitute[Pre](Map((Local[Pre](v.ref): Expr[Pre]) -> value))
+        val replacer = sub.dispatch(_: Expr[Pre])
+        body = replacer(body)
+        bindings.remove(v)
+
+        val conditions =
+          dependentConditions.filterNot(_ eq eq).map(replacer) ++ lowerBounds(v)
+            .map(lb => replacer(lb) <= value) ++ upperExclusiveBounds(v)
+            .map(ub => value < replacer(ub))
+        dependentConditions.clear()
+        lowerBounds.remove(v)
+        upperBounds.remove(v)
+        upperExclusiveBounds.remove(v)
+        val (independent, potentialBounds) = conditions
+          .partition(indepOf(bindings, _))
+        independentConditions.addAll(independent)
+        getBounds(potentialBounds)
+
+        checkSolvedVariables()
       }
     }
 

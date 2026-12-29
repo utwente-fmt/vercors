@@ -765,26 +765,52 @@ case class EncodeGpuKernels[Pre <: Generation](
       }
     } else {
       // The explicit triggers of the quantifier must also mention the thread
-      // variables, or Viper rejects the program
+      // variables, or Viper rejects the program; unless a condition says which
+      // thread it is, then SimplifyNestedQuantifiers removes the variable
       if (prevBindings.nonEmpty) {
         val threadVars = filteredIdx.map(_._1).toSet
-        body.collect { case p: InlinePattern[Post] if p.parent == 0 => p }
-          .foreach { p =>
-            val mentioned = p.inner.collect { case Local(Ref(v)) => v }.toSet
-            if (!threadVars.subsetOf(mentioned))
-              throw TriggerMissesThread(p)
-          }
+          .filterNot(isSolved(_, body))
+        triggers(body).foreach { p =>
+          val mentioned = p.inner.collect { case Local(Ref(v)) => v }.toSet
+          if (!threadVars.subsetOf(mentioned))
+            throw TriggerMissesThread(p)
+        }
       }
       Starall(
         filteredIdx.map { case (v, _) => v } ++ prevBindings,
         Nil,
-        Implies(
-          foldAnd(filteredIdx.map { case (idx, dim) =>
-            const[Post](0) <= idx.get && idx.get < dim
-          }),
+        implies(
+          filteredIdx.flatMap { case (idx, dim) =>
+            Seq(const[Post](0) <= idx.get, idx.get < dim)
+          },
           body,
         ),
       )(blame)
+    }
+  }
+
+  private def triggers(e: Expr[Post]): Seq[InlinePattern[Post]] =
+    e.collect { case p: InlinePattern[Post] if p.parent == 0 => p }
+
+  /** Whether the quantifier says which thread it is about, such as in (\forall*
+    * int k; 0 <= k && k < n && threadIdx.x == owner(k); Perm({:a[k]:}, write)).
+    */
+  private def isSolved(v: Variable[Post], body: Expr[Post]): Boolean = {
+    def isValue(l: Expr[Post], r: Expr[Post]): Boolean =
+      l match {
+        case Local(Ref(w)) =>
+          w == v && !r.exists { case Local(Ref(`v`)) => true }
+        case _ => false
+      }
+
+    body match {
+      case Scale(_, inner) => isSolved(v, inner)
+      case Implies(cond, inner) =>
+        unfoldStar(cond).exists {
+          case Eq(l, r) => isValue(l, r) || isValue(r, l)
+          case _ => false
+        } || isSolved(v, inner)
+      case _ => false
     }
   }
 

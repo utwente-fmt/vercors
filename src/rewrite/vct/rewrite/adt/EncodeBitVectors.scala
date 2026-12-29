@@ -32,6 +32,8 @@ import vct.col.ast.{
   SuccessorsProviderTrafo,
   TBool,
   TInt,
+  TruncDiv,
+  TruncMod,
   TSmtlibBitVector,
   UnitAccountedPredicate,
   Variable,
@@ -289,70 +291,202 @@ case class EncodeBitVectors[Pre <: Generation](opaque: Boolean)
   }
 
   private def binOp(
-      op: (Expr[Post], Expr[Post]) => Expr[Post],
+      op: (Int, Boolean) => (Expr[Post], Expr[Post], Origin) => Expr[Post],
       l: Expr[Pre],
       r: Expr[Pre],
       b: Int,
       s: Boolean,
       blame: Blame[BitwiseIntegerOutOfBounds],
-  ): Expr[Post] = {
+  )(implicit o: Origin): Expr[Post] = {
     implicit val bits: Int = b
     implicit val signed: Boolean = s
     from(
-      op(
+      op(b, s)(
         simplifyBV(to(dispatch(l), blame)),
         simplifyBV(to(dispatch(r), blame)),
+        o,
       ),
       doAssume = true,
     )
   }
 
-  private def binOpFn(name: String): Function[Post] =
-    globalDeclarations.declare(
-      function[Post](
-        AbstractApplicable,
-        TrueSatisfiable,
-        TInt(),
-        args = Seq(
-          new Variable(TInt())(BaseOrigin.where(name = "l")),
-          new Variable(TInt())(BaseOrigin.where(name = "r")),
-        ),
-      )(BaseOrigin.where(name = name))
+  // The operators as functions on integers (see opaque), for each type. What is
+  // known about them is the arithmetic of powers of two, on numbers that are not
+  // negative; and in which range the result is.
+  private val opFns: mutable.HashMap[(String, Int, Boolean), Function[Post]] =
+    mutable.HashMap()
+
+  private def binOpFn(
+      name: String,
+      facts: (
+          Expr[Post],
+          Expr[Post],
+          Expr[Post],
+          Int,
+          Boolean,
+      ) => Seq[Expr[Post]],
+  )(implicit bits: Int, signed: Boolean): Function[Post] =
+    opFns.getOrElseUpdate(
+      (name, bits, signed), {
+        implicit val o: Origin = BaseOrigin
+        val l = new Variable[Post](TInt())(BaseOrigin.where(name = "l"))
+        val r = new Variable[Post](TInt())(BaseOrigin.where(name = "r"))
+        globalDeclarations.declare(withResult((result: Result[Post]) =>
+          function[Post](
+            AbstractApplicable,
+            TrueSatisfiable,
+            TInt(),
+            args = Seq(l, r),
+            ensures = UnitAccountedPredicate(
+              foldAnd(facts(l.get, r.get, result, bits, signed))
+            ),
+          )(BaseOrigin.where(name =
+            s"$name$bits${if (signed)
+                "s"
+              else
+                "u"}"
+          ))
+        ))
+      },
     )
 
-  private lazy val and: (Expr[Post], Expr[Post], Origin) => Expr[Post] =
+  private def pow2(k: Int): Expr[Post] = const(BigInt(2).pow(k))(BaseOrigin)
+
+  // The largest k such that 2^k is a number of the type
+  private def maxPower(bits: Int, signed: Boolean): Int =
+    if (signed)
+      bits - 2
+    else
+      bits - 1
+
+  private def andFacts(
+      l: Expr[Post],
+      r: Expr[Post],
+      res: Expr[Post],
+      bits: Int,
+      signed: Boolean,
+  ): Seq[Expr[Post]] = {
+    implicit val o: Origin = BaseOrigin
+    val zero = const[Post](0)
+    Seq(
+      (zero <= l) ==> (zero <= res && res <= l),
+      (zero <= r) ==> (zero <= res && res <= r),
+    ) ++ (0 to maxPower(bits, signed)).map(k =>
+      (zero <= l && r === const(BigInt(2).pow(k) - 1)) ==>
+        (res === TruncMod(l, pow2(k))(PanicBlame("Not zero")))
+    )
+  }
+
+  private def orFacts(
+      l: Expr[Post],
+      r: Expr[Post],
+      res: Expr[Post],
+      bits: Int,
+      signed: Boolean,
+  ): Seq[Expr[Post]] = {
+    implicit val o: Origin = BaseOrigin
+    val zero = const[Post](0)
+    Seq((zero <= l && zero <= r) ==> (l <= res && r <= res && res <= l + r))
+  }
+
+  private def xorFacts(
+      l: Expr[Post],
+      r: Expr[Post],
+      res: Expr[Post],
+      bits: Int,
+      signed: Boolean,
+  ): Seq[Expr[Post]] = {
+    implicit val o: Origin = BaseOrigin
+    val zero = const[Post](0)
+    Seq((zero <= l && zero <= r) ==> (zero <= res && res <= l + r))
+  }
+
+  private def shlFacts(
+      l: Expr[Post],
+      r: Expr[Post],
+      res: Expr[Post],
+      bits: Int,
+      signed: Boolean,
+  ): Seq[Expr[Post]] = {
+    implicit val o: Origin = BaseOrigin
+    val max =
+      BigInt(2).pow(
+        if (signed)
+          bits - 1
+        else
+          bits
+      ) - 1
+    (0 to maxPower(bits, signed)).map(k =>
+      (const[Post](0) <= l && l <= const(max / BigInt(2).pow(k)) &&
+        r === const(k)) ==> (res === l * pow2(k))
+    )
+  }
+
+  private def shrFacts(
+      l: Expr[Post],
+      r: Expr[Post],
+      res: Expr[Post],
+      bits: Int,
+      signed: Boolean,
+  ): Seq[Expr[Post]] = {
+    implicit val o: Origin = BaseOrigin
+    (0 to maxPower(bits, signed)).map(k =>
+      (const[Post](0) <= l && r === const(k)) ==>
+        (res === TruncDiv(l, pow2(k))(PanicBlame("Not zero")))
+    )
+  }
+
+  private def and(
+      implicit bits: Int,
+      signed: Boolean,
+  ): (Expr[Post], Expr[Post], Origin) => Expr[Post] =
     if (opaque) {
-      val f = binOpFn("bvand")
+      val f = binOpFn("bvand", andFacts)
       (l, r, o) =>
         functionInvocation[Post](TrueSatisfiable, f.ref, args = Seq(l, r))(o)
     } else { (l, r, o) => SmtlibBvAnd[Post](l, r)(o) }
-  private lazy val or: (Expr[Post], Expr[Post], Origin) => Expr[Post] =
+  private def or(
+      implicit bits: Int,
+      signed: Boolean,
+  ): (Expr[Post], Expr[Post], Origin) => Expr[Post] =
     if (opaque) {
-      val f = binOpFn("bvor")
+      val f = binOpFn("bvor", orFacts)
       (l, r, o) =>
         functionInvocation[Post](TrueSatisfiable, f.ref, args = Seq(l, r))(o)
     } else { (l, r, o) => SmtlibBvOr[Post](l, r)(o) }
-  private lazy val xor: (Expr[Post], Expr[Post], Origin) => Expr[Post] =
+  private def xor(
+      implicit bits: Int,
+      signed: Boolean,
+  ): (Expr[Post], Expr[Post], Origin) => Expr[Post] =
     if (opaque) {
-      val f = binOpFn("bvxor")
+      val f = binOpFn("bvxor", xorFacts)
       (l, r, o) =>
         functionInvocation[Post](TrueSatisfiable, f.ref, args = Seq(l, r))(o)
     } else { (l, r, o) => Z3BvXor[Post](l, r)(o) }
-  private lazy val shl: (Expr[Post], Expr[Post], Origin) => Expr[Post] =
+  private def shl(
+      implicit bits: Int,
+      signed: Boolean,
+  ): (Expr[Post], Expr[Post], Origin) => Expr[Post] =
     if (opaque) {
-      val f = binOpFn("bvshl")
+      val f = binOpFn("bvshl", shlFacts)
       (l, r, o) =>
         functionInvocation[Post](TrueSatisfiable, f.ref, args = Seq(l, r))(o)
     } else { (l, r, o) => SmtlibBvShl[Post](l, r)(o) }
-  private lazy val shr: (Expr[Post], Expr[Post], Origin) => Expr[Post] =
+  private def shr(
+      implicit bits: Int,
+      signed: Boolean,
+  ): (Expr[Post], Expr[Post], Origin) => Expr[Post] =
     if (opaque) {
-      val f = binOpFn("bvshr")
+      val f = binOpFn("bvshr", shrFacts)
       (l, r, o) =>
         functionInvocation[Post](TrueSatisfiable, f.ref, args = Seq(l, r))(o)
     } else { (l, r, o) => Z3BvSShr[Post](l, r)(o) }
-  private lazy val ushr: (Expr[Post], Expr[Post], Origin) => Expr[Post] =
+  private def ushr(
+      implicit bits: Int,
+      signed: Boolean,
+  ): (Expr[Post], Expr[Post], Origin) => Expr[Post] =
     if (opaque) {
-      val f = binOpFn("bvushr")
+      val f = binOpFn("bvushr", shrFacts)
       (l, r, o) =>
         functionInvocation[Post](TrueSatisfiable, f.ref, args = Seq(l, r))(o)
     } else { (l, r, o) => SmtlibBvShr[Post](l, r)(o) }
@@ -373,14 +507,12 @@ case class EncodeBitVectors[Pre <: Generation](opaque: Boolean)
   override def dispatch(e: Expr[Pre]): Expr[Post] = {
     implicit val o: Origin = e.o
     e match {
-      case op @ BitAnd(l, r, b, s) => binOp(and(_, _, o), l, r, b, s, op.blame)
-      case op @ BitOr(l, r, b, s) => binOp(or(_, _, o), l, r, b, s, op.blame)
-      case op @ BitXor(l, r, b, s) => binOp(xor(_, _, o), l, r, b, s, op.blame)
-      case op @ BitShl(l, r, b, s) => binOp(shl(_, _, o), l, r, b, s, op.blame)
-      case op @ BitShr(l, r, b) =>
-        binOp(shr(_, _, o), l, r, b, s = true, op.blame)
-      case op @ BitUShr(l, r, b, s) =>
-        binOp(ushr(_, _, o), l, r, b, s, op.blame)
+      case op @ BitAnd(l, r, b, s) => binOp(and(_, _), l, r, b, s, op.blame)
+      case op @ BitOr(l, r, b, s) => binOp(or(_, _), l, r, b, s, op.blame)
+      case op @ BitXor(l, r, b, s) => binOp(xor(_, _), l, r, b, s, op.blame)
+      case op @ BitShl(l, r, b, s) => binOp(shl(_, _), l, r, b, s, op.blame)
+      case op @ BitShr(l, r, b) => binOp(shr(_, _), l, r, b, s = true, op.blame)
+      case op @ BitUShr(l, r, b, s) => binOp(ushr(_, _), l, r, b, s, op.blame)
       case op @ BitNot(arg, b, s) =>
         implicit val bits: Int = b
         implicit val signed: Boolean = s

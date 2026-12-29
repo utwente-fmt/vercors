@@ -5,8 +5,8 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | | Samples |
 |---|---|
 | Verified, the whole program or its main part | 16 |
-| Only the kernel verified | 19 |
-| In scope, not verified yet | 13 |
+| Only the kernel verified | 20 |
+| In scope, not verified yet | 12 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
@@ -32,10 +32,11 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (19)
+## Only the kernel (20)
 
 | Sample | What |
 |---|---|
+| fastWalshTransform | the three kernels: radix-4 stages with a different ownership for every stride, in shared memory exchanged at the barriers; powers of two as arithmetic |
 | SobolQRNG | the kernel: direction vectors in shared memory, Gray codes with `__ffs`, the kernel moves its pointer parameters; `-(g \& 1)` is written as a condition |
 | FDTD3d | the kernel (`FDTD3d_kernel.cu`) |
 | convolutionSeparable | both kernels (`convolutionSeparable_kernels.cu`), with the offset added to the index instead of the pointer: the sample makes a pointer to before the array |
@@ -56,7 +57,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (13)
+## In scope, not verified yet (12)
 
 | Sample | What is missing or hard |
 |---|---|
@@ -72,7 +73,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | newdelete | `new`, `delete` and virtual functions in kernels |
 | dwtHaar1D | no single missing feature known yet |
 | dxtc | constant memory with structs (`float3`) |
-| fastWalshTransform | strides that are powers of two (nonlinear) |
 
 ## Out of scope (122)
 

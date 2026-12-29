@@ -370,11 +370,10 @@ case object Options {
         ).text(
           "Set the target string used for determining type sizes, or 'unset' to make no assumptions about sizes"
         ),
-      opt[Unit]("opaque-bitwise-operators").action((_, c) =>
-        c.copy(opaqueBitwiseOperators = true)
-      ).text(
-        "Replace bitwise operations (&, |, ^, <<, >>, ~) with opaque functions"
-      ),
+      opt[Unit]("opaque-bitwise-operators")
+        .action((_, c) => c.copy(opaqueBitwiseOperators = true)).text(
+          "Replace bitwise operations (&, |, ^, <<, >>, ~) with functions of which only the arithmetic of powers of two is known"
+        ),
       opt[String]("cuda-compute-capability").valueName("<major>.<minor>")
         .action((cc, c) =>
           c.copy(cudaComputeCapability = Some(cc.split('.') match {

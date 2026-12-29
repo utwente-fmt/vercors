@@ -1964,6 +1964,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/BlackScholes_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/binomialOptions_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/transpose_kernels.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/fastWalshTransform_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/SobolQRNG_kernel.cu"
   vercors should verify using silicon flags("--no-dead-code-check", "--no-infer-heap-context-into-frame") example "concepts/cuda-samples/FDTD3d_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/convolutionSeparable_kernels.cu"
@@ -3525,6 +3526,64 @@ __device__ void f() {
 __device__ void f() {
   int r = __ffs(1024);
   //@ assert r == 10;
+}
+"""
+
+  vercors should verify using silicon in "Kernel quantifier that says which thread has an element" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 64;
+  context_everywhere a != NULL && \pointer_length(a) == 128 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 128 * gridDim.x && threadIdx.x == k % 128 / 2 && blockIdx.x == k / 128; Perm({:a[k]:}, write));
+@*/
+__global__ void kernel(/*@unique<1>*/ int *a) {
+  int i = blockIdx.x * 128 + 2 * threadIdx.x;
+  a[i] = 1;
+  a[i + 1] = 2;
+}
+"""
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "Kernel quantifier that says that another thread has the element" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 64;
+  context_everywhere a != NULL && \pointer_length(a) == 128 * gridDim.x;
+  context (\forall* int k; 0 <= k && k < 128 * gridDim.x && threadIdx.x == k % 64 && blockIdx.x == k / 128; Perm({:a[k]:}, write));
+@*/
+__global__ void kernel(/*@unique<1>*/ int *a) {
+  int i = blockIdx.x * 128 + 2 * threadIdx.x;
+  a[i] = 1;
+  a[i + 1] = 2;
+}
+"""
+
+  vercors should verify using silicon flag "--opaque-bitwise-operators" in "Bit operations as arithmetic of powers of two" cuda
+"""
+#include <cuda_runtime.h>
+/*@ requires 0 <= x && x < 1048576 && (s == 4 || s == 16); @*/
+void f(int x, int s) {
+  int a = x & (s - 1);
+  int b = x << 2;
+  int c = x >> 2;
+  //@ assert a == x % s && b == 4 * x && c == x / 4;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon flag "--opaque-bitwise-operators" in "Bit operations as arithmetic of powers of two, wrong value" cuda
+"""
+#include <cuda_runtime.h>
+/*@ requires 0 <= x && x < 1048576 && (s == 4 || s == 16); @*/
+void f(int x, int s) {
+  int a = x & (s - 1);
+  int b = x << 2;
+  int c = x >> 2;
+  //@ assert a == x % s && b == 4 * x && c == x / 2;
 }
 """
 }
