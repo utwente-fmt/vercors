@@ -1964,6 +1964,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/StreamPriorities.cu"
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/StreamPriorities_race.cu"
   vercors should verify using silicon example "concepts/cuda-samples/BlackScholes_kernel.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/BlackScholes.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/binomialOptions.cu"
   vercors should verify using silicon example "concepts/cuda-samples/transpose_kernels.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/transpose_diagonal.cu"

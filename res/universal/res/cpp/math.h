@@ -6,6 +6,7 @@
 double fabs(double x);
 //@ ensures \result >= 0;
 float fabsf(float x);
+//@ ensures x > 0 ==> \result > 0;
 double sqrt(double x);
 //@ ensures \result >= x && \result < x + 1;
 double ceil(double x);

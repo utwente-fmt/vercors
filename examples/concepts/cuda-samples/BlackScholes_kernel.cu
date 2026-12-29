@@ -34,8 +34,8 @@
  *
  * Verified: memory safety and race freedom of the kernel, for blocks of 128
  * threads and any number of blocks, and that it does not divide by a strike
- * price of 0. The host program is not verified: it uses arrays of float as
- * arrays of float2.
+ * price of 0. The whole program, where the kernel has arrays of
+ * float, is in BlackScholes.cu.
  */
 
 #include <cuda_runtime.h>

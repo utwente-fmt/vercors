@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 29 |
-| Only the kernel verified | 15 |
+| Verified, the whole program or its main part | 30 |
+| Only the kernel verified | 14 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (29)
+## Verified (30)
 
 | Sample | What |
 |---|---|
+| BlackScholes | whole program, for the sizes of the sample; the kernel has arrays of `float` instead of `float2` (`BlackScholes_kernel.cu` has the original types) |
 | FDTD3d | main part: the function that runs the steps and swaps the buffers, for one size, with the kernel in its own file (`FDTD3d_kernel.cu`) |
 | transpose | whole program with all eight kernels (`transpose_kernels.cu`, `transpose_diagonal.cu`), without its time measurement; two of them also have the right result |
 | globalToShmemAsyncCopy | main part: the host with one of the eight kernels (`globalToShmem_pipeline.cu`), after repair; another repaired kernel verifies too (`globalToShmem_fixed.cu`). **Five kernels compute wrong products** for matrices that are not constant, which the sample does not notice. VerCors reports both causes: a wrong index (`globalToShmem_index.cu`), and 5 stages in 4 buffers (`globalToShmem_pipeline_original.cu`). It also rejects the obvious repair of the second (`globalToShmem_pipeline_four.cu`), which is a data race |
@@ -45,7 +46,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (15)
+## Only the kernel (14)
 
 | Sample | What |
 |---|---|
@@ -59,7 +60,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | cudaCompressibleMemory | both kernels (`saxpy_kernels.cu`), also that the result is right |
 | alignedTypes | the kernel (`alignedTypes_kernel.cu`), for two of the twelve types |
 | histogram | the two kernels that merge partial histograms (`mergeHistogram_kernels.cu`); the others use shared memory first normally and then atomically, which an atomic invariant cannot express |
-| BlackScholes | the kernel (`BlackScholes_kernel.cu`); the host uses arrays of float as arrays of float2 |
 | vectorAddDrv | the kernel (`vectorAdd_kernel.cu`); the host uses the driver API |
 | vectorAddMMAP | the same kernel; the host uses the driver API |
 | vectorAdd_nvrtc | the same kernel; the host compiles it at run time |
