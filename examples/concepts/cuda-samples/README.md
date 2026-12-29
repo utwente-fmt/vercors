@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 35 |
-| Only the kernel verified | 9 |
+| Verified, the whole program or its main part | 36 |
+| Only the kernel verified | 8 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (35)
+## Verified (36)
 
 | Sample | What |
 |---|---|
+| UnifiedMemoryPerf | the kernel, and the host for the four kinds of memory with explicit copies |
 | interval | main part: the host with the default kernel (`interval_kernel.cu`), without the comparison with the CPU |
 | SobolQRNG | main part: 100000 vectors and 100 dimensions, on a GPU with at most 25 multiprocessors; the direction numbers have only a contract |
 | dwtHaar1D | main part: the decomposition of a signal of 4096 values, in two steps; reading and writing files is left out |
@@ -51,13 +52,12 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (9)
+## Only the kernel (8)
 
 | Sample | What |
 |---|---|
 | dxtc | the kernel in three parts (`dxtc_load.cu`, `dxtc_colorSums.cu`, `dxtc_errors.cu`), with a block of 16 threads instead of a tile, and without one statement that is only safe if all ranks of a sort are different. **colorSums has a data race** (`dxtc_colorSums_race.cu`), so it is repaired |
 | LargeKernelParameter | both kernels (`LargeKernelParameter_kernels.cu`) |
-| UnifiedMemoryPerf | the kernel that multiplies matrices (`UnifiedMemoryPerf_kernel.cu`) |
 | cudaCompressibleMemory | both kernels (`saxpy_kernels.cu`), also that the result is right |
 | histogram | the two kernels that merge partial histograms (`mergeHistogram_kernels.cu`); the others use shared memory first normally and then atomically, which an atomic invariant cannot express |
 | vectorAddDrv | the kernel (`vectorAdd_kernel.cu`); the host uses the driver API |

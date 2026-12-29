@@ -2047,7 +2047,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon flags("--no-dead-code-check", "--no-infer-heap-context-into-frame") example "concepts/cuda-samples/FDTD3d_kernel.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/FDTD3d.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/convolutionSeparable.cu"
-  vercors should verify using silicon example "concepts/cuda-samples/UnifiedMemoryPerf_kernel.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/UnifiedMemoryPerf.cu"
   vercors should verify using silicon example "concepts/cuda-samples/LargeKernelParameter_kernels.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/scalarProd.cu"
   vercors should verify using silicon example "concepts/cuda-samples/scan_kernels.cu"

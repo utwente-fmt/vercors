@@ -10,5 +10,6 @@ int printf(...);
 #define stdout 1
 #define stderr 2
 int fprintf(...);
+int fflush(int stream);
 
 #endif
