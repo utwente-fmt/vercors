@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 24 |
-| Only the kernel verified | 20 |
+| Verified, the whole program or its main part | 25 |
+| Only the kernel verified | 19 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (24)
+## Verified (25)
 
 | Sample | What |
 |---|---|
+| fp16ScalarProduct | whole program, with both kernels in their own files; the operators on `half2` are written as functions, and what these compute is not specified |
 | quasirandomGenerator | whole program with both kernels; functions that compute one number have only a contract |
 | sortingNetworks | whole program with the bitonic sort, with all six kernels in their own files (`sortingNetworks_*.cu`): at every barrier the threads exchange elements in shared memory, in a pattern that depends on the stride; not that the result is sorted |
 | fastWalshTransform | whole program, with the kernels in their own files (`fastWalshTransform_shared.cu`, `fastWalshTransform_global.cu`): radix-4 stages with a different ownership for every stride |
@@ -40,14 +41,13 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (20)
+## Only the kernel (19)
 
 | Sample | What |
 |---|---|
 | dxtc | the kernel in three parts (`dxtc_load.cu`, `dxtc_colorSums.cu`, `dxtc_errors.cu`), with a block of 16 threads instead of a tile, and without one statement that is only safe if all ranks of a sort are different. **colorSums has a data race** (`dxtc_colorSums_race.cu`), so it is repaired |
 | globalToShmemAsyncCopy | two of the eight kernels, after repair; a third is that of matrixMul. **Five kernels compute wrong products** for matrices that are not constant, which the sample does not notice. VerCors reports both causes: a wrong index (`globalToShmem_index.cu`), and 5 stages in 4 buffers (`globalToShmem_pipeline_original.cu`). It also rejects the obvious repair of the second (`globalToShmem_pipeline_four.cu`), which is a data race |
 | interval | the kernel with its default implementation, without C++ classes. The sample does not check whether its stacks are full; here the search stops then |
-| fp16ScalarProduct | both kernels, each in its own file; the operators on `half2` are written as functions, and what these compute is not specified |
 | dwtHaar1D | both kernels, for blocks of 512 threads: in every level half of the threads, on elements twice as far apart |
 | SobolQRNG | the kernel: direction vectors in shared memory, Gray codes with `__ffs`, the kernel moves its pointer parameters; `-(g \& 1)` is written as a condition |
 | FDTD3d | the kernel (`FDTD3d_kernel.cu`) |

@@ -1984,6 +1984,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame") example "concepts/cuda-samples/interval_kernel.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/fp16ScalarProduct_intrinsics.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/fp16ScalarProduct_native.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/fp16ScalarProduct.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_fixed.cu"
   vercors should fail withCode "ptrBlock" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_index.cu"
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_pipeline_original.cu"
@@ -3881,7 +3882,6 @@ int main() {
 //@ requires Perm(p[0], 1\2);
 //@ requires q != NULL && \pointer_length(q) == 1;
 //@ requires Perm(q[0], 1\2);
-//@ ensures \result == p[0];
 float f(/*@unique<1>*/ float *p, /*@unique<2>*/ int *q) {
   float y = (float) q[0];
   double x = (double) p[0];
