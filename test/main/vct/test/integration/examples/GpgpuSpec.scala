@@ -1966,6 +1966,8 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/BlackScholes_kernel.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/binomialOptions.cu"
   vercors should verify using silicon example "concepts/cuda-samples/transpose_kernels.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/transpose_diagonal.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/transpose.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/fastWalshTransform_shared.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/fastWalshTransform_global.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/fastWalshTransform.cu"

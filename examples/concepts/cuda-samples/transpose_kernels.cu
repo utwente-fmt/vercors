@@ -30,7 +30,8 @@
 //:: verdict Pass
 
 /* From NVIDIA/cuda-samples, cpp/6_Performance/transpose/transpose.cu, with VerCors
- * annotations. The kernels, without transposeDiagonal and the host code. The code of
+ * annotations. The kernels, without transposeDiagonal (see transpose_diagonal.cu) and the host (see
+ * transpose.cu). The code of
  * the kernels is unchanged.
  *
  * Verified, for the default size of 1024 x 1024: memory safety and race freedom of
