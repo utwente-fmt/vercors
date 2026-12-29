@@ -70,7 +70,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleAWBarrier | `cuda::barrier`, but also warp primitives, tiles and a barrier for the whole grid |
 | eigenvalues | large; no single missing feature known yet |
 | threadFenceReduction | templates with a bool argument, and fences |
-| globalToShmemAsyncCopy | `cuda::pipeline` and asynchronous copies to shared memory |
+| globalToShmemAsyncCopy | `cuda::pipeline` and asynchronous copies to shared memory. Of the kernels without these, one has a wrong index, which VerCors reports (`globalToShmem_index.cu`); with the right index it verifies (`globalToShmem_fixed.cu`). Five of the eight kernels compute wrong products for matrices that are not constant |
 | newdelete | `new`, `delete` and virtual functions in kernels |
 | dxtc | tiles (groups of 16 threads in a block), and large. One function is verified: it has a data race (`dxtc_colorSums_race.cu`), and a repaired version verifies (`dxtc_colorSums.cu`) |
 
