@@ -9,6 +9,7 @@ import vct.col.rewrite.{Generation, Rewriter, RewriterBuilder}
 import vct.col.util.AstBuildHelpers._
 import vct.col.util.SuccessionMap
 import vct.result.VerificationError.UserError
+import vct.rewrite.util.InlineArrays
 
 case object EncodeByValueClassUsage extends RewriterBuilder {
   override def key: String = "encodeByValueClassUsage"
@@ -24,7 +25,8 @@ case object EncodeByValueClassUsage extends RewriterBuilder {
   ) extends Blame[ClassDerefError] {
     override def blame(error: ClassDerefError): Unit = {
       if (blame.isInstanceOf[PanicBlame]) {
-        assign.o.blame(
+        // There is no blame to report this to, but it must not be ignored
+        throw NoPermissionToCopy(
           CopyClassFailed(assign, clazz, Referrable.originNameOrEmpty(field))
         )
       } else {
@@ -48,12 +50,37 @@ case object EncodeByValueClassUsage extends RewriterBuilder {
     }
   }
 
+  private case class NoPermissionToCopy(failure: VerificationFailure)
+      extends UserError {
+    override def code: String = "copyClassFailed"
+    override def text: String = failure.toString
+  }
+
   case class UnsupportedStructPerm(o: Origin) extends UserError {
     override def code: String = "unsupportedStructPerm"
     override def text: String =
       o.messageInContext(
         "Shorthand for Permissions for structs not possible, since the struct has a cyclic reference"
       )
+  }
+
+  case class UnsupportedArrayCopy(f: InstanceField[_], o: Origin)
+      extends UserError {
+    override def code: String = "unsupportedArrayCopy"
+    override def text: String =
+      o.messageInContext(
+        s"This copies a struct with an array inside (${Referrable.originNameOrEmpty(f)}), which is only supported for CUDA, " +
+          "for an array of numbers with one dimension and a constant size"
+      )
+  }
+
+  /** There is no permission for the elements of an array inside a struct */
+  private case class ArrayCopyFailed(
+      blame: Blame[ClassDerefError],
+      field: Deref[_],
+  ) extends Blame[VerificationFailure] {
+    override def blame(error: VerificationFailure): Unit =
+      blame.blame(InsufficientPermission(field))
   }
 
   private sealed class CopyContext
@@ -88,7 +115,8 @@ case class EncodeByValueClassUsage[Pre <: Generation]() extends Rewriter[Pre] {
         contractBlame = TrueSatisfiable,
         returnType = dispatch(t),
         ensures = UnitAccountedPredicate(
-          unwrapClassPerm(result, Perm(_, WritePerm()), t)
+          unwrapClassPerm(result, Perm(_, WritePerm()), t) &*
+            inlineArrays(result, t)
         ),
         decreases = Some(DecreasesClauseNoRecursion[Post]()),
       )
@@ -146,6 +174,21 @@ case class EncodeByValueClassUsage[Pre <: Generation]() extends Rewriter[Pre] {
             Deref[Post](target, succ(f))(DerefAssignTarget),
             blame,
           )
+        case _ if InlineArrays.unsupportedCopy(f) =>
+          throw UnsupportedArrayCopy(f, o)
+        case _ if InlineArrays.size(f).isDefined =>
+          // The copy keeps its own array, which gets the values
+          val size = InlineArrays.size(f).get
+          val source = Deref[Post](ov.get, succ(f))(blame(f))
+          val copy = Deref[Post](target, succ(f))(DerefAssignTarget)
+          val noPermission = ArrayCopyFailed(blame(f), source)
+          Block[Post](Seq(
+            Assert(InlineArrays.readable(source, size))(noPermission),
+            Exhale(InlineArrays.elements(copy, size, WritePerm()))(
+              noPermission
+            ),
+            Inhale(InlineArrays.copied(copy, source, size)),
+          ))
         case _ =>
           Assign[Post](
             Deref[Post](target, succ(f))(DerefAssignTarget),
@@ -155,6 +198,21 @@ case class EncodeByValueClassUsage[Pre <: Generation]() extends Rewriter[Pre] {
     }
     Scope(Seq(ov), Block(assignLocal(ov.get, obj) +: children))
   }
+
+  /** The arrays inside a new struct */
+  private def inlineArrays(obj: Expr[Post], t: TByValueClass[Pre])(
+      implicit o: Origin
+  ): Expr[Post] =
+    foldStar(t.cls.decl.decls.collect { case f: InstanceField[Pre] =>
+      val field =
+        Deref[Post](obj, succ(f))(PanicBlame("Field permission is framed"))
+      f.t match {
+        case inner: TByValueClass[Pre] => inlineArrays(field, inner)
+        case _ =>
+          InlineArrays.size(f).map(InlineArrays.created(field, _))
+            .getOrElse(tt[Post])
+      }
+    })
 
   // Duplicated in LowerHeapVariables, keep in sync
   private def unwrapClassPerm(

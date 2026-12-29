@@ -2048,7 +2048,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/FDTD3d.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/convolutionSeparable.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/UnifiedMemoryPerf.cu"
-  vercors should verify using silicon example "concepts/cuda-samples/LargeKernelParameter_kernels.cu"
+  vercors should verify using silicon example "concepts/cuda-samples/LargeKernelParameter.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/scalarProd.cu"
   vercors should verify using silicon example "concepts/cuda-samples/scan_kernels.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check", "--opaque-bitwise-operators") example "concepts/cuda-samples/scan.cu"
@@ -3940,6 +3940,30 @@ float f(/*@unique<1>*/ float *p, /*@unique<2>*/ int *q) {
   float y = (float) q[0];
   double x = (double) p[0];
   return (float) x;
+}
+"""
+
+  vercors should verify using silicon in "Copy of a struct has its own array" cuda
+    """struct S { int a[4]; };
+void f() {
+    struct S s;
+    struct S t;
+    s.a[0] = 0;
+    t = s;
+    t.a[0] = 1;
+    //@ assert s.a[0] == 0 && t.a[1] == s.a[1];
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "Copy of a struct does not share its array" cuda
+    """struct S { int a[4]; };
+void f() {
+    struct S s;
+    struct S t;
+    s.a[0] = 0;
+    t = s;
+    t.a[0] = 1;
+    //@ assert s.a[0] == 1;
 }
 """
 }

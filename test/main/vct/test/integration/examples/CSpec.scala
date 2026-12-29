@@ -376,6 +376,22 @@ int main(){
 }
 """
 
+  vercors should error withCode "copyClassFailed" in "Insufficient permission to copy a parameter of a struct type" c
+    """struct S { int a; };
+void f(struct S s) {
+    struct S t;
+    t = s;
+}
+"""
+
+  vercors should error withCode "unsupportedArrayCopy" in "Copy of a struct with an array inside" c
+    """struct S { int a[4]; };
+void f(struct S s) {
+    struct S t;
+    t = s;
+}
+"""
+
   vercors should fail withCode "copyClassFailed" using silicon in "Insufficient permission for field x to copy struct" c
 """
 struct d {

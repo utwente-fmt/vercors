@@ -6974,6 +6974,22 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
   }
 
+  private def inlineArray(
+      t: Type[Pre]
+  )(implicit o: Origin): Option[InlineArray[Post]] =
+    CPP.unwrappedType(t) match {
+      case CPPTArray(size, element) =>
+        val simple =
+          CPP.unwrappedType(withoutUnique(element)) match {
+            case _: IntType[Pre] | _: FloatType[Pre] | TBool() => true
+            case _ => false
+          }
+        Some(InlineArray[Post](
+          size.flatMap(isConstantInt).filter(n => simple && n > 0)
+        ))
+      case _ => None
+    }
+
   /** A struct or class becomes a class with value semantics, as a C struct
     * does. Member access is not relevant for verification.
     */
@@ -6991,9 +7007,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           field.drop()
           val name = CPP.nameFromDeclarator(field.declarator)
           cppClassFieldSuccessor(field) = rw.classDeclarations.declare(
-            new InstanceField[Post](rw.dispatch(t), ownHeap(name, t).toSeq)(
-              field.o.where(name = name)
-            )
+            new InstanceField[Post](
+              rw.dispatch(t),
+              ownHeap(name, t).toSeq ++ inlineArray(t),
+            )(field.o.where(name = name))
           )
         }
       }._1

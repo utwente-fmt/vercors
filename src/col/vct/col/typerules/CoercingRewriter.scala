@@ -5734,6 +5734,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
     node match {
       case value: Final[_] => value
       case value: Unique[_] => value
+      case value: InlineArray[_] => value
     }
   }
 

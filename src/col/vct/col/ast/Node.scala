@@ -1051,6 +1051,13 @@ final case class Final[G]()(implicit val o: Origin)
 final case class Unique[G](unique: BigInt)(implicit val o: Origin)
     extends FieldFlag[G] with UniqueImpl[G]
 
+/** The field is an array inside the struct, as `int a[4]`, represented by a
+  * pointer. So a copy of the struct has its own array. There is no size when it
+  * is not supported to copy the array.
+  */
+final case class InlineArray[G](size: Option[BigInt])(implicit val o: Origin)
+    extends FieldFlag[G] with InlineArrayImpl[G]
+
 @family
 sealed trait Coercion[G] extends NodeFamily[G] with CoercionImpl[G]
 final case class CoerceIdentity[G](source: Type[G])(implicit val o: Origin)

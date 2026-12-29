@@ -1124,10 +1124,15 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
               new InstanceField(
                 t = t,
                 flags =
-                  if (unique.isDefined)
-                    Seq(Unique[Post](unique.get)(CStructFieldOrigin(x)))
-                  else
-                    Nil,
+                  unique.map(Unique[Post](_)(CStructFieldOrigin(x))).toSeq ++
+                    // Copying the array is not supported yet
+                    Option.when(specs.exists {
+                      case CSpecificationType(
+                            _: CTArray[Pre] | TUnique(_: CTArray[Pre], _)
+                          ) =>
+                        true
+                      case _ => false
+                    })(InlineArray[Post](None)(CStructFieldOrigin(x))),
               )(CStructFieldOrigin(x))
             rw.classDeclarations
               .declare(cStructFieldsSuccessor((decl, fieldDecl)))

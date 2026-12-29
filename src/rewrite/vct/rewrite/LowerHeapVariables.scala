@@ -44,6 +44,7 @@ import vct.col.origin.{
   TrueSatisfiable,
 }
 import vct.col.util.AstBuildHelpers._
+import vct.rewrite.util.InlineArrays
 import vct.col.ref.Ref
 import vct.col.util.{CurrentRewriteProgramContext, SuccessionMap}
 import vct.result.VerificationError
@@ -87,7 +88,8 @@ case class LowerHeapVariables[Pre <: Generation]() extends Rewriter[Pre] {
         contractBlame = TrueSatisfiable,
         returnType = dispatch(t),
         ensures = UnitAccountedPredicate(
-          unwrapClassPerm(result, Perm(_, WritePerm()), t)
+          unwrapClassPerm(result, Perm(_, WritePerm()), t) &*
+            inlineArrays(result, t)
         ),
         decreases = Some(DecreasesClauseNoRecursion[Post]()),
       )
@@ -105,15 +107,32 @@ case class LowerHeapVariables[Pre <: Generation]() extends Rewriter[Pre] {
         blame = AbstractApplicable,
         contractBlame = TrueSatisfiable,
         returnType = TNonNullPointer(dispatch(t), unique),
-        ensures = UnitAccountedPredicate(unwrapClassPerm(
-          DerefPointer(result)(NonNullPointerNull),
-          Perm(_, WritePerm()),
-          t,
-        )),
+        ensures = UnitAccountedPredicate(
+          unwrapClassPerm(
+            DerefPointer(result)(NonNullPointerNull),
+            Perm(_, WritePerm()),
+            t,
+          ) &* inlineArrays(DerefPointer(result)(NonNullPointerNull), t)
+        ),
         decreases = Some(DecreasesClauseNoRecursion[Post]()),
       )
     ))
   }
+
+  /** The arrays inside a new struct */
+  private def inlineArrays(obj: Expr[Post], t: TByValueClass[Pre])(
+      implicit o: Origin
+  ): Expr[Post] =
+    foldStar(t.cls.decl.decls.collect { case f: InstanceField[Pre] =>
+      val field =
+        Deref[Post](obj, succ(f))(PanicBlame("Field permission is framed"))
+      f.t match {
+        case inner: TByValueClass[Pre] => inlineArrays(field, inner)
+        case _ =>
+          InlineArrays.size(f).map(InlineArrays.created(field, _))
+            .getOrElse(tt[Post])
+      }
+    })
 
   private def unwrapClassPerm(
       obj: Expr[Post],
