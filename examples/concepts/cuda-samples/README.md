@@ -5,8 +5,8 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | | Samples |
 |---|---|
 | Verified, the whole program or its main part | 17 |
-| Only the kernel verified | 24 |
-| In scope, not verified yet | 7 |
+| Only the kernel verified | 25 |
+| In scope, not verified yet | 6 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
@@ -33,10 +33,11 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (24)
+## Only the kernel (25)
 
 | Sample | What |
 |---|---|
+| interval | the kernel with its default implementation, without C++ classes. The sample does not check whether its stacks are full; here the search stops then |
 | fp16ScalarProduct | both kernels, each in its own file; the operators on `half2` are written as functions, and what these compute is not specified |
 | simpleAttributes | the kernel: VerCors reports its data race, which is on purpose (`simpleAttributes_race.cu`); with atomic operations it verifies (`simpleAttributes_atomic.cu`) |
 | dwtHaar1D | both kernels, for blocks of 512 threads: in every level half of the threads, on elements twice as far apart |
@@ -62,13 +63,12 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (7)
+## In scope, not verified yet (6)
 
 | Sample | What is missing or hard |
 |---|---|
 | simpleAWBarrier | `cuda::barrier`, but also warp primitives, tiles and a barrier for the whole grid |
 | eigenvalues | large; no single missing feature known yet |
-| interval | C++ operators and templates in device code |
 | threadFenceReduction | templates with a bool argument, and fences |
 | globalToShmemAsyncCopy | `cuda::pipeline` and asynchronous copies to shared memory |
 | newdelete | `new`, `delete` and virtual functions in kernels |

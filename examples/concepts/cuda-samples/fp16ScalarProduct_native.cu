@@ -36,8 +36,7 @@
  *
  * Verified: memory safety and race freedom, for vectors of any size.
  *
- * Use --no-infer-heap-context-into-frame and --no-dead-code-check. It takes 6 to 7 minutes, which is
- * too long for a regression test, so there is none.
+ * Use --no-infer-heap-context-into-frame and --no-dead-code-check.
  */
 
 #include "cuda_fp16.h"

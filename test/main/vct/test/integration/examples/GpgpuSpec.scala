@@ -1975,7 +1975,10 @@ __device__ void inc(int* p) {
   vercors should fail withCode "ptrPerm" using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/simpleAttributes_race.cu"
   vercors should verify using silicon example "concepts/cuda-samples/dxtc_colorSums.cu"
   vercors should fail withCode "perm" using silicon example "concepts/cuda-samples/dxtc_colorSums_race.cu"
-  // Not sortingNetworks_oddEvenMergeSortShared.cu and fp16ScalarProduct_*.cu: they take 6 to 8 minutes, and a test can take 5
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame") example "concepts/cuda-samples/interval_kernel.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/fp16ScalarProduct_intrinsics.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/fp16ScalarProduct_native.cu"
+  // Not sortingNetworks_oddEvenMergeSortShared.cu: it takes 8 minutes, and a test can take 5
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/dwtHaar1D_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/SobolQRNG_kernel.cu"
   vercors should verify using silicon flags("--no-dead-code-check", "--no-infer-heap-context-into-frame") example "concepts/cuda-samples/FDTD3d_kernel.cu"
@@ -3764,6 +3767,48 @@ int main() {
   cudaStreamCreate(&s);
   cudaLaunchHostFunc(s, f, NULL);
   return 0;
+}
+"""
+
+  vercors should verify using silicon in "Assignment of a struct evaluates its target once" cuda
+"""
+#include <cuda_runtime.h>
+struct pair_t { int a; int b; };
+//@ context Perm(p.a, write) ** Perm(p.b, write);
+//@ ensures Perm(\result.a, write) ** Perm(\result.b, write);
+//@ ensures \result.a == \old(p.b) && \result.b == \old(p.a);
+pair_t flip(pair_t p);
+/*@
+  requires x != NULL && \pointer_length(x) == 4;
+  requires (\forall* int k; 0 <= k && k < 4; Perm(x[k].a, write) ** Perm(x[k].b, write));
+  requires x[3].a == 1 && x[3].b == 2;
+@*/
+void f(pair_t *x) {
+  int i = 0;
+  x[i++] = x[3];
+  x[i++] = flip(x[0]);
+  //@ assert i == 2 && x[0].a == 1 && x[1].a == 2 && x[1].b == 1;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "Assignment of a struct evaluates its target once, wrong value" cuda
+"""
+#include <cuda_runtime.h>
+struct pair_t { int a; int b; };
+//@ context Perm(p.a, write) ** Perm(p.b, write);
+//@ ensures Perm(\result.a, write) ** Perm(\result.b, write);
+//@ ensures \result.a == \old(p.b) && \result.b == \old(p.a);
+pair_t flip(pair_t p);
+/*@
+  requires x != NULL && \pointer_length(x) == 4;
+  requires (\forall* int k; 0 <= k && k < 4; Perm(x[k].a, write) ** Perm(x[k].b, write));
+  requires x[3].a == 1 && x[3].b == 2;
+@*/
+void f(pair_t *x) {
+  int i = 0;
+  x[i++] = x[3];
+  x[i++] = flip(x[0]);
+  //@ assert i == 4;
 }
 """
 }

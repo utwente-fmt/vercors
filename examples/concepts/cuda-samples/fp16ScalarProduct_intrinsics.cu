@@ -28,14 +28,14 @@
 //:: cases CudaSamplesFp16ScalarProductIntrinsics
 //:: tool silicon
 //:: verdict Pass
+// vercors-only: __hfma2 needs nvcc -arch=sm_53 or later
 
 /* From NVIDIA/cuda-samples, cpp/0_Introduction/fp16ScalarProduct/fp16ScalarProduct.cu, with VerCors
  * annotations. The kernel with intrinsics, without the host code. Changes: none, except for annotations.
  *
  * Verified: memory safety and race freedom, for vectors of any size.
  *
- * Use --no-infer-heap-context-into-frame and --no-dead-code-check. It takes 6 to 7 minutes, which is
- * too long for a regression test, so there is none.
+ * Use --no-infer-heap-context-into-frame and --no-dead-code-check.
  */
 
 #include "cuda_fp16.h"

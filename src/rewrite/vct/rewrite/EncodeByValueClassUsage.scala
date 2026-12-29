@@ -109,6 +109,14 @@ case class EncodeByValueClassUsage[Pre <: Generation]() extends Rewriter[Pre] {
     }
   }
 
+  private def hasEffects(e: Expr[Post]): Boolean =
+    e.exists {
+      case _: AssignExpression[Post] | _: With[Post] | _: Then[Post] |
+          _: ScopedExpr[Post] =>
+        true
+      case _: ProcedureInvocation[Post] | _: MethodInvocation[Post] => true
+    }
+
   private def copyClassValue2(
       obj: Expr[Post],
       t: TByValueClass[Pre],
@@ -116,6 +124,18 @@ case class EncodeByValueClassUsage[Pre <: Generation]() extends Rewriter[Pre] {
       blame: InstanceField[Pre] => Blame[ClassDerefError],
   ): Statement[Post] = {
     implicit val o: Origin = obj.o
+    // The target occurs once for every member below, so evaluate it only once
+    // if that matters, as in a[i++] = s
+    if (hasEffects(target)) {
+      val tv = new Variable[Post](dispatch(t))(o.where(name = "target"))
+      return Scope(
+        Seq(tv),
+        Block(Seq(
+          assignLocal(tv.get, target),
+          copyClassValue2(obj, t, tv.get, blame),
+        )),
+      )
+    }
     val ov = new Variable[Post](dispatch(t))(o.where(name = "original"))
     val children = t.cls.decl.decls.collect { case f: InstanceField[Pre] =>
       f.t match {
@@ -216,6 +236,23 @@ case class EncodeByValueClassUsage[Pre <: Generation]() extends Rewriter[Pre] {
       case assign: PreAssignExpression[Pre] =>
         val target = dispatch(assign.target)
         assign.t match {
+          case t: TByValueClass[Pre] if hasEffects(target) =>
+            val tv = new Variable[Post](dispatch(t))(o.where(name = "target"))
+            ScopedExpr(
+              Seq(tv),
+              With(
+                Block(Seq(
+                  assignLocal(tv.get, target),
+                  doCopy(
+                    assign.value,
+                    tv.get,
+                    t,
+                    InAssignmentExpression(assign),
+                  ),
+                )),
+                tv.get,
+              ),
+            )
           case t: TByValueClass[Pre] =>
             With(
               doCopy(assign.value, target, t, InAssignmentExpression(assign)),
@@ -224,30 +261,17 @@ case class EncodeByValueClassUsage[Pre <: Generation]() extends Rewriter[Pre] {
           case _ => assign.rewrite(target = target)
         }
       case invocation: Invocation[Pre] =>
-        invocation.rewrite(args = invocation.args.map { a =>
-          a.t match {
-            case t: TByValueClass[Pre] =>
-              val v = new Variable(dispatch(t))(a.o.where(name = "copy"))
-              ScopedExpr(
-                Seq(v),
-                With(
-                  Assign(
-                    v.get(a.o),
-                    procedureInvocation[Post](
-                      TrueSatisfiable,
-                      classCreationMethodsSucc
-                        .getOrElseUpdate(t, makeClassCreationMethod(t)).ref,
-                    )(a.o),
-                  )(AssignLocalOk)(a.o),
-                  With(
-                    doCopy(a, v.get(a.o), t, InCall(invocation)),
-                    v.get(a.o),
-                  )(a.o),
-                )(a.o),
-              )(a.o)
-            case _ => dispatch(a)
-          }
-        })
+        val (copies, newInvocation) = copyArgs(invocation)
+        if (copies.isEmpty)
+          newInvocation
+        else
+          ScopedExpr(
+            copies.map(_._1),
+            copies.flatMap(_._2) match {
+              case Nil => newInvocation
+              case giveUp => Then(newInvocation, Block(giveUp))
+            },
+          )
       case Local(Ref(v))
           if inContract.isEmpty && heapLocalArgSucc.contains(v) =>
         heapLocalArgSucc(v).get(PanicBlame(
@@ -296,6 +320,98 @@ case class EncodeByValueClassUsage[Pre <: Generation]() extends Rewriter[Pre] {
     }
   }
 
+  /** The arguments of a call that are structs are copied. The copies do not
+    * exist any more after the call, so the permission to them that the contract
+    * gives back is given up. That is not needed, but the backend has to
+    * consider all permissions that there are, whenever it uses one. Returns the
+    * variables for the copies, with the statements that give up the
+    * permissions.
+    */
+  private def copyArgs(
+      invocation: Invocation[Pre]
+  ): (Seq[(Variable[Post], Seq[Statement[Post]])], Expr[Post]) = {
+    val copies: Seq[Option[(Variable[Post], Expr[Post])]] = invocation.args
+      .map { a =>
+        implicit val o: Origin = a.o
+        a.t match {
+          case t: TByValueClass[Pre] =>
+            val v = new Variable(dispatch(t))(o.where(name = "copy"))
+            Some((
+              v,
+              With(
+                Assign(
+                  v.get,
+                  procedureInvocation[Post](
+                    TrueSatisfiable,
+                    classCreationMethodsSucc
+                      .getOrElseUpdate(t, makeClassCreationMethod(t)).ref,
+                  ),
+                )(AssignLocalOk),
+                With(doCopy(a, v.get, t, InCall(invocation)), v.get),
+              ),
+            ))
+          case _ => None
+        }
+      }
+    val params: Seq[Option[Variable[Pre]]] =
+      invocation match {
+        case inv: ProcedureInvocation[Pre] => inv.ref.decl.args.map(Some(_))
+        case _ => invocation.args.map(_ => None)
+      }
+    val giveUps = invocation.args.zip(copies).zip(params).collect {
+      case ((a, Some((v, _))), param) =>
+        implicit val o: Origin = a.o
+        val statements = param.toSeq.flatMap(p =>
+          giveUp(
+            invocation,
+            { case Local(Ref(`p`)) => true; case _ => false },
+            a.t.asInstanceOf[TByValueClass[Pre]],
+            v.get,
+            onlyEnsures = false,
+          )
+        )
+        (v, statements)
+    }
+    val newInvocation = invocation
+      .rewrite(args = invocation.args.zip(copies).map {
+        case (_, Some((_, copy))) => copy
+        case (a, None) => dispatch(a)
+      })
+    (giveUps, newInvocation)
+  }
+
+  /** Gives up the write permissions that a call certainly gives back to the
+    * members of a struct that does not exist any more.
+    */
+  private def giveUp(
+      invocation: Invocation[Pre],
+      isStruct: Expr[Pre] => Boolean,
+      t: TByValueClass[Pre],
+      struct: Expr[Post],
+      onlyEnsures: Boolean,
+  )(implicit o: Origin): Seq[Statement[Post]] =
+    invocation match {
+      case inv: ProcedureInvocation[Pre] =>
+        val proc = inv.ref.decl
+        val ensured =
+          unfoldPredicate(proc.contract.ensures).flatMap(unfoldStar) ++
+            (if (onlyEnsures)
+               Nil
+             else
+               unfoldStar(proc.contract.contextEverywhere))
+        ensured.collect {
+          case Perm(FieldLocation(obj, Ref(f)), WritePerm())
+              if isStruct(obj) && t.cls.decl.decls.contains(f) =>
+            f
+        }.distinct
+          .map(f =>
+            Exhale(
+              Perm(FieldLocation[Post](struct, succ(f)), WritePerm[Post]())
+            )(PanicBlame("The postcondition of the call gives this permission"))
+          )
+      case _ => Nil
+    }
+
   private def doCopy(
       e: Expr[Pre],
       target: Expr[Post],
@@ -310,36 +426,30 @@ case class EncodeByValueClassUsage[Pre <: Generation]() extends Rewriter[Pre] {
           doCopy(assign.value, target, t, context),
         ))(assign.o)
       case invocation: Invocation[Pre] =>
-        val newInvocation = invocation.rewrite(args = invocation.args.map { a =>
-          a.t match {
-            case t: TByValueClass[Pre] =>
-              val v = new Variable(dispatch(t))(a.o.where(name = "copy"))
-              ScopedExpr(
-                Seq(v),
-                With(
-                  Assign(
-                    v.get(a.o),
-                    procedureInvocation[Post](
-                      TrueSatisfiable,
-                      classCreationMethodsSucc
-                        .getOrElseUpdate(t, makeClassCreationMethod(t)).ref,
-                    )(a.o),
-                  )(AssignLocalOk)(a.o),
-                  With(
-                    doCopy(a, v.get(a.o), t, InCall(invocation)),
-                    v.get(a.o),
-                  )(a.o),
-                )(a.o),
-              )(a.o)
-            case _ => dispatch(a)
-          }
-        })
-        rewriteInCopyContext2(
-          newInvocation,
-          InvocationBlameAdapter(invocation.blame),
+        implicit val o: Origin = e.o
+        val (copies, newInvocation) = copyArgs(invocation)
+        val result = new Variable(dispatch(t))(o.where(name = "result"))
+        val resultGiveUp = giveUp(
+          invocation,
+          { case Result(_) => true; case _ => false },
           t,
-          target,
-          context,
+          result.get,
+          onlyEnsures = true,
+        )
+        Scope(
+          copies.map(_._1) :+ result,
+          Block(
+            Seq(
+              Assign(result.get, newInvocation)(AssignLocalOk),
+              rewriteInCopyContext2(
+                result.get,
+                InvocationBlameAdapter(invocation.blame),
+                t,
+                target,
+                context,
+              ),
+            ) ++ copies.flatMap(_._2) ++ resultGiveUp
+          ),
         )
       case dp @ DerefPointer(_) =>
         rewriteInCopyContext2(dispatch(dp), dp.blame, t, target, context)
