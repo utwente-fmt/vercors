@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 16 |
+| Verified, the whole program or its main part | 17 |
 | Only the kernel verified | 24 |
-| In scope, not verified yet | 8 |
+| In scope, not verified yet | 7 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (16)
+## Verified (17)
 
 | Sample | What |
 |---|---|
+| simpleCallback | whole program, also that the result is right: a stream copies, runs a kernel, copies back, and calls a function on the host; without the struct and the worker thread |
 | simpleMultiCopy | the main loop for one stream, with its optional input and output. VerCors rejects the order of the sample (`simpleMultiCopy_race.cu`): the host uses buffers before it waits for the GPU. A repaired version verifies |
 | sharedCtx | the function that runs a kernel on a non-blocking stream, without freeing memory on its error path: there, a copy may still use it |
 | asyncAPI | whole program |
@@ -61,12 +62,11 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (8)
+## In scope, not verified yet (7)
 
 | Sample | What is missing or hard |
 |---|---|
 | simpleAWBarrier | `cuda::barrier`, a barrier that threads arrive at and wait for separately |
-| simpleCallback | host functions in a stream (`cudaLaunchHostFunc`) and host threads |
 | eigenvalues | large; no single missing feature known yet |
 | interval | C++ operators and templates in device code |
 | threadFenceReduction | templates with a bool argument, and fences |

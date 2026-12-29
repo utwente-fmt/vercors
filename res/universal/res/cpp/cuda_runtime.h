@@ -458,6 +458,13 @@ cudaError_t cudaStreamDestroy(cudaStream_t stream);
 
 // As cudaMemcpy and cudaMemset, on a stream. When they return cudaSuccess, the
 // work may still fail later; then cudaStreamSynchronize returns the error.
+// cudaLaunchHostFunc(stream, f, arg): the host calls f(arg) as work of the
+// stream, so after the work that the stream got before, and before later work.
+// The contract of f says what it does, as that of a kernel. It must terminate,
+// and cannot use CUDA. Its parameter can have the type of the argument, instead
+// of void*: write (cudaHostFn_t) f.
+#define CUDART_CB
+typedef void* cudaHostFn_t;
 cudaError_t cudaMemcpyAsync(void* dst, void* src, size_t count, int kind, cudaStream_t stream = 0);
 cudaError_t cudaMemsetAsync(void* devPtr, int value, size_t count, cudaStream_t stream = 0);
 

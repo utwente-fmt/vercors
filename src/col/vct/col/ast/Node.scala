@@ -3720,7 +3720,9 @@ final case class CPPCast[G](expr: Expr[G], castType: Type[G])(
 ) extends CPPExpr[G] with CPPCastImpl[G]
 
 /** A CUDA kernel launch `kernel<<<blocks, threads[, sharedMemBytes[,
-  * stream]]>>>(args)`.
+  * stream]]>>>(args)`. If hostFunction, it is `cudaLaunchHostFunc(stream,
+  * kernel, args)`: the kernel is a function that the host executes, as work of
+  * the stream.
   */
 final case class CPPCudaKernelLaunch[G](
     kernel: Expr[G],
@@ -3731,6 +3733,7 @@ final case class CPPCudaKernelLaunch[G](
     args: Seq[Expr[G]],
     givenArgs: Seq[(Ref[G, Variable[G]], Expr[G])],
     yields: Seq[(Expr[G], Ref[G, Variable[G]])],
+    hostFunction: Boolean = false,
 )(val blame: Blame[FrontendInvocationError])(implicit val o: Origin)
     extends CPPExpr[G] with CPPCudaKernelLaunchImpl[G]
 

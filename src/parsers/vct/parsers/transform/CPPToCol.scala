@@ -1257,6 +1257,33 @@ case class CPPToCol[G](
           Nil,
           Nil,
         )(blame(expr))
+      // A function that the host executes as work of the stream
+      case PostfixExpression3(target, _, Some(args), _, given, yields)
+          if target.getText == "cudaLaunchHostFunc" =>
+        def withoutCasts(e: Expr[G]): Expr[G] =
+          e match {
+            case CPPCast(inner, _) => withoutCasts(inner)
+            case AddrOf(f: CPPLocal[G]) => f
+            case other => other
+          }
+        convert(args) match {
+          case Seq(stream, function, data) =>
+            CPPCudaKernelLaunch(
+              withoutCasts(function),
+              c_const(1),
+              c_const(1),
+              None,
+              Some(stream),
+              Seq(data match {
+                case CPPCast(inner, _) => inner
+                case other => other
+              }),
+              convertEmbedGiven(given),
+              convertEmbedYields(yields),
+              hostFunction = true,
+            )(blame(expr))
+          case _ => ??(expr)
+        }
       case PostfixExpression3(target, _, args, _, given, yields) =>
         val references = referenceParams.getOrElse(target.getText, Set[Int]())
         CPPInvocation(

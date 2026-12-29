@@ -326,6 +326,23 @@ case object LangCPPToCol {
       launch.o.messageInContext("Only a `__global__` function can be launched.")
   }
 
+  case class CudaNotAHostFunction(launch: CPPCudaKernelLaunch[_])
+      extends UserError {
+    override def code: String = "cudaNotAHostFunction"
+    override def text: String =
+      launch.o.messageInContext(
+        "The second argument of cudaLaunchHostFunc must be the name of a function with a body that runs on the host."
+      )
+  }
+
+  case class CudaInHostFunction(call: Node[_]) extends UserError {
+    override def code: String = "cudaInHostFunction"
+    override def text: String =
+      call.o.messageInContext(
+        "A function that is given to a stream with cudaLaunchHostFunc cannot use CUDA."
+      )
+  }
+
   case class CudaMultipleDynamicSharedMemory(launch: CPPCudaKernelLaunch[_])
       extends UserError {
     override def code: String = "multipleDynamicSharedMemory"
@@ -1392,7 +1409,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         case _ => false
       }
     cppUnit.foreach {
-      case CPPCudaKernelLaunch(local: CPPLocal[Pre], _, _, _, _, _, _, _) =>
+      case CPPCudaKernelLaunch(local: CPPLocal[Pre], _, _, _, _, _, _, _, _) =>
         local.ref match {
           case Some(RefCPPFunctionDefinition(func)) => addCudaLaunched(func)
           case Some(RefCPPGlobalDeclaration(decls, idx)) =>
@@ -6694,7 +6711,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           throw CudaDeviceMemoryOnHost(n.asInstanceOf[Expr[Pre]])
         case launch: CPPCudaKernelLaunch[Pre] =>
           launch.args.foreach { a =>
-            if (isPointer(a) && host(a))
+            if (launch.hostFunction && isPointer(a) && device(a))
+              throw CudaDeviceMemoryOnHost(a)
+            if (!launch.hostFunction && isPointer(a) && host(a))
               throw CudaHostMemoryToKernel(a)
             walk(a)
           }
@@ -7357,8 +7376,66 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     )(barrier.blame)(barrier.o)
   }
 
+  /** `cudaLaunchHostFunc(stream, f, arg)`: the host calls f(arg) when the work
+    * that the stream got before is done, and later work of the stream waits for
+    * it. So it is work like that of a kernel, that is specified by the contract
+    * of f. In f, no functions of CUDA can be called.
+    */
+  private def cudaHostFunction(
+      launch: CPPCudaKernelLaunch[Pre]
+  )(implicit o: Origin): Expr[Post] = {
+    val func =
+      launch.kernel match {
+        case local: CPPLocal[Pre] =>
+          definitionOf(local.ref.collect { case t: CPPInvocationTarget[Pre] =>
+            t
+          }).getOrElse(throw CudaNotAHostFunction(launch))
+        case _ => throw CudaNotAHostFunction(launch)
+      }
+    if (func.specs.exists(_.isInstanceOf[CPPCudaKernel[Pre]]))
+      throw CudaNotAHostFunction(launch)
+    checkNoCuda(func, mutable.Set())
+    val stream = rw.dispatch(launch.stream.get)
+    StreamInvocation[Post](
+      stream,
+      cudaRecordedViews(launch, stream),
+      ProcedureInvocation[Post](
+        cppFunctionSuccessor.ref(func),
+        launch.args.map(rw.dispatch),
+        Nil,
+        Nil,
+        launch.givenArgs.map { case (Ref(v), e) =>
+          (rw.succ(v), rw.dispatch(e))
+        },
+        launch.yields.map { case (e, Ref(v)) => (rw.dispatch(e), rw.succ(v)) },
+      )(launch.blame),
+    )
+  }
+
+  private def checkNoCuda(
+      func: CPPFunctionDefinition[Pre],
+      seen: mutable.Set[CPPFunctionDefinition[Pre]],
+  ): Unit =
+    if (seen.add(func))
+      func.body.foreach {
+        case launch: CPPCudaKernelLaunch[Pre] =>
+          throw CudaInHostFunction(launch)
+        case inv @ CPPInvocation(CPPLocal(name, _), _, _, _)
+            if name.startsWith("cuda") =>
+          throw CudaInHostFunction(inv)
+        case inv: CPPInvocation[Pre] =>
+          definitionOf(inv.ref).foreach(checkNoCuda(_, seen))
+        case _ =>
+      }
+
   def cudaKernelLaunch(launch: CPPCudaKernelLaunch[Pre]): Expr[Post] = {
     implicit val o: Origin = launch.o
+    if (launch.hostFunction)
+      return cudaLaunchWork(
+        launch,
+        launch.stream.map(rw.dispatch(_)),
+        cudaHostFunction(launch),
+      )
     val one = c_const[Post](1)
     val func =
       launch.kernel match {
@@ -7433,6 +7510,14 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
              else
                Nil),
       )(launch.blame)
+    cudaLaunchWork(launch, stream, run)
+  }
+
+  private def cudaLaunchWork(
+      launch: CPPCudaKernelLaunch[Pre],
+      stream: Option[Expr[Post]],
+      run: Expr[Post],
+  )(implicit o: Origin): Expr[Post] = {
     // Decision: a launch may fail (no device, too many resources, ...); then
     // the kernel does not run, and the error is left behind for
     // cudaGetLastError and friends (see cudaErrorVar). Under
@@ -7441,7 +7526,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       earlyForWork(launch, launch.stream, Nil) ++
         stream.flatMap(cudaUseStream(launch, _, launch.blame))
     if (cudaErrorVar.isEmpty)
-      return if (use.isEmpty)
+      return if (launch.hostFunction)
+        With[Post](Block(use :+ Eval(run)), cudaStatus())
+      else if (use.isEmpty)
         run
       else
         With[Post](Block(use), run)
@@ -7464,7 +7551,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           ))(LangCPPToCol.cudaRuntimeBranch(o)),
         )
       ),
-      Void(),
+      if (launch.hostFunction)
+        status.get
+      else
+        Void(),
     )
   }
 

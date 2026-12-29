@@ -1991,6 +1991,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/quasirandomGenerator_kernel.cu"
   // The errors of copies and synchronisations are assumed not to happen
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/sharedCtx.cu"
+  vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/simpleCallback.cu"
   // findCudaDevice never returns -1
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/inlinePTX.cu"
 
@@ -3660,6 +3661,107 @@ __global__ void kernel() {
 void f(uint32_t x) {
   x ^= x << 13;
   x ^= x >> 17;
+}
+"""
+
+  vercors should verify using silicon in "Host functions in a stream" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  context r != NULL && \pointer_length(r) == 256;
+  context (\forall* int i; 0 <= i && i < 256; Perm({:r[i]:}, write));
+  ensures (\forall int i; 0 <= i && i < 256; {:r[i]:} == \old(r[i]) + 1);
+  decreases;
+@*/
+void addOne(int *r) {
+  /*@
+    loop_invariant 0 <= i && i <= 256;
+    loop_invariant (\forall* int i; 0 <= i && i < 256; Perm({:r[i]:}, write));
+    loop_invariant (\forall int j; 0 <= j && j < 256; {:r[j]:} == \old(r[j]) + (j < i ? 1 : 0));
+    decreases 256 - i;
+  @*/
+  for (int i = 0; i < 256; i++) r[i] = r[i] + 1;
+}
+int main() {
+  int *h;
+  cudaStream_t s;
+  if (cudaMallocHost((void**)&h, 256 * sizeof(int)) != cudaSuccess) return 1;
+  if (cudaStreamCreate(&s) != cudaSuccess) return 1;
+  /*@
+    loop_invariant 0 <= i && i <= 256;
+    loop_invariant (\forall* int j; 0 <= j && j < 256; Perm({:h[j]:}, write));
+    loop_invariant (\forall int j; 0 <= j && j < i; {:h[j]:} == j);
+  @*/
+  for (int i = 0; i < 256; i++) h[i] = i;
+  if (cudaLaunchHostFunc(s, (cudaHostFn_t) addOne, h) != cudaSuccess) return 1;
+  if (cudaLaunchHostFunc(s, (cudaHostFn_t) addOne, h) != cudaSuccess) return 1;
+  if (cudaStreamSynchronize(s) != cudaSuccess) return 1;
+  //@ assert h[5] == 7;
+  return 0;
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon flag "--no-dead-code-check" in "Memory of a host function in a stream used without waiting" cuda
+"""
+#include <cuda_runtime.h>
+/*@
+  context r != NULL && \pointer_length(r) == 256;
+  context (\forall* int i; 0 <= i && i < 256; Perm({:r[i]:}, write));
+  ensures (\forall int i; 0 <= i && i < 256; {:r[i]:} == \old(r[i]) + 1);
+  decreases;
+@*/
+void addOne(int *r) {
+  /*@
+    loop_invariant 0 <= i && i <= 256;
+    loop_invariant (\forall* int i; 0 <= i && i < 256; Perm({:r[i]:}, write));
+    loop_invariant (\forall int j; 0 <= j && j < 256; {:r[j]:} == \old(r[j]) + (j < i ? 1 : 0));
+    decreases 256 - i;
+  @*/
+  for (int i = 0; i < 256; i++) r[i] = r[i] + 1;
+}
+int main() {
+  int *h;
+  cudaStream_t s;
+  if (cudaMallocHost((void**)&h, 256 * sizeof(int)) != cudaSuccess) return 1;
+  if (cudaStreamCreate(&s) != cudaSuccess) return 1;
+  /*@
+    loop_invariant 0 <= i && i <= 256;
+    loop_invariant (\forall* int j; 0 <= j && j < 256; Perm({:h[j]:}, write));
+    loop_invariant (\forall int j; 0 <= j && j < i; {:h[j]:} == j);
+  @*/
+  for (int i = 0; i < 256; i++) h[i] = i;
+  if (cudaLaunchHostFunc(s, (cudaHostFn_t) addOne, h) != cudaSuccess) return 1;
+  if (cudaLaunchHostFunc(s, (cudaHostFn_t) addOne, h) != cudaSuccess) return 1;
+
+  int x = h[5];
+  return 0;
+}
+"""
+
+  vercors should error withCode "cudaInHostFunction" in "Host function in a stream that uses CUDA" cuda
+"""
+// vercors-only
+#include <cuda_runtime.h>
+//@ decreases;
+void f(int *x) { cudaDeviceSynchronize(); }
+int main() {
+  cudaStream_t s;
+  cudaStreamCreate(&s);
+  cudaLaunchHostFunc(s, (cudaHostFn_t) f, NULL);
+  return 0;
+}
+"""
+
+  vercors should error withCode "cudaNotAHostFunction" in "Launch of a function that is not a host function" cuda
+"""
+// vercors-only
+#include <cuda_runtime.h>
+int main() {
+  cudaStream_t s;
+  int f;
+  cudaStreamCreate(&s);
+  cudaLaunchHostFunc(s, f, NULL);
+  return 0;
 }
 """
 }

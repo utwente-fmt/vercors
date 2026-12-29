@@ -2351,6 +2351,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
             args,
             givenArgs,
             yields,
+            hostFunction,
           ) =>
         // A launch dimension is an integer or a dim3
         def dim(e: Expr[Pre]): Expr[Pre] =
@@ -2367,6 +2368,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
           args,
           givenArgs,
           yields,
+          hostFunction,
         )(launch.blame)
     }
   }
