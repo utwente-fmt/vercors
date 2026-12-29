@@ -36,6 +36,29 @@ case object VariableToPointer extends RewriterBuilder {
       )
   }
 
+  private case class AddressedVariableInsufficientPermission(v: Expr[_])
+      extends UserError {
+    override def code: String = "addressedVariablePerm"
+
+    override def text: String =
+      v.o.messageInContext(
+        "There may be insufficient permission to access this variable. Its address is taken, so it needs a permission, " +
+          "like memory behind a pointer. Add Perm(<variable>, write) to the invariant of a loop that uses it"
+      )
+  }
+
+  // A local has no blame of its own, so this is reported as a user error
+  private case class AddressedVariableBlame(v: Expr[_])
+      extends Blame[PointerDerefError] {
+    override def blame(error: PointerDerefError): Unit =
+      error match {
+        case PointerInsufficientPermission(_) =>
+          throw AddressedVariableInsufficientPermission(v)
+        case other =>
+          PanicBlame("Address of a variable is not null").blame(other)
+      }
+  }
+
   object NonNullAlwaysInitialized
       extends PanicBlame(
         "Non-null pointer should always be initialized successfully"
@@ -247,7 +270,7 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
           } else {
             ??? // Something is wrong
           }
-        DerefPointer(local)(PanicBlame("Should always be accessible"))
+        DerefPointer(local)(AddressedVariableBlame(expr))
       case newObject @ NewObject(Ref(cls: ByValueClass[Pre])) =>
         val obj = new Variable[Post](TByValueClass(succ(cls), Seq()))
         ScopedExpr(
