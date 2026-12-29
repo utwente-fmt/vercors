@@ -39,8 +39,8 @@
  * result is sorted.
  *
  * Use --opaque-bitwise-operators: the bit operations are then arithmetic on powers of two. With
- * --no-dead-code-check and --backend-option=--checkTimeout=100, this takes 8 minutes; without the
- * second, Z3 crashes.
+ * --no-dead-code-check and --backend-option=--checkTimeout=100, this takes 8 minutes. That is too
+ * long for a regression test, so there is none.
  */
 
 #include <cooperative_groups.h>
