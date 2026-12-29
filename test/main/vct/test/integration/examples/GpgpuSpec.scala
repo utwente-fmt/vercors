@@ -1966,6 +1966,11 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/transpose_kernels.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/fastWalshTransform_shared.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/fastWalshTransform_global.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicSortShared.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicSortShared1.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicMergeShared.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicMergeGlobal.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_oddEvenMergeGlobal.cu"
   vercors should verify using silicon example "concepts/cuda-samples/SobolQRNG_kernel.cu"
   vercors should verify using silicon flags("--no-dead-code-check", "--no-infer-heap-context-into-frame") example "concepts/cuda-samples/FDTD3d_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/convolutionSeparable_kernels.cu"
@@ -3586,5 +3591,30 @@ void f(int x, int s) {
   int c = x >> 2;
   //@ assert a == x % s && b == 4 * x && c == x / 2;
 }
+"""
+
+  vercors should verify using silicon flag "--opaque-bitwise-operators" in "Boolean operand of a bitwise operation is a number" cuda
+"""
+#include <cuda_runtime.h>
+typedef unsigned int uint;
+//@ requires 0 <= x && x < 512 && (dir == 0 || dir == 1);
+void f(uint x, uint dir) {
+  uint d = dir ^ ((x & 32) != 0);
+  //@ assert 0 <= d && d <= 2;
+  uint one = (x == x) & 1;
+  //@ assert one == 1;
+}
+"""
+
+  vercors should verify using silicon in "Reference parameters to elements of different unique pointers" cuda
+"""
+#include <cuda_runtime.h>
+//@ context Perm(a, write) ** Perm(b, write);
+__host__ __device__ void set(/*@unique<1>*/ int &a, /*@unique<2>*/ int &b) { a = b; }
+/*@
+  context k != NULL && v != NULL && \pointer_length(k) == 2 && \pointer_length(v) == 2;
+  context Perm(k[1], write) ** Perm(v[1], write);
+@*/
+void f(/*@unique<1>*/ int *k, /*@unique<2>*/ int *v) { set(k[1], v[1]); }
 """
 }

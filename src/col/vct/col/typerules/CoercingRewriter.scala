@@ -502,6 +502,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case TBool() => coerce(e, TCInt())
       case _ => throw IncoercibleText(e, "C integer")
     }
+  // In C, a boolean operand of a bitwise operation with a number is 0 or 1
+  def bitOperand(e: Expr[Pre], isCIntOp: Boolean): Expr[Pre] =
+    e.t match {
+      case TBool() if isCIntOp => coerce(e, TCInt())
+      case _ => int(e)
+    }
   def string(e: Expr[Pre]): Expr[Pre] = coerce(e, TString[Pre]())
   def float(e: Expr[Pre]): Expr[Pre] =
     firstOk(
@@ -1486,11 +1492,15 @@ abstract class CoercingRewriter[Pre <: Generation]()
   override def coerceBitAnd(e: BitAnd[Pre]): Expr[Pre] = {
     implicit val o: Origin = e.o
     e match {
-      // TODO: Technically we should be able to do (1 | true) and stuff like that, but adding all these cases is a hassle
       case op @ BitAnd(left, right, bits, signed) if op.isOnlyBoolOp =>
         BitAnd(bool(left), bool(right), bits, signed)(op.blame)
       case op @ BitAnd(left, right, bits, signed) =>
-        BitAnd(int(left), int(right), bits, signed)(op.blame)
+        BitAnd(
+          bitOperand(left, op.isCIntOp),
+          bitOperand(right, op.isCIntOp),
+          bits,
+          signed,
+        )(op.blame)
     }
   }
 
@@ -1508,7 +1518,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case op @ BitOr(left, right, bits, signed) if op.isOnlyBoolOp =>
         BitOr(bool(left), bool(right), bits, signed)(op.blame)
       case op @ BitOr(left, right, bits, signed) =>
-        BitOr(int(left), int(right), bits, signed)(op.blame)
+        BitOr(
+          bitOperand(left, op.isCIntOp),
+          bitOperand(right, op.isCIntOp),
+          bits,
+          signed,
+        )(op.blame)
     }
   }
 
@@ -1550,7 +1565,12 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case op @ BitXor(left, right, bits, signed) if op.isOnlyBoolOp =>
         BitXor(bool(left), bool(right), bits, signed)(op.blame)
       case op @ BitXor(left, right, bits, signed) =>
-        BitXor(int(left), int(right), bits, signed)(op.blame)
+        BitXor(
+          bitOperand(left, op.isCIntOp),
+          bitOperand(right, op.isCIntOp),
+          bits,
+          signed,
+        )(op.blame)
     }
   }
 

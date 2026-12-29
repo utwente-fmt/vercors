@@ -549,8 +549,8 @@ case class LangSpecificToCol[Pre <: Generation](
         countTrue(left, right) === c_const[Post](2)
       case b @ BitAnd(left, right, 0, true) =>
         BitAnd(
-          dispatch(left),
-          dispatch(right),
+          bitOperand(left),
+          bitOperand(right),
           determineBitVectorSize(e, left, right),
           determineBitVectorSignedness(e, left, right),
         )(b.blame)(e.o)
@@ -559,8 +559,8 @@ case class LangSpecificToCol[Pre <: Generation](
         countTrue(left, right) >= c_const[Post](1)
       case b @ BitOr(left, right, 0, true) =>
         BitOr(
-          dispatch(left),
-          dispatch(right),
+          bitOperand(left),
+          bitOperand(right),
           determineBitVectorSize(e, left, right),
           determineBitVectorSignedness(e, left, right),
         )(b.blame)(e.o)
@@ -568,8 +568,8 @@ case class LangSpecificToCol[Pre <: Generation](
         Neq(dispatch(left), dispatch(right))(e.o)
       case b @ BitXor(left, right, 0, true) =>
         BitXor(
-          dispatch(left),
-          dispatch(right),
+          bitOperand(left),
+          bitOperand(right),
           determineBitVectorSize(e, left, right),
           determineBitVectorSignedness(e, left, right),
         )(b.blame)(e.o)
@@ -622,6 +622,15 @@ case class LangSpecificToCol[Pre <: Generation](
       case ord: AmbiguousOrderOp[Pre] => c.rewriteComparison(ord)
       case old: Old[Pre] if c.inRequiresOfKernel => dispatch(old.expr)
       case other => super.dispatch(other)
+    }
+
+  // A boolean operand of a bitwise operation with a number is 0 or 1
+  private def bitOperand(e: Expr[Pre]): Expr[Post] =
+    cppBaseType(e.t) match {
+      case TBool() =>
+        implicit val o: Origin = e.o
+        Select(dispatch(e), c_const[Post](1), c_const[Post](0))
+      case _ => dispatch(e)
     }
 
   private def countTrue(left: Expr[Pre], right: Expr[Pre])(
@@ -701,6 +710,10 @@ case class LangSpecificToCol[Pre <: Generation](
       case AmbiguousMinus(left, right) => arithmeticType(left, right)
       case AmbiguousPlus(left, right) => arithmeticType(left, right)
       case AmbiguousMult(left, right) => arithmeticType(left, right)
+      case AmbiguousDiv(left, right) => arithmeticType(left, right)
+      case AmbiguousMod(left, right) => arithmeticType(left, right)
+      case AmbiguousTruncDiv(left, right) => arithmeticType(left, right)
+      case AmbiguousTruncMod(left, right) => arithmeticType(left, right)
       // threadIdx and the like are unsigned numbers of 32 bits
       case acc: CPPClassMethodOrFieldAccess[Pre]
           if acc.ref.exists(_.isInstanceOf[RefCudaVecDim[Pre]]) =>
@@ -708,7 +721,16 @@ case class LangSpecificToCol[Pre <: Generation](
         t.storedBits = TypeSize.Exact(32)
         t.signed = false
         t
-      case other => cppBaseType(other.t)
+      case other =>
+        cppBaseType(other.t) match {
+          // Promoted to int
+          case TBool() =>
+            val t = TCInt[Pre]()
+            t.storedBits = TypeSize.Exact(32)
+            t.signed = true
+            t
+          case t => t
+        }
     }
 
   /** The usual arithmetic conversions: of two numbers of the same size, the
@@ -753,12 +775,13 @@ case class LangSpecificToCol[Pre <: Generation](
     def isNaturalConstant(e: Expr[Pre]): Boolean =
       e match {
         case CIntegerValue(v, _) => v >= 0
-        case _ => false
+        case other => cppBaseType(other.t) == TBool[Pre]()
       }
     val (l, r) = (signed(bitOperandType(left)), signed(bitOperandType(right)))
     if (l == r)
       l
-    // x & 1 with an unsigned x: C converts the 1, which keeps its value
+    // x & 1 with an unsigned x: C converts the 1, which keeps its value. So
+    // does a boolean.
     else if ((l && isNaturalConstant(left)) || (r && isNaturalConstant(right)))
       false
     else

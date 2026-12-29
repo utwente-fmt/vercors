@@ -542,6 +542,9 @@ case class MakeUniqueMethodCopies[Pre <: Generation]() extends Rewriter[Pre] {
       argT: Type[Pre],
   ): (Seq[CoercedArg], Seq[PointerLike[Pre]]) =
     (paramT, argT) match {
+      // Pointers to the same type can differ in other respects, such as whether
+      // they can be null
+      case (p, a) if p == a => (Seq(), getPointers(p))
       // Unpack pointers first, since the outer pointer is structurally the same
       case (p: PointerType[Pre], a: PointerType[Pre]) if p.unique == a.unique =>
         addFirst(CoercedArg(p, a), getCoercionPerParam(p.element, a.element))

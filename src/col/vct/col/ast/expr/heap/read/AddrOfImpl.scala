@@ -23,7 +23,8 @@ trait AddrOfImpl[G] extends AddrOfOps[G] {
   override lazy val t: Type[G] = {
     e match {
       case DerefPointer(p) => p.t
-      // commented out because if p is a CTArray this gives the wrong type case AmbiguousSubscript(p, _) => p.t
+      // Not for every p: if p is a CTArray this gives the wrong type
+      case AmbiguousSubscript(p, _) if isUnique(p.t) => p.t
       case PointerSubscript(p, _) => p.t
       case AddrOfConstCast(e) => TConstPointer(e.t)
       case AddrOfUniqueCast(e, unique) => TPointer(e.t, Some(unique))
@@ -35,6 +36,13 @@ trait AddrOfImpl[G] extends AddrOfOps[G] {
       case _ => TPointer(e.t, None)
     }
   }
+
+  private def isUnique(t: Type[G]): Boolean =
+    t match {
+      case TPointer(_, unique) => unique.isDefined
+      case TNonNullPointer(_, unique) => unique.isDefined
+      case _ => false
+    }
 
   override def precedence: Int = Precedence.PREFIX
   override def layout(implicit ctx: Ctx): Doc = Text("&") <> assoc(e)
