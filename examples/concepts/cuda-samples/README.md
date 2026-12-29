@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 19 |
-| Only the kernel verified | 25 |
+| Verified, the whole program or its main part | 20 |
+| Only the kernel verified | 24 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (19)
+## Verified (20)
 
 | Sample | What |
 |---|---|
+| scalarProd | whole program |
 | simpleAttributes | whole program, with atomic operations where the sample has a data race on purpose, which VerCors reports (`simpleAttributes_race.cu`) |
 | StreamPriorities | whole program, also that the copies are right, after one synchronisation is added. Without it, VerCors rejects the program (`StreamPriorities_race.cu`): the kernels may start before their input is on the GPU |
 | simpleCallback | whole program, also that the result is right: a stream copies, runs a kernel, copies back, and calls a function on the host; without the struct and the worker thread |
@@ -35,7 +36,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (25)
+## Only the kernel (24)
 
 | Sample | What |
 |---|---|
@@ -52,7 +53,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | LargeKernelParameter | both kernels (`LargeKernelParameter_kernels.cu`) |
 | UnifiedMemoryPerf | the kernel that multiplies matrices (`UnifiedMemoryPerf_kernel.cu`) |
 | scan | the three kernels (`scan_kernels.cu`), for the largest arrays that a block scans |
-| scalarProd | the kernel (`scalarProd_kernel.cu`) |
 | transpose | seven of the eight kernels (`transpose_kernels.cu`) |
 | cudaCompressibleMemory | both kernels (`saxpy_kernels.cu`), also that the result is right |
 | alignedTypes | the kernel (`alignedTypes_kernel.cu`), for two of the twelve types |

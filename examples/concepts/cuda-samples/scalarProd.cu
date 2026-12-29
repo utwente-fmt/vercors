@@ -25,19 +25,30 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-//:: cases CudaSamplesScalarProdKernel
+//:: cases CudaSamplesScalarProd
 //:: tool silicon
 //:: verdict Pass
+// vercors-only: nvcc needs helper_cuda.h from cuda-samples/Common
 
-/* From NVIDIA/cuda-samples, cpp/2_Concepts_and_Techniques/scalarProd/scalarProd_kernel.cuh,
- * with VerCors annotations. The code of the kernel is unchanged; the host code is left out.
+/* From NVIDIA/cuda-samples, cpp/2_Concepts_and_Techniques/scalarProd, with VerCors annotations: the whole program.
  *
- * Verified: memory safety and race freedom, for the sizes of the sample (256 pairs of
- * vectors with 4096 elements), 128 blocks and 256 threads per block.
+ * Changes:
+ * - The sizes are macros instead of constants that are computed from each other.
+ * - The program stops when malloc fails, which the sample does not check.
+ *
+ * Verified: memory safety and race freedom of the kernel, the host and the reference on the CPU,
+ * for the sizes of the sample. What the kernel computes is not specified.
+ *
+ * Use --no-infer-heap-context-into-frame and --no-dead-code-check, which save time.
  */
 
 #include <cooperative_groups.h>
 #include <cuda_runtime.h>
+#include <helper_cuda.h>
+#include <helper_functions.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 namespace cg = cooperative_groups;
 
@@ -168,4 +179,169 @@ __global__ void scalarProdGPU(/*@unique<1>*/ float *d_C, /*@unique<2>*/ float *d
         if (threadIdx.x == 0)
             d_C[vec] = accumResult[0];
     }
+}
+
+#define VECTOR_N 256
+#define ELEMENT_N 4096
+#define DATA_N (VECTOR_N * ELEMENT_N)
+#define DATA_SZ (DATA_N * sizeof(float))
+#define RESULT_SZ (VECTOR_N * sizeof(float))
+
+float RandFloat(float low, float high)
+{
+    float t = (float)rand() / (float)RAND_MAX;
+    return (1.0f - t) * low + t * high;
+}
+
+// Calculate scalar products of VectorN vectors of ElementN elements on CPU.
+// Straight accumulation in double precision.
+/*@
+  context vectorN == 256 && elementN == 4096;
+  context h_C != NULL && \pointer_length(h_C) == 256;
+  context h_A != NULL && \pointer_length(h_A) == 1048576;
+  context h_B != NULL && \pointer_length(h_B) == 1048576;
+  context (\forall* int k; 0 <= k && k < 256; Perm({:h_C[k]:}, write));
+  context (\forall* int k; 0 <= k && k < 1048576; Perm({:h_A[k]:}, 1\2));
+  context (\forall* int k; 0 <= k && k < 1048576; Perm({:h_B[k]:}, 1\2));
+@*/
+void scalarProdCPU(/*@unique<6>*/ float *h_C, /*@unique<4>*/ float *h_A, /*@unique<5>*/ float *h_B, int vectorN, int elementN)
+{
+    /*@
+      loop_invariant 0 <= vec && vec <= 256;
+      loop_invariant (\forall* int k; 0 <= k && k < 256; Perm({:h_C[k]:}, write));
+      loop_invariant (\forall* int k; 0 <= k && k < 1048576; Perm({:h_A[k]:}, 1\2));
+      loop_invariant (\forall* int k; 0 <= k && k < 1048576; Perm({:h_B[k]:}, 1\2));
+    @*/
+    for (int vec = 0; vec < vectorN; vec++) {
+        int vectorBase = elementN * vec;
+        int vectorEnd  = vectorBase + elementN;
+
+        double sum = 0;
+
+        /*@
+          loop_invariant vectorBase <= pos && pos <= vectorEnd;
+          loop_invariant (\forall* int k; 0 <= k && k < 1048576; Perm({:h_A[k]:}, 1\2));
+          loop_invariant (\forall* int k; 0 <= k && k < 1048576; Perm({:h_B[k]:}, 1\2));
+        @*/
+        for (int pos = vectorBase; pos < vectorEnd; pos++)
+            sum += h_A[pos] * h_B[pos];
+
+        h_C[vec] = (float)sum;
+    }
+}
+
+//@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
+//@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+int main(int argc, char **argv)
+{
+    /*@unique<4>*/ float *h_A;
+    /*@unique<5>*/ float *h_B;
+    /*@unique<6>*/ float *h_C_CPU;
+    /*@unique<7>*/ float *h_C_GPU;
+    /*@unique<2>*/ float *d_A;
+    /*@unique<3>*/ float *d_B;
+    /*@unique<1>*/ float *d_C;
+    double              delta, ref, sum_delta, sum_ref, L1norm;
+    StopWatchInterface *hTimer = NULL;
+    int                 i;
+
+    printf("%s Starting...\n\n", argv[0]);
+
+    // use command-line specified CUDA device, otherwise use device with highest
+    // Gflops/s
+    findCudaDevice(argc, (const char **)argv);
+
+    sdkCreateTimer(&hTimer);
+
+    printf("Initializing data...\n");
+    printf("...allocating CPU memory.\n");
+    h_A     = (/*@unique<4>*/ float *)malloc(DATA_SZ);
+    h_B     = (/*@unique<5>*/ float *)malloc(DATA_SZ);
+    h_C_CPU = (/*@unique<6>*/ float *)malloc(RESULT_SZ);
+    h_C_GPU = (/*@unique<7>*/ float *)malloc(RESULT_SZ);
+    // Added: the sample does not check this
+    if (h_A == NULL || h_B == NULL || h_C_CPU == NULL || h_C_GPU == NULL) {
+        exit(EXIT_FAILURE);
+    }
+
+    printf("...allocating GPU memory.\n");
+    checkCudaErrors(cudaMalloc((void **)&d_A, DATA_SZ));
+    checkCudaErrors(cudaMalloc((void **)&d_B, DATA_SZ));
+    checkCudaErrors(cudaMalloc((void **)&d_C, RESULT_SZ));
+
+    printf("...generating input data in CPU mem.\n");
+    srand(123);
+
+    // Generating input data on CPU
+    /*@
+      loop_invariant 0 <= i && i <= 1048576;
+      loop_invariant h_A != NULL && \pointer_length(h_A) == 1048576;
+      loop_invariant (\forall* int k; 0 <= k && k < 1048576; Perm({:h_A[k]:}, write));
+      loop_invariant h_B != NULL && \pointer_length(h_B) == 1048576;
+      loop_invariant (\forall* int k; 0 <= k && k < 1048576; Perm({:h_B[k]:}, write));
+    @*/
+    for (i = 0; i < DATA_N; i++) {
+        h_A[i] = RandFloat(0.0f, 1.0f);
+        h_B[i] = RandFloat(0.0f, 1.0f);
+    }
+
+    printf("...copying input data to GPU mem.\n");
+    // Copy options data to GPU memory for further processing
+    checkCudaErrors(cudaMemcpy(d_A, h_A, DATA_SZ, cudaMemcpyHostToDevice));
+    checkCudaErrors(cudaMemcpy(d_B, h_B, DATA_SZ, cudaMemcpyHostToDevice));
+    printf("Data init done.\n");
+
+    printf("Executing GPU kernel...\n");
+    checkCudaErrors(cudaDeviceSynchronize());
+    sdkResetTimer(&hTimer);
+    sdkStartTimer(&hTimer);
+    scalarProdGPU<<<128, 256>>>(d_C, d_A, d_B, VECTOR_N, ELEMENT_N);
+    getLastCudaError("scalarProdGPU() execution failed\n");
+    checkCudaErrors(cudaDeviceSynchronize());
+    sdkStopTimer(&hTimer);
+    printf("GPU time: %f msecs.\n", sdkGetTimerValue(&hTimer));
+
+    printf("Reading back GPU result...\n");
+    // Read back GPU results to compare them to CPU results
+    checkCudaErrors(cudaMemcpy(h_C_GPU, d_C, RESULT_SZ, cudaMemcpyDeviceToHost));
+
+    printf("Checking GPU results...\n");
+    printf("..running CPU scalar product calculation\n");
+    scalarProdCPU(h_C_CPU, h_A, h_B, VECTOR_N, ELEMENT_N);
+
+    printf("...comparing the results\n");
+    // Calculate max absolute difference and L1 distance
+    // between CPU and GPU results
+    sum_delta = 0;
+    sum_ref   = 0;
+
+    /*@
+      loop_invariant 0 <= i && i <= 256;
+      loop_invariant h_C_GPU != NULL && \pointer_length(h_C_GPU) == 256;
+      loop_invariant (\forall* int k; 0 <= k && k < 256; Perm({:h_C_GPU[k]:}, write));
+      loop_invariant h_C_CPU != NULL && \pointer_length(h_C_CPU) == 256;
+      loop_invariant (\forall* int k; 0 <= k && k < 256; Perm({:h_C_CPU[k]:}, write));
+    @*/
+    for (i = 0; i < VECTOR_N; i++) {
+        delta = fabs(h_C_GPU[i] - h_C_CPU[i]);
+        ref   = h_C_CPU[i];
+        sum_delta += delta;
+        sum_ref += ref;
+    }
+
+    L1norm = sum_delta / sum_ref;
+
+    printf("Shutting down...\n");
+    checkCudaErrors(cudaFree(d_C));
+    checkCudaErrors(cudaFree(d_B));
+    checkCudaErrors(cudaFree(d_A));
+    free(h_C_GPU);
+    free(h_C_CPU);
+    free(h_B);
+    free(h_A);
+    sdkDeleteTimer(&hTimer);
+
+    printf("L1 error: %E\n", L1norm);
+    printf((L1norm < 1e-6) ? "Test passed\n" : "Test failed!\n");
+    exit(L1norm < 1e-6 ? EXIT_SUCCESS : EXIT_FAILURE);
 }

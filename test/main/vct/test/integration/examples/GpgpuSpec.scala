@@ -1994,7 +1994,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/convolutionSeparable_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/UnifiedMemoryPerf_kernel.cu"
   vercors should verify using silicon example "concepts/cuda-samples/LargeKernelParameter_kernels.cu"
-  vercors should verify using silicon example "concepts/cuda-samples/scalarProd_kernel.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/scalarProd.cu"
   vercors should verify using silicon example "concepts/cuda-samples/scan_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/mergeHistogram_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/simpleMultiCopy.cu"
