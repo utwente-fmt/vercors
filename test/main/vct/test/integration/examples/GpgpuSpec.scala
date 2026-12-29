@@ -2056,6 +2056,7 @@ __device__ void inc(int* p) {
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/simpleMultiCopy_cycle_race.cu"
   vercors should verify using silicon example "concepts/cuda-samples/saxpy_kernels.cu"
   vercors should verify using silicon example "concepts/cuda-samples/alignedTypes_kernel.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/alignedTypes.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/quasirandomGenerator.cu"
   // The errors of copies and synchronisations are assumed not to happen
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/sharedCtx.cu"

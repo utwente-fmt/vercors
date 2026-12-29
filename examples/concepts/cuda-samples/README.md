@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 31 |
-| Only the kernel verified | 13 |
+| Verified, the whole program or its main part | 32 |
+| Only the kernel verified | 12 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (31)
+## Verified (32)
 
 | Sample | What |
 |---|---|
+| alignedTypes | main part: three of the twelve types, each with its own memory; the byte-wise filling and comparison have only a contract |
 | scan | main part: the whole program for one short and one large array length; the kernels have arrays of `uint` instead of `uint4` (`scan_kernels.cu` has the original types) |
 | BlackScholes | whole program, for the sizes of the sample; the kernel has arrays of `float` instead of `float2` (`BlackScholes_kernel.cu` has the original types) |
 | FDTD3d | main part: the function that runs the steps and swaps the buffers, for one size, with the kernel in its own file (`FDTD3d_kernel.cu`) |
@@ -47,7 +48,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (13)
+## Only the kernel (12)
 
 | Sample | What |
 |---|---|
@@ -58,7 +59,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | LargeKernelParameter | both kernels (`LargeKernelParameter_kernels.cu`) |
 | UnifiedMemoryPerf | the kernel that multiplies matrices (`UnifiedMemoryPerf_kernel.cu`) |
 | cudaCompressibleMemory | both kernels (`saxpy_kernels.cu`), also that the result is right |
-| alignedTypes | the kernel (`alignedTypes_kernel.cu`), for two of the twelve types |
 | histogram | the two kernels that merge partial histograms (`mergeHistogram_kernels.cu`); the others use shared memory first normally and then atomically, which an atomic invariant cannot express |
 | vectorAddDrv | the kernel (`vectorAdd_kernel.cu`); the host uses the driver API |
 | vectorAddMMAP | the same kernel; the host uses the driver API |
