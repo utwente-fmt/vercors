@@ -5,8 +5,8 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | | Samples |
 |---|---|
 | Verified, the whole program or its main part | 17 |
-| Only the kernel verified | 25 |
-| In scope, not verified yet | 6 |
+| Only the kernel verified | 26 |
+| In scope, not verified yet | 5 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
@@ -33,10 +33,11 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (25)
+## Only the kernel (26)
 
 | Sample | What |
 |---|---|
+| globalToShmemAsyncCopy | two of the eight kernels, after repair; a third is that of matrixMul. **Five kernels compute wrong products** for matrices that are not constant, which the sample does not notice. VerCors reports both causes: a wrong index (`globalToShmem_index.cu`), and 5 stages in 4 buffers (`globalToShmem_pipeline_original.cu`). It also rejects the obvious repair of the second (`globalToShmem_pipeline_four.cu`), which is a data race |
 | interval | the kernel with its default implementation, without C++ classes. The sample does not check whether its stacks are full; here the search stops then |
 | fp16ScalarProduct | both kernels, each in its own file; the operators on `half2` are written as functions, and what these compute is not specified |
 | simpleAttributes | the kernel: VerCors reports its data race, which is on purpose (`simpleAttributes_race.cu`); with atomic operations it verifies (`simpleAttributes_atomic.cu`) |
@@ -63,14 +64,13 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 | StreamPriorities | the kernel; the host code takes more than 28 minutes |
 
-## In scope, not verified yet (6)
+## In scope, not verified yet (5)
 
 | Sample | What is missing or hard |
 |---|---|
 | simpleAWBarrier | `cuda::barrier`, but also warp primitives, tiles and a barrier for the whole grid |
 | eigenvalues | large; no single missing feature known yet |
 | threadFenceReduction | templates with a bool argument, and fences |
-| globalToShmemAsyncCopy | `cuda::pipeline` and asynchronous copies to shared memory. Of the kernels without these, one has a wrong index, which VerCors reports (`globalToShmem_index.cu`); with the right index it verifies (`globalToShmem_fixed.cu`). Five of the eight kernels compute wrong products for matrices that are not constant |
 | newdelete | `new`, `delete` and virtual functions in kernels |
 | dxtc | tiles (groups of 16 threads in a block), and large. One function is verified: it has a data race (`dxtc_colorSums_race.cu`), and a repaired version verifies (`dxtc_colorSums.cu`) |
 
