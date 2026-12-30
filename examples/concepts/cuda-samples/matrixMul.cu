@@ -48,6 +48,8 @@
  * Found: the check `if (h_C == NULL)` after checkCudaErrors(cudaMallocHost(
  * &h_C, ...)) can never be true, since checkCudaErrors stops the program
  * when the allocation fails. The test runs with --no-dead-code-check for it.
+ *
+ * Also use --backend-option --moreJoins=1, which halves the time.
  */
 
 /**

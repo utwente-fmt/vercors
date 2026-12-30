@@ -41,6 +41,7 @@
  *
  * Use --opaque-bitwise-operators: the bit operations are then arithmetic on powers of two. Also
  * use --no-infer-heap-context-into-frame and --no-dead-code-check, which save time.
+ * --backend-option --moreJoins=1 saves more: the levels then no longer are separate paths.
  */
 
 #include <cooperative_groups.h>
