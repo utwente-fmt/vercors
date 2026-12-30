@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 38 |
-| Only the kernel verified | 6 |
+| Verified, the whole program or its main part | 39 |
+| Only the kernel verified | 5 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (38)
+## Verified (39)
 
 | Sample | What |
 |---|---|
+| simpleDrvRuntime | the kernel and the host, also that the result is right; with an ordinary launch instead of one through the driver API |
 | histogram | the 256-bin half: both kernels and the host |
 | LargeKernelParameter | the whole program; the structs with arrays are kernel parameters |
 | UnifiedMemoryPerf | the kernel, and the host for the four kinds of memory with explicit copies |
@@ -54,7 +55,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (6)
+## Only the kernel (5)
 
 | Sample | What |
 |---|---|
@@ -63,7 +64,6 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | vectorAddDrv | the kernel (`vectorAdd_kernel.cu`); the host uses the driver API |
 | vectorAddMMAP | the same kernel; the host uses the driver API |
 | vectorAdd_nvrtc | the same kernel; the host compiles it at run time |
-| simpleDrvRuntime | the same kernel; the host mixes the driver and the runtime API |
 
 ## In scope, not verified yet (4)
 
