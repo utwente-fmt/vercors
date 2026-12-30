@@ -38,7 +38,7 @@
  * calls succeed, so that is assumed.
  *
  * Changes: the function run_multi_stream only has a contract here. It is in simpleStreams_multi.cu,
- * since both together need about 8 GB of memory. Its result, the time, is left out.
+ * since both together need about 8 GB of memory.
  */
 
 /*
@@ -145,7 +145,7 @@ float run_default_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out
   context (\forall* int k; 0 <= k && k < 16777216; Perm({:h_out[k]:}, write));
   ensures (\forall int k; 0 <= k && k < 16777216; {:h_out[k]:} == h_in[k] * h_in[k]);
 @*/
-void run_multi_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out, int n);
+float run_multi_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out, int n);
 
 //@ requires cuda_assume_alloc_succeeds() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
 int main(){
@@ -186,9 +186,11 @@ int main(){
 
     //////////////////////////////////////////////////////////////////////
     // time execution with 4 streams
-    run_multi_stream(h_in, h_out, N);
+    float t2 = run_multi_stream(h_in, h_out, N);
 
     printf("Single stream = %.3f ms\n", t1);
+    printf("Multi-stream  = %.3f ms\n", t2);
+    printf("Speedup       = %.2fx\n",   t1 / t2);
 
     // release pinned host memory
     cudaFreeHost(h_in);

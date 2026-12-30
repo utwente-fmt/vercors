@@ -33,14 +33,14 @@
  * annotations. The function run_multi_stream, which divides the work over an array of four
  * streams. See simpleStreams.cu for the rest.
  *
- * Changes: the events that measure the time are left out, and the work of one stream (start_chunk)
- * and waiting for it (wait_chunk) are functions with a contract.
+ * Changes: the work of one stream (start_chunk) and waiting for it (wait_chunk) are functions with a
+ * contract.
  *
  * Verified: memory safety and race freedom, and that h_out has the squares of h_in. The sample
  * does not check whether the calls succeed, so that is assumed.
  *
  * What a stream has while its work is not done is in the predicate chunk_in_stream. This makes the
- * loops much faster to verify than with the permissions themselves (99 s instead of 437 s).
+ * loops much faster to verify than with the permissions themselves.
  *
  * Use --no-infer-heap-context-into-frame and --no-dead-code-check, which save time.
  */
@@ -167,7 +167,7 @@ void wait_chunk(/*@unique<3>*/ float *h_in, /*@unique<4>*/ float *h_out, /*@ dev
   context (\forall* int k; 0 <= k && k < 16777216; Perm({:h_out[k]:}, write));
   ensures (\forall int k; 0 <= k && k < 16777216; {:h_out[k]:} == h_in[k] * h_in[k]);
 @*/
-void run_multi_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out, int n){
+float run_multi_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out, int n){
     int chunk = n / NUM_STREAMS;
 
     /*@unique<1>*/ float *d_in[NUM_STREAMS];
@@ -212,6 +212,13 @@ void run_multi_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out, i
         cudaMalloc(&d_in[i], chunk * sizeof(float));
         cudaMalloc(&d_out[i], chunk * sizeof(float));
     }
+
+    // create CUDA event handles for timing
+    cudaEvent_t start, stop;
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
+
+    cudaEventRecord(start, streams[0]);
 
     // asynchronously launch 4 copies + kernels + copies, each in its own
     // stream so they can overlap on the device
@@ -316,6 +323,15 @@ void run_multi_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out, i
         wait_chunk(h_in, h_out, d_in[i], d_out[i], i * chunk, streams[i]);
     }
 
+    cudaEventRecord(stop, streams[0]);
+
+    // Sync with stream 0, which only completes once all other work
+    // is done and the stop event is recorded
+    cudaStreamSynchronize(streams[0]);
+
+    float ms;
+    cudaEventElapsedTime(&ms, start, stop);
+
     // release per-stream resources
     /*@
       loop_invariant 0 <= i && i <= 4;
@@ -353,4 +369,8 @@ void run_multi_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out, i
         cudaFree(d_out[i]);
         cudaStreamDestroy(streams[i]);
     }
+    cudaEventDestroy(start);
+    cudaEventDestroy(stop);
+
+    return ms;
 }
