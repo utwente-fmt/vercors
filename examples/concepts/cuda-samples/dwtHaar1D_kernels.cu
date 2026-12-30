@@ -152,6 +152,22 @@ __global__ void initValue(/*@unique<2>*/ float *od, float value)
   ensures i == 8 ==> owner(\result, 8) == t;
   ensures i == 9 ==> owner(\result, 9) == t;
   pure int element1(int t, int i) = i == 1 ? (t * 2 + 1 + (t * 2 + 1) / 16) : i == 2 ? (t * 4 + 2 + (t * 4 + 2) / 16) : i == 3 ? (t * 8 + 4 + (t * 8 + 4) / 16) : i == 4 ? (t * 16 + 8 + (t * 16 + 8) / 16) : i == 5 ? (t * 32 + 16 + (t * 32 + 16) / 16) : i == 6 ? (t * 64 + 32 + (t * 64 + 32) / 16) : i == 7 ? (t * 128 + 64 + (t * 128 + 64) / 16) : i == 8 ? (t * 256 + 128 + (t * 256 + 128) / 16) : (t * 512 + 256 + (t * 512 + 256) / 16);
+
+  // The kernel computes these elements with shifts, and the element of od with a multiplication
+  requires 0 <= t && 0 <= b && b < g && 1024 * g <= 2147483647;
+  requires (i == 1 && n == 256 && t < 256 && off == 1 && e == t * 2) || (i == 2 && n == 128 && t < 128 && off == 2 && e == t * 4) || (i == 3 && n == 64 && t < 64 && off == 4 && e == t * 8) || (i == 4 && n == 32 && t < 32 && off == 8 && e == t * 16) || (i == 5 && n == 16 && t < 16 && off == 16 && e == t * 32) || (i == 6 && n == 8 && t < 8 && off == 32 && e == t * 64) || (i == 7 && n == 4 && t < 4 && off == 64 && e == t * 128) || (i == 8 && n == 2 && t < 2 && off == 128 && e == t * 256) || (i == 9 && n == 1 && t < 1 && off == 256 && e == t * 512);
+  ensures i == 1 ==> e + (e >> 4) == element0(t, 1) && e + off + ((e + off) >> 4) == element1(t, 1) && n * g + b * n + t == 256 * g + 256 * b + t;
+  ensures i == 2 ==> e + (e >> 4) == element0(t, 2) && e + off + ((e + off) >> 4) == element1(t, 2) && n * g + b * n + t == 128 * g + 128 * b + t;
+  ensures i == 3 ==> e + (e >> 4) == element0(t, 3) && e + off + ((e + off) >> 4) == element1(t, 3) && n * g + b * n + t == 64 * g + 64 * b + t;
+  ensures i == 4 ==> e + (e >> 4) == element0(t, 4) && e + off + ((e + off) >> 4) == element1(t, 4) && n * g + b * n + t == 32 * g + 32 * b + t;
+  ensures i == 5 ==> e + (e >> 4) == element0(t, 5) && e + off + ((e + off) >> 4) == element1(t, 5) && n * g + b * n + t == 16 * g + 16 * b + t;
+  ensures i == 6 ==> e + (e >> 4) == element0(t, 6) && e + off + ((e + off) >> 4) == element1(t, 6) && n * g + b * n + t == 8 * g + 8 * b + t;
+  ensures i == 7 ==> e + (e >> 4) == element0(t, 7) && e + off + ((e + off) >> 4) == element1(t, 7) && n * g + b * n + t == 4 * g + 4 * b + t;
+  ensures i == 8 ==> e + (e >> 4) == element0(t, 8) && e + off + ((e + off) >> 4) == element1(t, 8) && n * g + b * n + t == 2 * g + 2 * b + t;
+  ensures i == 9 ==> e + (e >> 4) == element0(t, 9) && e + off + ((e + off) >> 4) == element1(t, 9) && n * g + b * n + t == 1 * g + 1 * b + t;
+  ensures e + (e >> 4) == element0(t, i) && owner(element0(t, i), i) == t;
+  ensures e + off + ((e + off) >> 4) == element1(t, i) && owner(element1(t, i), i) == t;
+  pure bool isLevel(int i, int t, unsigned int n, unsigned int off, unsigned int e, int g, int b) = true;
 @*/
 
 /*@
@@ -165,8 +181,9 @@ __global__ void initValue(/*@unique<2>*/ float *od, float value)
   context_everywhere approx_final != NULL && \pointer_length(approx_final) == 1024 * gridDim.x;
   context \shared_mem_size(shared) == 1088;
   context (\forall* int j; 0 <= j && j < 2; Perm({:id[1024 * blockIdx.x + threadIdx.x + 512 * j]:}, 1\2));
-  // The detail coefficients of every level
-  context threadIdx.x < 512 ==> Perm({:od[512 * gridDim.x + 512 * blockIdx.x + threadIdx.x]:}, write);
+  // The detail coefficients of every level. (The first is a quantifier with one element: the
+  // prover then combines the permissions of all levels at the write to od in the loop)
+  context (\forall* int j; 0 <= j && j < 1; Perm({:od[512 * gridDim.x + 512 * blockIdx.x + threadIdx.x + 512 * j]:}, write));
   context threadIdx.x < 256 ==> Perm({:od[256 * gridDim.x + 256 * blockIdx.x + threadIdx.x]:}, write);
   context threadIdx.x < 128 ==> Perm({:od[128 * gridDim.x + 128 * blockIdx.x + threadIdx.x]:}, write);
   context threadIdx.x < 64 ==> Perm({:od[64 * gridDim.x + 64 * blockIdx.x + threadIdx.x]:}, write);
@@ -270,7 +287,7 @@ __global__ void dwtHaar1D(/*@unique<1>*/ float *id,
           // A thread that is not used any longer does not change its variables
           loop_invariant tid >= num_threads || (i == 1 && num_threads == 256 && offset_neighbor == 1 && idata0 == tid * 2) || (i == 2 && num_threads == 128 && offset_neighbor == 2 && idata0 == tid * 4) || (i == 3 && num_threads == 64 && offset_neighbor == 4 && idata0 == tid * 8) || (i == 4 && num_threads == 32 && offset_neighbor == 8 && idata0 == tid * 16) || (i == 5 && num_threads == 16 && offset_neighbor == 16 && idata0 == tid * 32) || (i == 6 && num_threads == 8 && offset_neighbor == 32 && idata0 == tid * 64) || (i == 7 && num_threads == 4 && offset_neighbor == 64 && idata0 == tid * 128) || (i == 8 && num_threads == 2 && offset_neighbor == 128 && idata0 == tid * 256) || (i == 9 && num_threads == 1 && offset_neighbor == 256 && idata0 == tid * 512) || (i == 10 && num_threads == 0 && offset_neighbor == 512 && idata0 == tid * 1024);
           loop_invariant tid >= num_threads ==> ((i == 1 && tid >= 256) || (i == 2 && tid >= 128) || (i == 3 && tid >= 64) || (i == 4 && tid >= 32) || (i == 5 && tid >= 16) || (i == 6 && tid >= 8) || (i == 7 && tid >= 4) || (i == 8 && tid >= 2) || (i == 9 && tid >= 1) || (i == 10 && tid >= 0));
-          loop_invariant threadIdx.x < 512 ==> Perm({:od[512 * gridDim.x + 512 * blockIdx.x + threadIdx.x]:}, write);
+          loop_invariant (\forall* int j; 0 <= j && j < 1; Perm({:od[512 * gridDim.x + 512 * blockIdx.x + threadIdx.x + 512 * j]:}, write));
           loop_invariant threadIdx.x < 256 ==> Perm({:od[256 * gridDim.x + 256 * blockIdx.x + threadIdx.x]:}, write);
           loop_invariant threadIdx.x < 128 ==> Perm({:od[128 * gridDim.x + 128 * blockIdx.x + threadIdx.x]:}, write);
           loop_invariant threadIdx.x < 64 ==> Perm({:od[64 * gridDim.x + 64 * blockIdx.x + threadIdx.x]:}, write);
@@ -308,17 +325,8 @@ __global__ void dwtHaar1D(/*@unique<1>*/ float *id,
 
                 // detail coefficient, not further modified so directly store
                 // in global memory
-                /*@ ghost
-                if (i == 1) { assert c_idata0 == element0(tid, 1) && c_idata1 == element1(tid, 1) && g_wpos == 256 * gridDim.x + 256 * blockIdx.x + tid; }
-                else if (i == 2) { assert c_idata0 == element0(tid, 2) && c_idata1 == element1(tid, 2) && g_wpos == 128 * gridDim.x + 128 * blockIdx.x + tid; }
-                else if (i == 3) { assert c_idata0 == element0(tid, 3) && c_idata1 == element1(tid, 3) && g_wpos == 64 * gridDim.x + 64 * blockIdx.x + tid; }
-                else if (i == 4) { assert c_idata0 == element0(tid, 4) && c_idata1 == element1(tid, 4) && g_wpos == 32 * gridDim.x + 32 * blockIdx.x + tid; }
-                else if (i == 5) { assert c_idata0 == element0(tid, 5) && c_idata1 == element1(tid, 5) && g_wpos == 16 * gridDim.x + 16 * blockIdx.x + tid; }
-                else if (i == 6) { assert c_idata0 == element0(tid, 6) && c_idata1 == element1(tid, 6) && g_wpos == 8 * gridDim.x + 8 * blockIdx.x + tid; }
-                else if (i == 7) { assert c_idata0 == element0(tid, 7) && c_idata1 == element1(tid, 7) && g_wpos == 4 * gridDim.x + 4 * blockIdx.x + tid; }
-                else if (i == 8) { assert c_idata0 == element0(tid, 8) && c_idata1 == element1(tid, 8) && g_wpos == 2 * gridDim.x + 2 * blockIdx.x + tid; }
-                else { assert c_idata0 == element0(tid, 9) && c_idata1 == element1(tid, 9) && g_wpos == 1 * gridDim.x + 1 * blockIdx.x + tid; }
-                @*/
+                //@ assert isLevel(i, tid, num_threads, offset_neighbor, idata0, gridDim.x, blockIdx.x);
+                //@ assert c_idata0 == element0(tid, i) && c_idata1 == element1(tid, i);
                 od[g_wpos] = (shared[c_idata0] - shared[c_idata1]) * INV_SQRT_2;
 
                 // approximation coefficient
