@@ -64,6 +64,13 @@ case class InlineGpuFunctions[Pre <: Generation]() extends Rewriter[Pre] {
   private val structs
       : ScopedStack[Map[Variable[Pre], LocalHeapVariable[Post]]] = ScopedStack()
 
+  private var called: Set[Procedure[Pre]] = Set.empty
+
+  private def hasAtomic(p: Procedure[Pre]): Boolean =
+    p.body.exists(_.exists {
+      case _: GpgpuAtomicUpdate[Pre] | _: GpgpuAtomic[Pre] => true
+    })
+
   private def needsKernel(n: Node[Pre]): Boolean =
     n.exists {
       case _: GpgpuBarrier[Pre] | _: GpgpuAtomicUpdate[Pre] |
@@ -83,12 +90,19 @@ case class InlineGpuFunctions[Pre <: Generation]() extends Rewriter[Pre] {
       changed = now != inlined
       inlined = now
     }
+    called =
+      program.collect { case inv: ProcedureInvocation[Pre] => inv.ref.decl }
+        .toSet
     super.dispatch(program)
   }
 
   override def dispatch(decl: Declaration[Pre]): Unit =
     decl match {
-      case p: Procedure[Pre] if inlined.contains(p) => p.drop()
+      // Without a call the body is not checked anywhere, so an atomic in it is
+      // reported later on: it needs a kernel
+      case p: Procedure[Pre]
+          if inlined.contains(p) && (called.contains(p) || !hasAtomic(p)) =>
+        p.drop()
       case other => super.dispatch(other)
     }
 
