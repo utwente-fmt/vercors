@@ -4550,4 +4550,64 @@ void repeat(/*@ device @*/ /*@unique<1>*/ int* d, cudaStream_t s, cudaStream_t t
   }
 }
 """
+
+  // An event that the host waited for, and one that is recorded on an empty stream, hold nothing
+  vercors should verify using silicon in "work after events that hold nothing" cuda
+    """#include <cuda_runtime.h>
+/*@
+  requires cuda_assume_streams_succeed() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
+  context s > 0;
+  context cuda_stream(s);
+  context d != NULL && \pointer_length(d) == 128;
+  context (\forall* int i; 0 <= i && i < 128; Perm({:d[i]:}, write));
+  ensures d[0] == 0;
+@*/
+void timed(/*@ device @*/ /*@unique<1>*/ int* d, cudaStream_t s) {
+  cudaEvent_t start, stop;
+  cudaEventCreate(&start);
+  cudaEventCreate(&stop);
+  cudaMemsetAsync(d, 0, 128 * sizeof(int), s);
+  cudaStreamSynchronize(s);
+  cudaEventRecord(start, s);
+  cudaMemsetAsync(d, 0, 128 * sizeof(int), s);
+  cudaEventRecord(stop, s);
+  cudaEventSynchronize(stop);
+  //@ assert d[0] == 0;
+  float ms = 0.0f;
+  cudaEventElapsedTime(&ms, start, stop);
+  cudaMemsetAsync(d, 0, 128 * sizeof(int), s);
+  cudaStreamSynchronize(s);
+  cudaEventDestroy(start);
+  cudaEventDestroy(stop);
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon in "work after events that hold nothing, host does not wait" cuda
+    """#include <cuda_runtime.h>
+/*@
+  requires cuda_assume_streams_succeed() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
+  context s > 0;
+  context cuda_stream(s);
+  context d != NULL && \pointer_length(d) == 128;
+  context (\forall* int i; 0 <= i && i < 128; Perm({:d[i]:}, write));
+  ensures d[0] == 0;
+@*/
+void timed(/*@ device @*/ /*@unique<1>*/ int* d, cudaStream_t s) {
+  cudaEvent_t start, stop;
+  cudaEventCreate(&start);
+  cudaEventCreate(&stop);
+  cudaMemsetAsync(d, 0, 128 * sizeof(int), s);
+  cudaStreamSynchronize(s);
+  cudaEventRecord(start, s);
+  cudaMemsetAsync(d, 0, 128 * sizeof(int), s);
+  cudaEventRecord(stop, s);
+  //@ assert d[0] == 0;
+  float ms = 0.0f;
+  cudaEventElapsedTime(&ms, start, stop);
+  cudaMemsetAsync(d, 0, 128 * sizeof(int), s);
+  cudaStreamSynchronize(s);
+  cudaEventDestroy(start);
+  cudaEventDestroy(stop);
+}
+"""
 }

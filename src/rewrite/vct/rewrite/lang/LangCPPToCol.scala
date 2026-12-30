@@ -2587,7 +2587,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 Seq(e, s),
                 inv.blame,
               )),
-              if (workMayPrecede(inv) && !isFinalEvent(event))
+              if (recordMayHold(inv) && !isFinalEvent(event))
                 transfer(inv, s, eventView(inv, e))
               else
                 Block[Post](Nil),
@@ -5650,14 +5650,36 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     )
 
   /** Whether the view of an event may hold anything at inv: it is recorded
-    * before, when its stream may hold something.
+    * before, when its stream may hold something, and the host did not wait for
+    * it since then.
     */
-  private def eventMayHold(inv: Node[Pre], event: Expr[Pre]): Boolean =
+  private def eventMayHold(inv: Node[Pre], event: Expr[Pre]): Boolean = {
+    def isWait(n: Node[Pre]): Boolean =
+      n match {
+        case CPPInvocation(CPPLocal("cudaDeviceSynchronize", _), _, _, _) =>
+          true
+        case CPPInvocation(CPPLocal("cudaEventSynchronize", _), Seq(e), _, _) =>
+          isLocalEvent(event) && sameLocal(e, event)
+        case _ => false
+      }
     !isFinalEvent(event) &&
-      (mentionsStreams(currentHostFunction.top.contract) ||
-        mayExecute(inv, after = false) {
-          case r if isRecordOf(r, event) => workMayPrecede(r)
-        })
+    (mentionsStreams(currentHostFunction.top.contract) ||
+      mayExecute(inv, after = false, alwaysWaits(isWait)) {
+        case r if isRecordOf(r, event) => recordMayHold(r)
+      })
+  }
+
+  /** Whether the record of an event may take anything from its stream. */
+  private def recordMayHold(record: Node[Pre]): Boolean =
+    workMayPrecede(record) &&
+      (record match {
+        case CPPInvocation(_, _ +: stream, _, _) =>
+          streamKey(stream.headOption) match {
+            case key: LocalStream => workMayBePending(record, key)
+            case _ => true
+          }
+        case _ => true
+      })
 
   /** The work before an event is done, for the host. */
   private def cudaSynchronizeEvent(inv: CPPInvocation[Pre], event: Expr[Pre])(
