@@ -4489,4 +4489,65 @@ void wait(/*@ device @*/ /*@unique<1>*/ int* d, int n, cudaStream_t s) {
   cudaStreamSynchronize(s);
 }
 """
+
+  // The analysis of where permissions come from sees that a predicate can hold those of a stream
+  vercors should verify using silicon in "predicate in a loop invariant with a view of a stream, and work" cuda
+    """#include <cuda_runtime.h>
+/*@
+  resource data(bool launched, int s, unique<1> int* d, int n) =
+    d != NULL ** \pointer_length(d) == n **
+    (!launched ==> (\forall* int i; 0 <= i && i < n; Perm({:d[i]:}, write))) **
+    (launched ==> (\forall* int i; 0 <= i && i < n; Perm({:\stream_view(s, d)[i]:}, write)));
+@*/
+
+/*@
+  requires cuda_assume_streams_succeed() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
+  context s > 0 && t > 0 && s != t;
+  context cuda_stream(s) ** cuda_stream(t);
+  requires data(false, s, d, 128);
+  ensures data(true, s, d, 128);
+@*/
+void repeat(/*@ device @*/ /*@unique<1>*/ int* d, cudaStream_t s, cudaStream_t t) {
+  /*@
+    loop_invariant 0 <= j && j <= 10;
+    loop_invariant cuda_stream(s) ** cuda_stream(t);
+    loop_invariant data(j > 0, s, d, 128);
+  @*/
+  for (int j = 0; j < 10; j++) {
+    //@ unfold data(j > 0, s, d, 128);
+    cudaMemsetAsync(d, 0, 128 * sizeof(int), s);
+    //@ fold data(true, s, d, 128);
+  }
+}
+"""
+
+  vercors should fail withCode "preFailed:perm" using silicon in "predicate in a loop invariant with a view of a stream, and work on another stream" cuda
+    """#include <cuda_runtime.h>
+/*@
+  resource data(bool launched, int s, unique<1> int* d, int n) =
+    d != NULL ** \pointer_length(d) == n **
+    (!launched ==> (\forall* int i; 0 <= i && i < n; Perm({:d[i]:}, write))) **
+    (launched ==> (\forall* int i; 0 <= i && i < n; Perm({:\stream_view(s, d)[i]:}, write)));
+@*/
+
+/*@
+  requires cuda_assume_streams_succeed() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
+  context s > 0 && t > 0 && s != t;
+  context cuda_stream(s) ** cuda_stream(t);
+  requires data(true, s, d, 128);
+  ensures data(true, s, d, 128);
+@*/
+void repeat(/*@ device @*/ /*@unique<1>*/ int* d, cudaStream_t s, cudaStream_t t) {
+  /*@
+    loop_invariant 0 <= j && j <= 10;
+    loop_invariant cuda_stream(s) ** cuda_stream(t);
+    loop_invariant data(true, s, d, 128);
+  @*/
+  for (int j = 0; j < 10; j++) {
+    //@ unfold data(true, s, d, 128);
+    cudaMemsetAsync(d, 0, 128 * sizeof(int), t);
+    //@ fold data(true, s, d, 128);
+  }
+}
+"""
 }

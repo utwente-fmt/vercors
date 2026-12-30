@@ -106,7 +106,8 @@ case class StreamOwnership[G](proc: Procedure[G]) {
   private def mentionsViews(n: Node[G]): Boolean =
     n.exists {
       case _: StreamView[G] => true
-      case _: PredicateApplyExpr[G] | _: FoldTarget[G] => true
+      // (Also in Perm(p(..), write), which p(..) is at this point)
+      case _: ApplyAnyPredicate[G] | _: FoldTarget[G] => true
     }
 
   private lazy val assigned: Set[Variable[G]] =
