@@ -39,12 +39,25 @@
  * every barrier of fwtBatch1Kernel, the threads exchange the shared memory accordingly.
  *
  * Use --opaque-bitwise-operators: the bit operations are then arithmetic on powers of two.
+ * Use also --no-infer-heap-context-into-frame and --no-dead-code-check, which save time.
  */
 
 #include <cooperative_groups.h>
 #include <cuda_runtime.h>
 
 namespace cg = cooperative_groups;
+
+// The thread that has element k in the stage with this stride
+/*@
+  requires 0 <= k && k < 2048;
+  ensures 0 <= \result && \result < 512;
+  pure int owner(int stride, int k) =
+    stride == 512 ? k % 512 :
+    stride == 128 ? k / 512 * 128 + k % 128 :
+    stride == 32 ? k / 128 * 32 + k % 32 :
+    stride == 8 ? k / 32 * 8 + k % 8 :
+    k / 8 * 2 + k % 2;
+@*/
 
 /*@
   extract_body
@@ -89,11 +102,7 @@ __global__ void fwtBatch1Kernel(/*@unique<1>*/ float *d_Output, /*@unique<1>*/ f
     //@ ghost int last = 512;
     /*@
       loop_invariant (stride == 512 && last == 512) || (stride == 128 && last == 512) || (stride == 32 && last == 128) || (stride == 8 && last == 32) || (stride == 2 && last == 8) || (stride == 0 && last == 2);
-      loop_invariant (\forall* int k; last == 512 && 0 <= k && k < 2048 && threadIdx.x == k / 2048 * 512 + k % 512; Perm({:s_data[k]:}, write));
-      loop_invariant (\forall* int k; last == 128 && 0 <= k && k < 2048 && threadIdx.x == k / 512 * 128 + k % 128; Perm({:s_data[k]:}, write));
-      loop_invariant (\forall* int k; last == 32 && 0 <= k && k < 2048 && threadIdx.x == k / 128 * 32 + k % 32; Perm({:s_data[k]:}, write));
-      loop_invariant (\forall* int k; last == 8 && 0 <= k && k < 2048 && threadIdx.x == k / 32 * 8 + k % 8; Perm({:s_data[k]:}, write));
-      loop_invariant (\forall* int k; last == 2 && 0 <= k && k < 2048 && threadIdx.x == k / 8 * 2 + k % 2; Perm({:s_data[k]:}, write));
+      loop_invariant (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == owner(last, k); Perm({:s_data[k]:}, write));
       decreases stride;
     @*/
     for (int stride = N >> 2; stride > 0; stride >>= 2) {
@@ -104,18 +113,10 @@ __global__ void fwtBatch1Kernel(/*@unique<1>*/ float *d_Output, /*@unique<1>*/ f
         int i3 = i2 + stride;
 
         /*@
-          requires (\forall* int k; last == 512 && 0 <= k && k < 2048 && threadIdx.x == k / 2048 * 512 + k % 512; Perm({:s_data[k]:}, write));
-          requires (\forall* int k; last == 128 && 0 <= k && k < 2048 && threadIdx.x == k / 512 * 128 + k % 128; Perm({:s_data[k]:}, write));
-          requires (\forall* int k; last == 32 && 0 <= k && k < 2048 && threadIdx.x == k / 128 * 32 + k % 32; Perm({:s_data[k]:}, write));
-          requires (\forall* int k; last == 8 && 0 <= k && k < 2048 && threadIdx.x == k / 32 * 8 + k % 8; Perm({:s_data[k]:}, write));
-          requires (\forall* int k; last == 2 && 0 <= k && k < 2048 && threadIdx.x == k / 8 * 2 + k % 2; Perm({:s_data[k]:}, write));
+          requires (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == owner(last, k); Perm({:s_data[k]:}, write));
           requires (stride == 512 && last == 512) || (stride == 128 && last == 512) || (stride == 32 && last == 128) || (stride == 8 && last == 32) || (stride == 2 && last == 8) || (stride == 0 && last == 2);
           requires stride > 0;
-          ensures (\forall* int k; stride == 512 && 0 <= k && k < 2048 && threadIdx.x == k / 2048 * 512 + k % 512; Perm({:s_data[k]:}, write));
-          ensures (\forall* int k; stride == 128 && 0 <= k && k < 2048 && threadIdx.x == k / 512 * 128 + k % 128; Perm({:s_data[k]:}, write));
-          ensures (\forall* int k; stride == 32 && 0 <= k && k < 2048 && threadIdx.x == k / 128 * 32 + k % 32; Perm({:s_data[k]:}, write));
-          ensures (\forall* int k; stride == 8 && 0 <= k && k < 2048 && threadIdx.x == k / 32 * 8 + k % 8; Perm({:s_data[k]:}, write));
-          ensures (\forall* int k; stride == 2 && 0 <= k && k < 2048 && threadIdx.x == k / 8 * 2 + k % 2; Perm({:s_data[k]:}, write));
+          ensures (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == owner(stride, k); Perm({:s_data[k]:}, write));
         @*/
         cg::sync(cta);
         //@ ghost last = stride;
@@ -152,6 +153,7 @@ __global__ void fwtBatch1Kernel(/*@unique<1>*/ float *d_Output, /*@unique<1>*/ f
           assert 0 <= i3 && i3 < 2048 && i3 / 8 * 2 + i3 % 2 == pos;
         }
         @*/
+        //@ assert owner(stride, i0) == pos && owner(stride, i1) == pos && owner(stride, i2) == pos && owner(stride, i3) == pos;
         float D0 = s_data[i0];
         float D1 = s_data[i1];
         float D2 = s_data[i2];
@@ -170,25 +172,12 @@ __global__ void fwtBatch1Kernel(/*@unique<1>*/ float *d_Output, /*@unique<1>*/ f
         T          = D2;
         s_data[i2] = D2 + D3;
         s_data[i3] = T - D3;
-        /*@ ghost
-        if (stride == 512) {
-          assert (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == k / 2048 * 512 + k % 512; Perm({:s_data[k]:}, write));
-        } else if (stride == 128) {
-          assert (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == k / 512 * 128 + k % 128; Perm({:s_data[k]:}, write));
-        } else if (stride == 32) {
-          assert (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == k / 128 * 32 + k % 32; Perm({:s_data[k]:}, write));
-        } else if (stride == 8) {
-          assert (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == k / 32 * 8 + k % 8; Perm({:s_data[k]:}, write));
-        } else {
-          assert (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == k / 8 * 2 + k % 2; Perm({:s_data[k]:}, write));
-        }
-        @*/
     }
 
     // Do single radix-2 stage for odd power of two
     if (log2N & 1) {
         /*@
-          requires (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == k / 8 * 2 + k % 2; Perm({:s_data[k]:}, write));
+          requires (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == owner(2, k); Perm({:s_data[k]:}, write));
           ensures (\forall* int k; 0 <= k && k < 2048 && threadIdx.x == k / 2 % 512; Perm({:s_data[k]:}, write));
         @*/
         cg::sync(cta);
