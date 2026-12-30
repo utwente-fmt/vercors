@@ -15,11 +15,8 @@ for name in "$@"; do
   [ -f "$file" ] || { echo "$name: there is no file $file"; bad=1; continue; }
   test=$(grep -F "example \"concepts/cuda-samples/$name.cu\"" \
     test/main/vct/test/integration/examples/GpgpuSpec.scala | grep "vercors should" | head -1)
-  case $name in  # this one takes too long for a regression test
-    sortingNetworks_oddEvenMergeSortShared) flags="--opaque-bitwise-operators --no-dead-code-check" ;;
-    # what comes before the file: flags("--a", "--b") or flag "--a" flag "b"
-    *) flags=$(sed 's/ example ".*//; s/withCode "[^"]*"//' <<< "$test" | grep -oE '"[^"]*"' | tr -d '"' | tr '\n' ' ') ;;
-  esac
+  # what comes before the file: flags("--a", "--b") or flag "--a" flag "b"
+  flags=$(sed 's/ example ".*//; s/withCode "[^"]*"//' <<< "$test" | grep -oE '"[^"]*"' | tr -d '"' | tr '\n' ' ')
   [[ $flags == *checkTimeout* ]] || flags="--backend-option=--checkTimeout=100 $flags"
   want=0; [[ $test == *"should fail"* ]] && want=1
   echo "== $name: vct --release-mode $flags$file"

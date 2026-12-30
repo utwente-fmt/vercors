@@ -2024,6 +2024,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicMergeShared.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_bitonicMergeGlobal.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/sortingNetworks_oddEvenMergeGlobal.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check", "--backend-option", "--checkTimeout=100") example "concepts/cuda-samples/sortingNetworks_oddEvenMergeSortShared.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/sortingNetworks.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/simpleAttributes.cu"
   vercors should fail withCode "ptrPerm" using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/simpleAttributes_race.cu"
@@ -2049,7 +2050,6 @@ __device__ void inc(int* p) {
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_pipeline_original.cu"
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_pipeline_four.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check", "--backend-option", "--checkTimeout=100") example "concepts/cuda-samples/globalToShmem_pipeline.cu"
-  // Not sortingNetworks_oddEvenMergeSortShared.cu: it takes 8 minutes, and a test can take 5
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check", "--backend-option", "--moreJoins=1") example "concepts/cuda-samples/dwtHaar1D_kernels.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check", "--opaque-bitwise-operators") example "concepts/cuda-samples/dwtHaar1D.cu"
   vercors should verify using silicon example "concepts/cuda-samples/SobolQRNG_kernel.cu"
