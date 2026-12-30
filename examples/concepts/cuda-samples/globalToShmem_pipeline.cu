@@ -41,8 +41,8 @@
  * Also changed: the condition of the inner loop, which is wrong in the sample. See
  * globalToShmem_pipeline_original.cu. Here at most 3 stages are loaded ahead.
  *
- * Verified: memory safety and race freedom, for the default sizes of the sample (1280 by 1280). It
- * takes 8 minutes, which is too long for a regression test.
+ * Verified: memory safety and race freedom, for the default sizes of the sample (1280 by 1280). The
+ * inner loop does not mention the buffer of the iteration before, which it does not use.
  *
  * Use --no-infer-heap-context-into-frame and --no-dead-code-check, which save time.
  */
@@ -190,20 +190,12 @@ __global__ void MatrixMulAsyncCopyMultiStage(/*@unique<1>*/ float *C, /*@unique<
           loop_invariant (\forall* int k; 0 <= k && k < 1638400; Perm({:B[k]:}, 1\3276800));
           loop_invariant stageIn(0, i) < iStage ==> copying(stageIn(0, i), &As[0][threadIdx.y][threadIdx.x]) ** copying(stageIn(0, i), &Bs[0][threadIdx.y][threadIdx.x]);
           loop_invariant stageIn(0, i) >= iStage && !(i > 0 && stageIn(0, i) == i + 3) ==> Perm({:As[0][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[0][threadIdx.y][threadIdx.x]:}, write);
-          loop_invariant i > 0 && stageIn(0, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:As[0][threadIdx.y][k]:}, 1\16));
-          loop_invariant i > 0 && stageIn(0, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:Bs[0][k][threadIdx.x]:}, 1\16));
           loop_invariant stageIn(1, i) < iStage ==> copying(stageIn(1, i), &As[1][threadIdx.y][threadIdx.x]) ** copying(stageIn(1, i), &Bs[1][threadIdx.y][threadIdx.x]);
           loop_invariant stageIn(1, i) >= iStage && !(i > 0 && stageIn(1, i) == i + 3) ==> Perm({:As[1][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[1][threadIdx.y][threadIdx.x]:}, write);
-          loop_invariant i > 0 && stageIn(1, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:As[1][threadIdx.y][k]:}, 1\16));
-          loop_invariant i > 0 && stageIn(1, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:Bs[1][k][threadIdx.x]:}, 1\16));
           loop_invariant stageIn(2, i) < iStage ==> copying(stageIn(2, i), &As[2][threadIdx.y][threadIdx.x]) ** copying(stageIn(2, i), &Bs[2][threadIdx.y][threadIdx.x]);
           loop_invariant stageIn(2, i) >= iStage && !(i > 0 && stageIn(2, i) == i + 3) ==> Perm({:As[2][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[2][threadIdx.y][threadIdx.x]:}, write);
-          loop_invariant i > 0 && stageIn(2, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:As[2][threadIdx.y][k]:}, 1\16));
-          loop_invariant i > 0 && stageIn(2, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:Bs[2][k][threadIdx.x]:}, 1\16));
           loop_invariant stageIn(3, i) < iStage ==> copying(stageIn(3, i), &As[3][threadIdx.y][threadIdx.x]) ** copying(stageIn(3, i), &Bs[3][threadIdx.y][threadIdx.x]);
           loop_invariant stageIn(3, i) >= iStage && !(i > 0 && stageIn(3, i) == i + 3) ==> Perm({:As[3][threadIdx.y][threadIdx.x]:}, write) ** Perm({:2:Bs[3][threadIdx.y][threadIdx.x]:}, write);
-          loop_invariant i > 0 && stageIn(3, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:As[3][threadIdx.y][k]:}, 1\16));
-          loop_invariant i > 0 && stageIn(3, i) == i + 3 ==> (\forall* int k; 0 <= k && k < 16; Perm({:Bs[3][k][threadIdx.x]:}, 1\16));
           decreases 80 - iStage;
         @*/
         for (; aStage <= aEnd && aStage < a + aStep * (maxPipelineStages - 1); aStage += aStep, bStage += bStep) {
