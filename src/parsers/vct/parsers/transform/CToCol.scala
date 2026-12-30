@@ -468,6 +468,7 @@ case class CToCol[G](
             GpgpuBarrier(
               AstBuildHelpers.foldStar[G](c.consume(c.requires)),
               AstBuildHelpers.foldStar[G](c.consume(c.ensures)),
+              AstBuildHelpers.tt[G],
               convert(specifier),
             )(blame(stat))
           },

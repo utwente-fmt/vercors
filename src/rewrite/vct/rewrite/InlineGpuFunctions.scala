@@ -21,14 +21,14 @@ import scala.collection.mutable
 case object InlineGpuFunctions extends RewriterBuilder {
   override def key: String = "inlineGpuFunctions"
   override def desc: String =
-    "Inline the device functions with barriers or thread indices in kernels."
+    "Inline the device functions with barriers, atomics or thread indices in kernels."
 
   case class EarlyReturn(call: Node[_], ret: Node[_]) extends UserError {
     override def code: String = "gpuFunctionReturn"
     override def text: String =
       Message.messagesInContext(
         call.o ->
-          "This function has a barrier or uses the index of the thread, so its body is put here, ...",
+          "This function has a barrier or an atomic, or uses the index of the thread, so its body is put here, ...",
         ret.o -> "... but that is only supported for a return at the end.",
       )
   }
@@ -37,7 +37,7 @@ case object InlineGpuFunctions extends RewriterBuilder {
     override def code: String = "gpuFunctionRecursive"
     override def text: String =
       call.o.messageInContext(
-        "This function has a barrier or uses the index of the thread, so it cannot be recursive."
+        "This function has a barrier or an atomic, or uses the index of the thread, so it cannot be recursive."
       )
   }
 
@@ -45,7 +45,7 @@ case object InlineGpuFunctions extends RewriterBuilder {
     override def code: String = "gpuFunctionCall"
     override def text: String =
       call.o.messageInContext(
-        "This function has a barrier or uses the index of the thread. It can only be called in a statement that always executes the call, such as `x = f(y);`, and not in a condition or a specification."
+        "This function has a barrier or an atomic, or uses the index of the thread. It can only be called in a statement that always executes the call, such as `x = f(y);`, and not in a condition or a specification."
       )
   }
 }
@@ -66,7 +66,9 @@ case class InlineGpuFunctions[Pre <: Generation]() extends Rewriter[Pre] {
 
   private def needsKernel(n: Node[Pre]): Boolean =
     n.exists {
-      case _: GpgpuBarrier[Pre] => true
+      case _: GpgpuBarrier[Pre] | _: GpgpuAtomicUpdate[Pre] |
+          _: GpgpuAtomic[Pre] =>
+        true
       case _: GpuThreadIdx[Pre] | _: GpuBlockIdx[Pre] | _: GpuBlockDim[Pre] |
           _: GpuGridDim[Pre] | _: GpuLinearId[Pre] =>
         true

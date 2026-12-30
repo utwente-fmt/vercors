@@ -3203,9 +3203,13 @@ final case class GpuGlobalMemoryFence[G]()(implicit val o: Origin)
 final case class GpuZeroMemoryFence[G](value: BigInt)(implicit val o: Origin)
     extends GpuMemoryFence[G] with GpuZeroMemoryFenceImpl[G]
 
+/** The kernel invariant of a barrier holds from this barrier until the next one
+  * of the block, for the atomics in between.
+  */
 final case class GpgpuBarrier[G](
     requires: Expr[G],
     ensures: Expr[G],
+    kernelInvariant: Expr[G],
     specifiers: Seq[GpuMemoryFence[G]],
 )(val blame: Blame[KernelBarrierFailure])(implicit val o: Origin)
     extends CompositeStatement[G]

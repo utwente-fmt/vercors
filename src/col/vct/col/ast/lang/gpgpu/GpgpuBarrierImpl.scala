@@ -10,6 +10,7 @@ trait GpgpuBarrierImpl[G] extends GpgpuBarrierOps[G] {
     Doc.stack(Seq(
       DocUtil.clauses("requires", requires),
       DocUtil.clauses("ensures", ensures),
+      DocUtil.clauses("kernel_invariant", kernelInvariant),
     ))
 
   override def layout(implicit ctx: Ctx): Doc =

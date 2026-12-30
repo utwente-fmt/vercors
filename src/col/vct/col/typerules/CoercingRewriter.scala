@@ -5193,8 +5193,8 @@ abstract class CoercingRewriter[Pre <: Generation]()
       case Goto(lbl) => Goto(lbl)
       case a @ GpgpuAtomic(impl, before, after) =>
         GpgpuAtomic(impl, before, after)(a.blame)
-      case b @ GpgpuBarrier(requires, ensures, specifier) =>
-        GpgpuBarrier(res(requires), res(ensures), specifier)(b.blame)
+      case b @ GpgpuBarrier(requires, ensures, inv, specifier) =>
+        GpgpuBarrier(res(requires), res(ensures), res(inv), specifier)(b.blame)
       case StreamSynchronize(stream, giveBack, pointers, more) =>
         StreamSynchronize(
           int(stream),

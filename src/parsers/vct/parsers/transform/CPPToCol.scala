@@ -511,6 +511,7 @@ case class CPPToCol[G](
             GpgpuBarrier(
               AstBuildHelpers.foldStar[G](c.consume(c.requires)),
               AstBuildHelpers.foldStar[G](c.consume(c.ensures)),
+              AstBuildHelpers.foldStar[G](c.consume(c.kernel_invariant)),
               convert(specifier),
             )(blame(stmnt))
           },
@@ -552,6 +553,7 @@ case class CPPToCol[G](
         GpgpuBarrier(
           AstBuildHelpers.foldStar[G](c.consume(c.requires)),
           AstBuildHelpers.foldStar[G](c.consume(c.ensures)),
+          AstBuildHelpers.foldStar[G](c.consume(c.kernel_invariant)),
           Seq(GpuLocalMemoryFence[G](), GpuGlobalMemoryFence[G]()),
         )(blame(stmnt))
       },

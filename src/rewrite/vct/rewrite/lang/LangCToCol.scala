@@ -1458,6 +1458,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     GpgpuBarrier[Post](
       rw.dispatch(barrier.requires),
       rw.dispatch(barrier.ensures),
+      rw.dispatch(barrier.kernelInvariant),
       barrier.specifiers.map(rw.dispatch),
     )(barrier.blame)
   }

@@ -2053,6 +2053,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/scan_kernels.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check", "--opaque-bitwise-operators") example "concepts/cuda-samples/scan.cu"
   vercors should verify using silicon example "concepts/cuda-samples/mergeHistogram_kernels.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/histogram.cu"
   vercors should verify using silicon example "concepts/cuda-samples/simpleMultiCopy.cu"
   // The host uses the buffers before it waits for the event
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/simpleMultiCopy_race.cu"
@@ -3964,6 +3965,189 @@ void f() {
     t = s;
     t.a[0] = 1;
     //@ assert s.a[0] == 1;
+}
+"""
+
+  vercors should verify using silicon flags "--no-infer-heap-context-into-frame" in "Kernel invariant between two barriers" cuda
+    """#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere out != NULL && \pointer_length(out) == 64;
+  context Perm({:out[\gtid]:}, write);
+  requires Perm({:s[threadIdx.x]:}, write);
+@*/
+__global__ void k(/*@unique<1>*/ int *out) {
+  __shared__ int s[32];
+  s[threadIdx.x] = 0;
+  /*@
+    requires Perm({:s[threadIdx.x]:}, write);
+    requires {:s[threadIdx.x]:} == 0;
+    kernel_invariant (\forall* int i; 0 <= i && i < 32; Perm({:s[i]:}, write));
+    kernel_invariant (\forall int i; 0 <= i && i < 32; {:s[i]:} >= 0);
+  @*/
+  __syncthreads();
+  atomicAdd(&s[threadIdx.x / 2], 1);
+  /*@
+    ensures Perm({:s[threadIdx.x]:}, write) ** {:s[threadIdx.x]:} >= 0;
+  @*/
+  __syncthreads();
+  //@ assert s[threadIdx.x] >= 0;
+  out[blockIdx.x * 32 + threadIdx.x] = s[threadIdx.x];
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon flags "--no-infer-heap-context-into-frame" in "Plain read while the kernel invariant of a barrier holds" cuda
+    """#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere out != NULL && \pointer_length(out) == 64;
+  context Perm({:out[\gtid]:}, write);
+  requires Perm({:s[threadIdx.x]:}, write);
+@*/
+__global__ void k(/*@unique<1>*/ int *out) {
+  __shared__ int s[32];
+  s[threadIdx.x] = 0;
+  /*@
+    requires Perm({:s[threadIdx.x]:}, write);
+    requires {:s[threadIdx.x]:} == 0;
+    kernel_invariant (\forall* int i; 0 <= i && i < 32; Perm({:s[i]:}, write));
+    kernel_invariant (\forall int i; 0 <= i && i < 32; {:s[i]:} >= 0);
+  @*/
+  __syncthreads();
+  atomicAdd(&s[threadIdx.x / 2], 1);
+  int t = s[threadIdx.x];
+  /*@
+    ensures Perm({:s[threadIdx.x]:}, write) ** {:s[threadIdx.x]:} >= 0;
+  @*/
+  __syncthreads();
+  //@ assert s[threadIdx.x] >= 0;
+  out[blockIdx.x * 32 + threadIdx.x] = s[threadIdx.x];
+}
+"""
+
+  vercors should fail withCode "ptrPerm" using silicon flags "--no-infer-heap-context-into-frame" in "Atomic after the kernel invariant of a barrier ended" cuda
+    """#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere out != NULL && \pointer_length(out) == 64;
+  context Perm({:out[\gtid]:}, write);
+  requires Perm({:s[threadIdx.x]:}, write);
+@*/
+__global__ void k(/*@unique<1>*/ int *out) {
+  __shared__ int s[32];
+  s[threadIdx.x] = 0;
+  /*@
+    requires Perm({:s[threadIdx.x]:}, write);
+    requires {:s[threadIdx.x]:} == 0;
+    kernel_invariant (\forall* int i; 0 <= i && i < 32; Perm({:s[i]:}, write));
+    kernel_invariant (\forall int i; 0 <= i && i < 32; {:s[i]:} >= 0);
+  @*/
+  __syncthreads();
+  atomicAdd(&s[threadIdx.x / 2], 1);
+  /*@
+    ensures Perm({:s[threadIdx.x]:}, write) ** {:s[threadIdx.x]:} >= 0;
+  @*/
+  __syncthreads();
+  atomicAdd(&s[threadIdx.x / 2], 1);
+  out[blockIdx.x * 32 + threadIdx.x] = s[threadIdx.x];
+}
+"""
+
+  vercors should fail withCode "notMaintained:false" using silicon flags "--no-infer-heap-context-into-frame" in "Atomic that breaks the kernel invariant of a barrier" cuda
+    """#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere out != NULL && \pointer_length(out) == 64;
+  context Perm({:out[\gtid]:}, write);
+  requires Perm({:s[threadIdx.x]:}, write);
+@*/
+__global__ void k(/*@unique<1>*/ int *out) {
+  __shared__ int s[32];
+  s[threadIdx.x] = 0;
+  /*@
+    requires Perm({:s[threadIdx.x]:}, write);
+    requires {:s[threadIdx.x]:} == 0;
+    kernel_invariant (\forall* int i; 0 <= i && i < 32; Perm({:s[i]:}, write));
+    kernel_invariant (\forall int i; 0 <= i && i < 32; {:s[i]:} >= 0);
+  @*/
+  __syncthreads();
+  atomicAdd(&s[threadIdx.x / 2], -1);
+  /*@
+    ensures Perm({:s[threadIdx.x]:}, write) ** {:s[threadIdx.x]:} >= 0;
+  @*/
+  __syncthreads();
+  //@ assert s[threadIdx.x] >= 0;
+  out[blockIdx.x * 32 + threadIdx.x] = s[threadIdx.x];
+}
+"""
+
+  vercors should fail withCode "barrierInvariant:false" using silicon flags "--no-infer-heap-context-into-frame" in "Kernel invariant of a barrier that does not hold yet" cuda
+    """#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere out != NULL && \pointer_length(out) == 64;
+  context Perm({:out[\gtid]:}, write);
+  requires Perm(s[threadIdx.x], write);
+@*/
+__global__ void k(/*@unique<1>*/ int *out) {
+  __shared__ int s[32];
+  s[threadIdx.x] = 0;
+  /*@
+    requires Perm(s[threadIdx.x], write);
+    
+    kernel_invariant (\forall* int i; 0 <= i && i < 32; Perm({:s[i]:}, write));
+    kernel_invariant (\forall int i; 0 <= i && i < 32; {:s[i]:} >= 0);
+  @*/
+  __syncthreads();
+  atomicAdd(&s[threadIdx.x / 2], 1);
+  /*@
+    ensures Perm(s[threadIdx.x], write) ** s[threadIdx.x] >= 0;
+  @*/
+  __syncthreads();
+  //@ assert s[threadIdx.x] >= 0;
+  out[blockIdx.x * 32 + threadIdx.x] = s[threadIdx.x];
+}
+"""
+
+  vercors should error withCode "wrongBarrierInvariant" in "Kernel invariant of a barrier about one thread" cuda
+    """// vercors-only: the mistake is only in the specification
+#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere out != NULL && \pointer_length(out) == 64;
+  context Perm({:out[\gtid]:}, write);
+  requires Perm(s[threadIdx.x], write);
+@*/
+__global__ void k(/*@unique<1>*/ int *out) {
+  __shared__ int s[32];
+  s[threadIdx.x] = 0;
+  /*@
+    requires Perm(s[threadIdx.x], write);
+    requires s[threadIdx.x] == 0;
+    kernel_invariant (\forall* int i; 0 <= i && i < 32; Perm({:s[i]:}, write));
+    kernel_invariant threadIdx.x >= 0;
+    kernel_invariant (\forall int i; 0 <= i && i < 32; {:s[i]:} >= 0);
+  @*/
+  __syncthreads();
+  atomicAdd(&s[threadIdx.x / 2], 1);
+  /*@
+    ensures Perm(s[threadIdx.x], write) ** s[threadIdx.x] >= 0;
+  @*/
+  __syncthreads();
+  //@ assert s[threadIdx.x] >= 0;
+  out[blockIdx.x * 32 + threadIdx.x] = s[threadIdx.x];
 }
 """
 }

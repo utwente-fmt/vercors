@@ -7385,7 +7385,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
     rw.c
       .getNonContext(unfoldStar(barrier.requires), unfoldStar(barrier.ensures))
-      .flatMap(scan).toSet
+      .flatMap(scan).toSet ++ scan(barrier.kernelInvariant)
   }
 
   def gpuBarrier(barrier: GpgpuBarrier[Pre]): Statement[Post] = {
@@ -7410,6 +7410,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     GpgpuBarrier[Post](
       rw.dispatch(barrier.requires),
       rw.dispatch(barrier.ensures),
+      rw.dispatch(barrier.kernelInvariant),
       barrier.specifiers.map(rw.dispatch),
     )(barrier.blame)(barrier.o)
   }

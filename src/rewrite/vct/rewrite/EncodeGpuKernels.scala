@@ -263,6 +263,30 @@ case object EncodeGpuKernels extends RewriterBuilderArg[Option[(Int, Int)]] {
       kernel.blame.blame(KernelCallableFailure(error))
   }
 
+  private case class WrongBarrierInvariant(e: Node[_], reason: String)
+      extends UserError {
+    override def code: String = "wrongBarrierInvariant"
+    override def text: String =
+      e.o.messageInContext(
+        s"The kernel_invariant of a barrier holds for all threads of the block, so it cannot contain this: $reason"
+      )
+  }
+
+  /** An atomic does not maintain the kernel invariant of the last barrier */
+  private case class BarrierInvariantNotMaintained(
+      blame: Blame[ParInvariantNotMaintained],
+      atomic: () => ParAtomic[_],
+  ) extends Blame[ExhaleFailed] {
+    override def blame(error: ExhaleFailed): Unit =
+      blame.blame(ParInvariantNotMaintained(error.failure, atomic()))
+  }
+
+  private case class BarrierInvariantNotEstablished(barrier: GpgpuBarrier[_])
+      extends Blame[ExhaleFailed] {
+    override def blame(error: ExhaleFailed): Unit =
+      barrier.blame.blame(KernelBarrierInvariantBroken(error.failure, barrier))
+  }
+
   private case class KernelBarrierAssertFailed(barrier: GpgpuBarrier[_])
       extends Blame[AssertFailed] {
     override def blame(error: AssertFailed): Unit =
@@ -352,6 +376,13 @@ case class EncodeGpuKernels[Pre <: Generation](
       currentSharedInvariant.topOption.toSeq.map(_.ref[ParInvariantDecl[Post]])
   private val currentInvariant: ScopedStack[ParInvariantDecl[Post]] =
     ScopedStack()
+
+  // The kernel invariant of the last barrier, for the statements before the next
+  // barrier
+  private val currentBarrierInvariant: ScopedStack[Option[Expr[Pre]]] =
+    ScopedStack()
+  private def barrierInvariant: Option[Expr[Pre]] =
+    currentBarrierInvariant.topOption.flatten
 
   private val currentKernel: ScopedStack[GpuKernel[Pre]] = ScopedStack()
   private val dynamicSharedSize: SuccessionMap[Variable[Pre], Variable[Post]] =
@@ -452,17 +483,34 @@ case class EncodeGpuKernels[Pre <: Generation](
     }
     if (atomics.isEmpty)
       return
+    // A local pointer into an array, when it gets no other value
+    val assigned: Map[Variable[Pre], Seq[Option[Variable[Pre]]]] =
+      body.collect { case Assign(Local(Ref(v)), value) => (v, base(value)) }
+        .groupMap(_._1)(_._2)
+    def resolve(
+        v: Variable[Pre],
+        seen: Set[Variable[Pre]] = Set(),
+    ): Variable[Pre] =
+      assigned.getOrElse(v, Nil).distinct match {
+        case Seq(Some(array)) if !seen.contains(v) => resolve(array, seen + v)
+        case _ => v
+      }
     val atomicBases =
       body.collect { case a: GpgpuAtomicUpdate[Pre] => base(a.location) }
-        .flatten.toSet
+        .flatten.map(resolve(_)).toSet
     // Ghost memory (given arguments) is not ordered by the hardware
     val ghost = kernel.contract.givenArgs.toSet
-    val other = kernel.contract.kernelInvariant.collectFirst {
-      case p @ Perm(loc, _)
-          if base(loc)
-            .exists(b => !atomicBases.contains(b) && !ghost.contains(b)) =>
-        p
-    }
+    val invariants =
+      kernel.contract.kernelInvariant +: body.collect {
+        case b: GpgpuBarrier[Pre] => b.kernelInvariant
+      }
+    val other =
+      invariants.flatMap(_.collect {
+        case p @ Perm(loc, _)
+            if base(loc)
+              .exists(b => !atomicBases.contains(b) && !ghost.contains(b)) =>
+          p
+      }).headOption
     if (other.isEmpty)
       return
     def isFence(n: Node[Pre]): Boolean =
@@ -1400,6 +1448,88 @@ case class EncodeGpuKernels[Pre <: Generation](
       )
   }
 
+  private def startedInvariant(barrier: GpgpuBarrier[Pre]): Option[Expr[Pre]] =
+    Option.when(barrier.kernelInvariant != tt[Pre])(barrier.kernelInvariant)
+
+  /** Everything in the kernel invariant of a barrier must be the same for all
+    * threads of the block, at every moment.
+    */
+  private def checkBarrierInvariant(inv: Expr[Pre]): Unit = {
+    val kernel = currentKernel.top
+    val bound = inv.collect { case b: Binder[Pre] => b.bindings }.flatten.toSet
+    val assigned =
+      kernel.body.toSeq.flatMap(_.collect {
+        case Assign(Local(Ref(v)), _) => v
+        case PreAssignExpression(Local(Ref(v)), _) => v
+        case PostAssignExpression(Local(Ref(v)), _) => v
+      }).toSet
+    val constant = (kernel.params.toSet ++ kernel.contract.givenArgs)
+      .filterNot(v => assigned.contains(v)) ++ sharedVariables(kernel) ++ bound
+    inv.foreach {
+      case e @ (_: GpuThreadIdx[Pre] | _: LocalThreadId[Pre] |
+          _: GlobalThreadId[Pre] | _: GpuLinearId[Pre]) =>
+        throw WrongBarrierInvariant(e, "it differs for the threads")
+      case e @ Local(Ref(v)) if !constant.contains(v) =>
+        throw WrongBarrierInvariant(e, "it is a variable of one thread")
+      case e: Old[Pre] =>
+        throw WrongBarrierInvariant(e, "\\old has no meaning here")
+      case _ =>
+    }
+  }
+
+  private def flatten(s: Statement[Pre]): Seq[Statement[Pre]] =
+    s match {
+      case Block(stats) => stats.flatMap(flatten)
+      case other => Seq(other)
+    }
+
+  /** Statements with barriers in between, where barriers may have a kernel
+    * invariant. That invariant holds until the next barrier: the next one in
+    * this block of statements ends it, and gives its permissions back to the
+    * threads. When the next barrier is somewhere else (in a loop, or a branch),
+    * then the invariant and its permissions are lost there. So it is only used
+    * where all other threads of the block are between the same two barriers.
+    */
+  private def dispatchPhases(
+      stats: Seq[Statement[Pre]]
+  )(implicit o: Origin): Statement[Post] = {
+    var phase: Option[Expr[Pre]] = None
+    Block(stats.map {
+      case barrier: GpgpuBarrier[Pre] =>
+        startedInvariant(barrier).foreach(checkBarrierInvariant)
+        val res = currentBarrierInvariant.having(phase) { dispatch(barrier) }
+        phase = startedInvariant(barrier)
+        res
+      case stat =>
+        // A label may be reached from before the barrier
+        val ends = stat.exists { case _: GpgpuBarrier[Pre] | _: Label[Pre] =>
+          true
+        }
+        if (ends)
+          phase = None
+        currentBarrierInvariant.having(phase) { dispatch(stat) }
+    })
+  }
+
+  private def parAtomic(
+      body: Seq[Statement[Post]],
+      blame: Blame[ParInvariantNotMaintained],
+  )(implicit o: Origin): Statement[Post] = {
+    lazy val atomic: ParAtomic[Post] =
+      ParAtomic[Post](
+        invariants,
+        Block(
+          barrierInvariant.map(i => Inhale(dispatch(i))).toSeq ++ body ++
+            barrierInvariant.map(i =>
+              Exhale(dispatch(i))(
+                BarrierInvariantNotMaintained(blame, () => atomic)
+              )
+            )
+        ),
+      )(blame)
+    atomic
+  }
+
   private def dispatchStatement(stat: Statement[Pre]): Statement[Post] =
     stat match {
       case barrier: GpgpuBarrier[Pre] =>
@@ -1413,7 +1543,14 @@ case class EncodeGpuKernels[Pre <: Generation](
             invs = Nil,
             requires = requires,
             ensures = ensures,
-            content = Block(Nil),
+            // For all threads together: the last barrier invariant ends here,
+            // and the invariant of this barrier starts
+            content = Block(
+              barrierInvariant.map(i => Inhale(dispatch(i))).toSeq ++
+                startedInvariant(barrier).map(i =>
+                  Exhale(dispatch(i))(BarrierInvariantNotEstablished(barrier))
+                )
+            ),
           )(KernelBarrierFailure(barrier))
         )
       case barrier: ParBarrier[Pre] if barrierContracts.contains(barrier) =>
@@ -1433,14 +1570,20 @@ case class EncodeGpuKernels[Pre <: Generation](
           throw GpuAtomicOutsideKernel(atomic)
         // The ghost code in the with and then blocks is executed atomically,
         // together with the atomic itself.
-        ParAtomic[Post](
-          invariants,
-          Block(Seq(
+        parAtomic(
+          Seq(
             dispatch(atomic.before),
             dispatch(atomic.impl),
             dispatch(atomic.after),
-          )),
-        )(atomic.blame)
+          ),
+          atomic.blame,
+        )
+      case block: Block[Pre]
+          if currentKernel.nonEmpty && flatten(block).exists {
+            case b: GpgpuBarrier[Pre] => startedInvariant(b).isDefined
+            case _ => false
+          } =>
+        dispatchPhases(flatten(block))(block.o)
       case ret: Return[Pre] if returnTarget.nonEmpty =>
         Goto[Post](returnTarget.top.ref)(ret.o)
       case other => other.rewriteDefault()
@@ -1459,15 +1602,15 @@ case class EncodeGpuKernels[Pre <: Generation](
         With(
           Block(Seq(
             LocalDecl(old),
-            ParAtomic[Post](
-              invariants,
-              Block(Seq(
+            parAtomic(
+              Seq(
                 dispatch(before),
                 assignLocal(old.get, dispatch(location)),
                 Assign(dispatch(location), dispatch(value))(update.blame),
                 dispatch(after),
-              )),
-            )(update.blame),
+              ),
+              update.blame,
+            ),
           )),
           old.get,
         )

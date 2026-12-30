@@ -534,6 +534,7 @@ case class CheckInitialized[Pre <: Generation](enabled: Boolean)
         b.rewrite(
           requires = inPart(claim(b.requires)),
           ensures = inPart(claim(b.ensures)),
+          kernelInvariant = inPart(claim(b.kernelInvariant)),
         )
       case f: FramedProof[Pre] =>
         f.rewrite(pre = inPart(claim(f.pre)), post = inPart(claim(f.post)))
