@@ -40,11 +40,10 @@
  * - reduceBlock and reduceBlocks are written out in the kernel, and the template arguments are filled in.
  * - The barriers of a tile of 32 threads (cg::sync(tile32)) are barriers of the whole block, since
  *   VerCors does not support tiles. So the proof does not cover that weaker synchronisation.
- * - VEC is unsigned, as the thread number it is combined with.
  * - The kernel is there twice, once for each pass. In the second pass the input is also the output, and
  *   so reduce is there twice as well.
  * - The other options of the command line are left out (--shmoo, --cpufinal, and the sizes).
- * - The sum on the CPU is not a template, and abs of a double is fabs.
+ * - The sum on the CPU is not a template.
  * - Added: a check that malloc succeeds.
  *
  * Verified: memory safety and race freedom of both passes and of the host. Not that the sum is right.
@@ -111,7 +110,7 @@ __global__ void reduceMultiPass_128(/*@unique<1>*/ const float *g_idata, /*@uniq
     @*/
     cg::sync(cta);
 
-    const unsigned int VEC = 32;
+    const int VEC = 32;
     const int vid = tid & (VEC - 1);
     //@ assert vid == threadIdx.x % 32;
 
@@ -220,7 +219,7 @@ __global__ void reduceMultiPass_32(/*@unique<2>*/ const float *g_idata, /*@uniqu
     @*/
     cg::sync(cta);
 
-    const unsigned int VEC = 32;
+    const int VEC = 32;
     const int vid = tid & (VEC - 1);
     //@ assert vid == threadIdx.x % 32;
 
@@ -530,7 +529,7 @@ bool runTest()
     printf("CPU result = %0.12f\n", cpu_result);
 
     double threshold = 1e-8 * size;
-    double diff      = fabs((double)gpu_result - (double)cpu_result);
+    double diff      = abs((double)gpu_result - (double)cpu_result);
     bTestResult      = (diff < threshold);
 
     // cleanup

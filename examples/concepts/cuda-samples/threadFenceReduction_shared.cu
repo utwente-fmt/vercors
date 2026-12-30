@@ -42,7 +42,6 @@
  * - reduceBlock and reduceBlocks are written out in the kernel, and the template arguments are filled in.
  * - The barriers of a tile of 32 threads (cg::sync(tile32)) are barriers of the whole block, since
  *   VerCors does not support tiles. So the proof does not cover that weaker synchronisation.
- * - VEC is unsigned, as the thread number it is combined with.
  */
 #include <cooperative_groups.h>
 #include <cuda_runtime.h>
@@ -97,7 +96,7 @@ __global__ void reduceMultiPass(/*@unique<1>*/ const float *g_idata, /*@unique<1
     @*/
     cg::sync(cta);
 
-    const unsigned int VEC = 32;
+    const int VEC = 32;
     const int vid = tid & (VEC - 1);
     //@ assert vid == threadIdx.x % 32;
 

@@ -61,24 +61,6 @@ case object LangSpecificToCol extends RewriterBuilderArg[Boolean] {
       )
   }
 
-  private case class IncompatibleBitVectorSign(
-      op: Expr[_],
-      l: Boolean,
-      r: Boolean,
-  ) extends UserError {
-    override def code: String = "incompatibleBVSign"
-    override def text: String =
-      op.o.messageInContext(
-        s"The signedness of the operands for this bitwise operation are `${if (l)
-            "signed"
-          else
-            "unsigned"}` and `${if (r)
-            "signed"
-          else
-            "unsigned"}` respectively. Only operations on equal signedness are supported"
-      )
-  }
-
   private case class UnsignedArithmeticShift(op: Expr[_]) extends UserError {
     override def code: String = "unsignedArithShift"
     override def text: String =
@@ -549,8 +531,8 @@ case class LangSpecificToCol[Pre <: Generation](
         countTrue(left, right) === c_const[Post](2)
       case b @ BitAnd(left, right, 0, true) =>
         BitAnd(
-          bitOperand(left),
-          bitOperand(right),
+          bitOperand(left, right),
+          bitOperand(right, left),
           determineBitVectorSize(e, left, right),
           determineBitVectorSignedness(e, left, right),
         )(b.blame)(e.o)
@@ -559,8 +541,8 @@ case class LangSpecificToCol[Pre <: Generation](
         countTrue(left, right) >= c_const[Post](1)
       case b @ BitOr(left, right, 0, true) =>
         BitOr(
-          bitOperand(left),
-          bitOperand(right),
+          bitOperand(left, right),
+          bitOperand(right, left),
           determineBitVectorSize(e, left, right),
           determineBitVectorSignedness(e, left, right),
         )(b.blame)(e.o)
@@ -568,8 +550,8 @@ case class LangSpecificToCol[Pre <: Generation](
         Neq(dispatch(left), dispatch(right))(e.o)
       case b @ BitXor(left, right, 0, true) =>
         BitXor(
-          bitOperand(left),
-          bitOperand(right),
+          bitOperand(left, right),
+          bitOperand(right, left),
           determineBitVectorSize(e, left, right),
           determineBitVectorSignedness(e, left, right),
         )(b.blame)(e.o)
@@ -624,13 +606,30 @@ case class LangSpecificToCol[Pre <: Generation](
       case other => super.dispatch(other)
     }
 
-  // A boolean operand of a bitwise operation with a number is 0 or 1
-  private def bitOperand(e: Expr[Pre]): Expr[Post] =
+  // A boolean operand of a bitwise operation with a number is 0 or 1. A signed
+  // operand may be converted to the unsigned type of the other one; the pass
+  // CTypeConversions computes that value
+  private def bitOperand(e: Expr[Pre], other: Expr[Pre]): Expr[Post] = {
+    implicit val o: Origin = e.o
     cppBaseType(e.t) match {
-      case TBool() =>
-        implicit val o: Origin = e.o
-        Select(dispatch(e), c_const[Post](1), c_const[Post](0))
-      case _ => dispatch(e)
+      case TBool() => Select(dispatch(e), c_const[Post](1), c_const[Post](0))
+      case _ if isNaturalConstant(e) || !convertedToUnsigned(e, other) =>
+        dispatch(e)
+      case _ => Cast(dispatch(e), TypeValue(dispatch(bitOperandType(other))))
+    }
+  }
+
+  // C converts the signed one of two numbers, unless its type is larger
+  private def convertedToUnsigned(e: Expr[Pre], other: Expr[Pre]): Boolean = {
+    val (t, otherType) = (bitOperandType(e), bitOperandType(other))
+    isSigned(t) && !isSigned(otherType) &&
+    BinOperatorTypes.getBits(t) <= BinOperatorTypes.getBits(otherType)
+  }
+
+  private def isNaturalConstant(e: Expr[Pre]): Boolean =
+    e match {
+      case CIntegerValue(v, _) => v >= 0
+      case other => cppBaseType(other.t) == TBool[Pre]()
     }
 
   private def countTrue(left: Expr[Pre], right: Expr[Pre])(
@@ -772,11 +771,6 @@ case class LangSpecificToCol[Pre <: Generation](
         case TUnique(t: BitwiseType[Pre], _) => t.signed
         case _ => throw IndeterminableBitVectorSign(op)
       }
-    def isNaturalConstant(e: Expr[Pre]): Boolean =
-      e match {
-        case CIntegerValue(v, _) => v >= 0
-        case other => cppBaseType(other.t) == TBool[Pre]()
-      }
     val (l, r) = (signed(bitOperandType(left)), signed(bitOperandType(right)))
     if (l == r)
       l
@@ -785,7 +779,7 @@ case class LangSpecificToCol[Pre <: Generation](
     else if ((l && isNaturalConstant(left)) || (r && isNaturalConstant(right)))
       false
     else
-      throw IncompatibleBitVectorSign(op, l, r)
+      !convertedToUnsigned(left, right) && !convertedToUnsigned(right, left)
   }
 
   override def dispatch(

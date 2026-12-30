@@ -642,6 +642,10 @@ float fmaxf(float a, float b);
 //@ ensures \result == (a < 0 ? -a : a);
 int abs(int a);
 //@ ensures \result == (a < 0 ? -a : a);
+float abs(float a);
+//@ ensures \result == (a < 0 ? -a : a);
+double abs(double a);
+//@ ensures \result == (a < 0 ? -a : a);
 float fabsf(float a);
 
 /*@

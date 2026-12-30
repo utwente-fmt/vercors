@@ -4383,4 +4383,31 @@ void f() {
   //@ assert s->x == 1;
 }
 """
+
+  vercors should verify using silicon in "bit operation on an unsigned and a signed number, and abs of doubles" cuda
+    """#include <cuda_runtime.h>
+//@ requires 0 <= t && t < 128;
+void f(unsigned int t) {
+  const int VEC = 32;
+  int vid = t & (VEC - 1);
+  //@ assert vid == t % 32;
+}
+void g(double d, float e) {
+  double a = abs(d);
+  float b = abs(e);
+  int c = abs(-3);
+  //@ assert a >= 0 && b >= 0 && c == 3;
+}
+"""
+
+  // C converts the negative number to a large one, which is not modelled here
+  vercors should fail withCode "bitIntBounds" using silicon in "bit operation on an unsigned and a negative number" cuda
+    """#include <cuda_runtime.h>
+void neg() {
+  unsigned int x = 12;
+  int m = -8;
+  unsigned int y = x | m;
+  //@ assert y == -4;
+}
+"""
 }
