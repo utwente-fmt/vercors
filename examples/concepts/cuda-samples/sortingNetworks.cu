@@ -70,6 +70,26 @@ typedef unsigned int uint;
   requires 0 <= k && k < 1048576 && isStride(s);
   ensures 0 <= \result && \result < 524288;
   pure int owner(int k, int s) = s == 524288 ? k / 1048576 * 524288 + k % 524288 : s == 262144 ? k / 524288 * 262144 + k % 262144 : s == 131072 ? k / 262144 * 131072 + k % 131072 : s == 65536 ? k / 131072 * 65536 + k % 65536 : s == 32768 ? k / 65536 * 32768 + k % 32768 : s == 16384 ? k / 32768 * 16384 + k % 16384 : s == 8192 ? k / 16384 * 8192 + k % 8192 : s == 4096 ? k / 8192 * 4096 + k % 4096 : s == 2048 ? k / 4096 * 2048 + k % 2048 : s == 1024 ? k / 2048 * 1024 + k % 1024 : s == 512 ? k / 1024 * 512 + k % 512 : s == 256 ? k / 512 * 256 + k % 256 : s == 128 ? k / 256 * 128 + k % 128 : s == 64 ? k / 128 * 64 + k % 64 : s == 32 ? k / 64 * 32 + k % 32 : s == 16 ? k / 32 * 16 + k % 16 : s == 8 ? k / 16 * 8 + k % 8 : s == 4 ? k / 8 * 4 + k % 4 : s == 2 ? k / 4 * 2 + k % 2 : k / 2 * 1 + k % 1;
+
+  // Powers of two divide the number of elements
+  requires n == 64 || n == 128 || n == 256 || n == 512 || n == 1024 || n == 2048 || n == 4096 || n == 8192 || n == 16384 || n == 32768 || n == 65536 || n == 131072 || n == 262144 || n == 524288 || n == 1048576;
+  ensures n == 64 ==> 1048576 / n * n == 1048576;
+  ensures n == 128 ==> 1048576 / n * n == 1048576;
+  ensures n == 256 ==> 1048576 / n * n == 1048576;
+  ensures n == 512 ==> 1048576 / n * n == 1048576;
+  ensures n == 1024 ==> 1048576 / n * n == 1048576;
+  ensures n == 2048 ==> 1048576 / n * n == 1048576;
+  ensures n == 4096 ==> 1048576 / n * n == 1048576;
+  ensures n == 8192 ==> 1048576 / n * n == 1048576;
+  ensures n == 16384 ==> 1048576 / n * n == 1048576;
+  ensures n == 32768 ==> 1048576 / n * n == 1048576;
+  ensures n == 65536 ==> 1048576 / n * n == 1048576;
+  ensures n == 131072 ==> 1048576 / n * n == 1048576;
+  ensures n == 262144 ==> 1048576 / n * n == 1048576;
+  ensures n == 524288 ==> 1048576 / n * n == 1048576;
+  ensures n == 1048576 ==> 1048576 / n * n == 1048576;
+  ensures 1048576 / n * n == 1048576;
+  pure bool divides(uint n) = true;
 @*/
 
 // The kernels, with the contracts that are verified in sortingNetworks_*.cu
@@ -338,23 +358,7 @@ int main(int argc, char **argv)
       loop_invariant (\forall* int k; 0 <= k && k < 1048576; Perm({:d_OutputVal[k]:}, write));
     @*/
     for (uint arrayLength = 64; arrayLength <= N; arrayLength *= 2) {
-        /*@ ghost
-        if (arrayLength == 64) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 128) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 256) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 512) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 1024) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 2048) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 4096) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 8192) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 16384) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 32768) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 65536) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 131072) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 262144) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else if (arrayLength == 524288) { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        else { assert 1048576 / arrayLength * arrayLength == 1048576; }
-        @*/
+        //@ assert divides(arrayLength);
         printf("Testing array length %u (%u arrays per batch)...\n", arrayLength, N / arrayLength);
         error = cudaDeviceSynchronize();
         checkCudaErrors(error);
