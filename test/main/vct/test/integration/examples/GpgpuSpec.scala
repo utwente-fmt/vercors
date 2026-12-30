@@ -2048,8 +2048,8 @@ __device__ void inc(int* p) {
   vercors should fail withCode "ptrBlock" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_index.cu"
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_pipeline_original.cu"
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/globalToShmem_pipeline_four.cu"
-  // Not sortingNetworks_oddEvenMergeSortShared.cu, globalToShmem_pipeline.cu, simpleMultiCopy_cycle.cu
-  // and simpleMultiCopy_streams.cu: they take 6 to 9 minutes, and a test can take 5
+  // Not sortingNetworks_oddEvenMergeSortShared.cu and globalToShmem_pipeline.cu: they take 8 minutes,
+  // and a test can take 5
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check", "--backend-option", "--moreJoins=1") example "concepts/cuda-samples/dwtHaar1D_kernels.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check", "--opaque-bitwise-operators") example "concepts/cuda-samples/dwtHaar1D.cu"
   vercors should verify using silicon example "concepts/cuda-samples/SobolQRNG_kernel.cu"
@@ -2069,6 +2069,7 @@ __device__ void inc(int* p) {
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/simpleMultiCopy_race.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check", "--backend-option", "--moreJoins=1", "--backend-option", "--checkTimeout=100") example "concepts/cuda-samples/simpleMultiCopy_cycle.cu"
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/simpleMultiCopy_cycle_race.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check", "--backend-option", "--checkTimeout=100") example "concepts/cuda-samples/simpleMultiCopy_streams.cu"
   vercors should verify using silicon example "concepts/cuda-samples/saxpy_kernels.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/cudaCompressibleMemory.cu"
   vercors should verify using silicon example "concepts/cuda-samples/alignedTypes_kernel.cu"
