@@ -4354,7 +4354,7 @@ void f() {
 }
 """
 
-  vercors should fail withCode "assertFailed:false" using silicon flag "--no-dead-code-check" in "a pointer to the first member of a struct from malloc" cuda
+  vercors should fail withCode "assertFailed:false" using silicon in "a pointer to the first member of a struct from malloc" cuda
     """#include <cuda_runtime.h>
 #include <stdlib.h>
 struct S { int x; int y; };
@@ -4369,7 +4369,7 @@ void f() {
 }
 """
 
-  vercors should fail withCode "assertFailed:false" using silicon flag "--no-dead-code-check" in "memory of malloc that is cast twice" cuda
+  vercors should fail withCode "assertFailed:false" using silicon in "memory of malloc that is cast twice" cuda
     """#include <cuda_runtime.h>
 #include <stdlib.h>
 struct S { int x; int y; };

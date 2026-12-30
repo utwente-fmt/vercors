@@ -25,7 +25,8 @@ import scala.annotation.tailrec
 
 // Instruments branches, loop bodies, switch cases, and code after state-narrowing
 // statements with Refute(false). If the prover state is unreachable at that point,
-// refute fires and deadBranch is reported. Ancestor suppression prevents cascading errors.
+// refute fires and deadBranch is reported. Ancestor suppression prevents cascading errors,
+// and nothing is reported for a method with another error.
 case object DetectDeadCode extends RewriterBuilderArg[Boolean] {
   override def key: String = "detectDeadCode"
   override def desc: String =
@@ -57,19 +58,17 @@ case object DetectDeadCode extends RewriterBuilderArg[Boolean] {
     }
   }
 
+  /** The backend stops at the first error in a method. The parts of the method
+    * that it did not explore yet can be anywhere, also in a branch before the
+    * error, and all look like dead code. So another error suppresses all checks
+    * for dead code of the method.
+    */
   case class SuppressingBlame[T <: VerificationFailure](
       blame: Blame[T],
-      suppressionCounter: Int,
       suppressor: AtomicInteger,
   ) extends Blame[T] {
-
     override def blame(error: T): Unit = {
-      var current = suppressor.get()
-      while (
-        current > suppressionCounter &&
-        suppressor.compareAndExchange(current, suppressionCounter) !=
-          suppressionCounter
-      ) { current = suppressor.get() }
+      suppressor.set(0)
       blame.blame(error)
     }
   }
@@ -92,21 +91,7 @@ case class DetectDeadCode[Pre <: Generation](doCheck: Boolean = true)
       case ca: ContractApplicable[Pre] =>
         suppressor.having(new AtomicInteger(Int.MaxValue)) {
           methodBlame.having(ca.blame) {
-            val suppCounter = suppressionCounter
-            allScopes.anySucceed(
-              ca,
-              ca.rewrite(
-                contract = {
-                  // Temporarily reset the suppression counter while rewriting the contract such that well-definedness issues can suppress dead code check inside the function
-                  val oldSuppCounter = suppressionCounter
-                  suppressionCounter = suppCounter
-                  val contract = dispatch(ca.contract)
-                  suppressionCounter = oldSuppCounter
-                  contract
-                },
-                blame = dispatch(ca.blame),
-              ),
-            )
+            allScopes.anySucceed(ca, ca.rewrite(blame = dispatch(ca.blame)))
           }
         }
       case _ => super.dispatch(decl)
@@ -114,8 +99,7 @@ case class DetectDeadCode[Pre <: Generation](doCheck: Boolean = true)
 
   override def dispatch[T <: VerificationFailure](blame: Blame[T]): Blame[T] = {
     suppressor.topOption match {
-      case Some(value) =>
-        SuppressingBlame(super.dispatch[T](blame), suppressionCounter, value)
+      case Some(value) => SuppressingBlame(super.dispatch[T](blame), value)
       case None => super.dispatch[T](blame)
     }
   }

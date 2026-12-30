@@ -245,4 +245,32 @@ void g(int* a) {}
   vercors should fail withCode "deadBranch" using silicon example "concepts/smoke-test-tests/cat5-assert-false/TC-AF-4-pvl-inhale-false-gives-warning.pvl"
   vercors should fail withCode "deadBranch" using silicon example "concepts/smoke-test-tests/cat5-assert-false/TC-AF-6-java-assume-false-gives-warning.java"
   vercors should fail withCode "deadBranch" using silicon example "concepts/smoke-test-tests/cat5-assert-false/TC-AF-8-c-assume-false-gives-warning.c"
+
+  // The backend stops at the first error, here in the path where s is not NULL.
+  // The other path is then not explored, but that does not make it dead.
+  vercors should fail withCode "assertFailed:false" using silicon in "an error after a branch that is not explored yet" cuda
+    """
+#include <cuda_runtime.h>
+#include <stdlib.h>
+
+void f() {
+  int *s = (int*) malloc(4 * sizeof(int));
+  if (s == NULL) exit(1);
+  s[0] = 1;
+  //@ assert s[0] == 2;
+}
+"""
+
+  vercors should verify using silicon in "a branch for NULL is not dead" cuda
+    """
+#include <cuda_runtime.h>
+#include <stdlib.h>
+
+void f() {
+  int *s = (int*) malloc(4 * sizeof(int));
+  if (s == NULL) exit(1);
+  s[0] = 1;
+  //@ assert s[0] == 1;
+}
+"""
 }
