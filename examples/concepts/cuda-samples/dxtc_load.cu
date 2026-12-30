@@ -186,16 +186,15 @@ __global__ void loadColorBlock(/*@unique<1>*/ const uint *image, int blockOffset
     /*@
       requires Perm({:xrefs[threadIdx.x]:}, write);
       ensures threadIdx.x != 0 ==> Perm({:xrefs[threadIdx.x]:}, write);
-      ensures (\forall* int k; 0 <= k && k < 16 && k == 0; Perm({:xrefs[k]:}, 1\16));
+      ensures Perm({:xrefs[0]:}, 1\16);
     @*/
     cg::sync(tile);
 
     // Resolve elements with the same index.
     /*@
-      // The quantifier with one element is easier for the prover: xrefs[idx] and xrefs[i] can be the same
       loop_invariant 0 <= i && i <= 15;
-      loop_invariant threadIdx.x != i ==> Perm({:xrefs[threadIdx.x]:}, write);
-      loop_invariant (\forall* int k; 0 <= k && k < 16 && k == i; Perm({:xrefs[k]:}, 1\16));
+      loop_invariant threadIdx.x != i ==> Perm({:xrefs[threadIdx.x]:}, write) ** Perm({:xrefs[i]:}, 1\16);
+      loop_invariant threadIdx.x == i ==> Perm({:xrefs[threadIdx.x]:}, 1\16);
       decreases 15 - i;
     @*/
     for (int i = 0; i < 15; i++) {
@@ -205,9 +204,9 @@ __global__ void loadColorBlock(/*@unique<1>*/ const uint *image, int blockOffset
         /*@
           requires 0 <= i && i < 15;
           requires threadIdx.x != i ==> Perm({:xrefs[threadIdx.x]:}, write);
-          requires (\forall* int k; 0 <= k && k < 16 && k == i; Perm({:xrefs[k]:}, 1\16));
+          requires Perm({:xrefs[i]:}, 1\16);
           ensures threadIdx.x != i + 1 ==> Perm({:xrefs[threadIdx.x]:}, write);
-          ensures (\forall* int k; 0 <= k && k < 16 && k == i + 1; Perm({:xrefs[k]:}, 1\16));
+          ensures Perm({:xrefs[i + 1]:}, 1\16);
         @*/
         cg::sync(tile);
     }
