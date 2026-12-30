@@ -71,7 +71,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 |---|---|
 | simpleAWBarrier | `cuda::barrier`, but also warp primitives, tiles and a barrier for the whole grid |
 | eigenvalues | only the host for small matrices (`eigenvalues_host.cu`), against a contract of the kernel. The kernels are large; the bounds of their arrays depend on the number of eigenvalues in every interval, and all threads write the same flag without an atomic |
-| threadFenceReduction | templates with a bool argument, and fences |
+| threadFenceReduction | the option `--multipass` is verified (`threadFenceReduction_multipass.cu`), with barriers of the block instead of a tile; the default kernel needs fences, which are not supported. With other sizes that option has two mistakes, see `threadFenceReduction_shared.cu` and `threadFenceReduction_inplace.cu` |
 | newdelete | `new`, `delete` and virtual functions in kernels |
 
 ## Out of scope (122)

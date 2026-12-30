@@ -2029,6 +2029,9 @@ __device__ void inc(int* p) {
   vercors should fail withCode "ptrPerm" using silicon flags("--opaque-bitwise-operators") example "concepts/cuda-samples/simpleAttributes_race.cu"
   vercors should verify using silicon example "concepts/cuda-samples/dxtc_colorSums.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/eigenvalues_host.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/threadFenceReduction_multipass.cu"
+  vercors should fail withCode "ptrBlock" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/threadFenceReduction_shared.cu"
+  vercors should fail withCode "assignFieldFailed" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/threadFenceReduction_inplace.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/cudaCompressibleMemory_init.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/dxtc_errors.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/dxtc_load.cu"
@@ -4264,6 +4267,42 @@ __global__ void bisectKernel(/*@unique<1>*/ const float *left, /*@unique<2>*/ co
 __global__ void k() {
   __shared__ int s[1];
   s[0] = 1;
+}
+"""
+
+  vercors should verify using silicon in "the number of a thread in its block, thread_rank" cuda
+    """#include <cooperative_groups.h>
+namespace cg = cooperative_groups;
+/*@
+  extract_body
+  kernel_dim 2;
+  context blockDim.x == 4 && blockDim.y == 2 && gridDim.x == 1 && gridDim.y == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 8;
+  context threadIdx.x == 0 && threadIdx.y == 0 ==> Perm(a[0], write);
+@*/
+__global__ void k(int *a) {
+  cg::thread_block cta = cg::this_thread_block();
+  int r = cta.thread_rank();
+  //@ assert r == threadIdx.x + 4 * threadIdx.y;
+  if (cta.thread_rank() == 0) a[0] = 1;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "thread_rank with the dimensions swapped" cuda
+    """#include <cooperative_groups.h>
+namespace cg = cooperative_groups;
+/*@
+  extract_body
+  kernel_dim 2;
+  context blockDim.x == 4 && blockDim.y == 2 && gridDim.x == 1 && gridDim.y == 1;
+  context_everywhere a != NULL && \pointer_length(a) == 8;
+  context threadIdx.x == 0 && threadIdx.y == 0 ==> Perm(a[0], write);
+@*/
+__global__ void k(int *a) {
+  cg::thread_block cta = cg::this_thread_block();
+  int r = cta.thread_rank();
+  //@ assert r == threadIdx.y + 2 * threadIdx.x;
+  if (cta.thread_rank() == 0) a[0] = 1;
 }
 """
 }

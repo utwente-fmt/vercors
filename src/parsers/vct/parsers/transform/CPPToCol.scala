@@ -538,6 +538,12 @@ case class CPPToCol[G](
       case _ => false
     }
 
+  private def isThreadRank(text: String): Boolean =
+    text match {
+      case s"$block.thread_rank" => threadBlocks.contains(block)
+      case _ => false
+    }
+
   private def isThreadBlockType(text: String): Boolean =
     text.stripPrefix("const").stripPrefix("auto") match {
       case s"$cg::thread_block" => cooperativeGroups.contains(cg)
@@ -1244,6 +1250,11 @@ case class CPPToCol[G](
       //   kind = cudaMemcpyHostToDevice): a copy to the address of the symbol,
       // that the device has. cudaMemcpyFromSymbol(dst, symbol, count,
       //   offset = 0, kind = cudaMemcpyDeviceToHost) is the reverse.
+      // block.thread_rank() of a cg::thread_block: the number of the thread
+      // in its block, over all dimensions
+      case PostfixExpression3(target, _, None, _, None, None)
+          if isThreadRank(target.getText) =>
+        LocalThreadId()
       case PostfixExpression3(target, _, Some(argList), _, None, None)
           if Set("cudaMemcpyToSymbol", "cudaMemcpyFromSymbol")
             .contains(target.getText.stripSuffix("Async")) =>
