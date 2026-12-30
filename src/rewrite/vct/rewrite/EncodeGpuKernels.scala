@@ -242,10 +242,11 @@ case object EncodeGpuKernels extends RewriterBuilderArg[Option[(Int, Int)]] {
       extends Blame[FramedProofFailure] {
     override def blame(error: FramedProofFailure): Unit =
       error match {
-        case preFailed @ FramedProofPreFailed(_, _) =>
-          PanicBlame(
-            "The precondition of an extracted gpu body should only fail in the complete kernel"
-          ).blame(preFailed)
+        case FramedProofPreFailed(failure, _) =>
+          // The precondition itself is checked for the complete kernel, but
+          // here the values before the body may not be known (see
+          // EncodeProofHelpers.FramedProofValuesFailed)
+          kernel.blame.blame(KernelPreconditionFailed(failure, kernel))
         case NontrivialPreconditionUnsatisfiable(
               _
             ) => // Ignored since this should already be checked elsewhere

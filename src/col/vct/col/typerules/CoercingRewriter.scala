@@ -1962,7 +1962,7 @@ abstract class CoercingRewriter[Pre <: Generation]()
     implicit val o: Origin = e.o
     e match {
       case ForPermWithValue(binding, body) =>
-        ForPermWithValue(binding, bool(body))
+        ForPermWithValue(binding, bool(body))(e.blame)
     }
   }
 

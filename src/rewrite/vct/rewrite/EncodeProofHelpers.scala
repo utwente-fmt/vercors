@@ -37,6 +37,18 @@ case object EncodeProofHelpers extends RewriterBuilderArg[Boolean] {
           PanicBlame("There is no termination measure here").blame(error)
       }
   }
+
+  /** The body of the proof keeps the values from before the proof. When the
+    * permissions of the precondition cannot be related to those before the
+    * proof (e.g. a quantifier without a trigger), the precondition fails.
+    */
+  case class FramedProofValuesFailed(proof: FramedProof[_])
+      extends Blame[InsufficientPermission] {
+    override def blame(error: InsufficientPermission): Unit =
+      proof.blame.blame(
+        FramedProofPreFailed(InsufficientPermissionToExhale(proof.pre), proof)
+      )
+  }
 }
 
 case class EncodeProofHelpers[Pre <: Generation](
@@ -51,12 +63,14 @@ case class EncodeProofHelpers[Pre <: Generation](
 
         val beforeLabel = new LabelDecl[Post]()(Before)
         val locValue = new Variable[Post](TAnyValue())(BeforeVar("x"))
-        val allLocationsSame = ForPermWithValue(
-          locValue,
-          locValue.get === Old(locValue.get, Some(beforeLabel.ref))(PanicBlame(
-            "loop body reached after label before it"
-          )),
-        )
+        val allLocationsSame =
+          ForPermWithValue(
+            locValue,
+            locValue.get ===
+              Old(locValue.get, Some(beforeLabel.ref))(PanicBlame(
+                "loop body reached after label before it"
+              )),
+          )(FramedProofValuesFailed(proof))
         val allLocationsSameOnInhale =
           if (inferHeapContextIntoFrame)
             PolarityDependent(allLocationsSame, tt)

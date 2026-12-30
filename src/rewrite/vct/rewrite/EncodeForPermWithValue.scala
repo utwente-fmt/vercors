@@ -1,7 +1,7 @@
 package vct.col.rewrite
 import hre.util.ScopedStack
 import vct.col.ast._
-import vct.col.origin.{LabelContext, Origin, PanicBlame, PreferredName}
+import vct.col.origin.{LabelContext, Origin}
 import vct.col.util.AstBuildHelpers._
 import vct.col.util.Substitute
 
@@ -21,7 +21,7 @@ case class EncodeForPermWithValue[Pre <: Generation]() extends Rewriter[Pre] {
 
   override def dispatch(e: Expr[Pre]): Expr[Post] =
     e match {
-      case ForPermWithValue(binding, body) =>
+      case forperm @ ForPermWithValue(binding, body) =>
         // Fields with a number or a boolean come last: where these are may
         // depend on the value of another field, such as a pointer in a struct
         val (values, references) = currentFields.top.partition(_.t match {
@@ -37,8 +37,7 @@ case class EncodeForPermWithValue[Pre <: Generation]() extends Rewriter[Pre] {
                 .where(name = "obj")
             )
           val newBody = Substitute[Pre](Map(
-            binding.get ->
-              SilverDeref[Pre](obj.get, field.ref)(PanicBlame("schematic"))
+            binding.get -> SilverDeref[Pre](obj.get, field.ref)(forperm.blame)
           )).dispatch(body)
           dispatch(ForPerm(
             Seq(obj),

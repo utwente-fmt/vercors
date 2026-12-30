@@ -4305,4 +4305,33 @@ __global__ void k(int *a) {
   if (cta.thread_rank() == 0) a[0] = 1;
 }
 """
+
+  // Without a trigger, the permissions of all threads cannot be found back.
+  // That is an error in the contract of the kernel, and not a crash.
+  vercors should fail withCode "kernelPreFailed:perm" using silicon in "a kernel with a quantified permission without a trigger" cuda
+    """#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere a != NULL && \pointer_length(a) == 128;
+  requires (\forall* int j; 0 <= j && j < 2; Perm(a[\gtid + 64 * j], write));
+@*/
+__global__ void k(int* a) {
+  a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
+}
+"""
+
+  vercors should verify using silicon in "a kernel with a quantified permission with a trigger" cuda
+    """#include <cuda_runtime.h>
+/*@
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 2;
+  context_everywhere a != NULL && \pointer_length(a) == 128;
+  context (\forall* int j; 0 <= j && j < 2; Perm({:a[\gtid + 64 * j]:}, write));
+@*/
+__global__ void k(int* a) {
+  //@ assert perm(a[\gtid + 64 * 0]) == write;
+  a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
+}
+"""
 }

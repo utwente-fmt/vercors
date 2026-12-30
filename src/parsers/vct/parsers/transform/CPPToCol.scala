@@ -3409,7 +3409,7 @@ case class CPPToCol[G](
         ForPermWithValue(
           new Variable(TAny())(origin(id).sourceName(convert(id))),
           convert(body),
-        )
+        )(blame(e))
     }
 
   def convert(implicit e: ValPrimaryVectorContext): Expr[G] =

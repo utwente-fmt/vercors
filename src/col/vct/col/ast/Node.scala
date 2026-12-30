@@ -1578,8 +1578,9 @@ final case class ForPerm[G](
 @scopes[Variable]
 @scopes[LocalHeapVariable]
 final case class ForPermWithValue[G](binding: Variable[G], body: Expr[G])(
-    implicit val o: Origin
-) extends Binder[G] with ForPermWithValueImpl[G] with ResourceTerm[G]
+    val blame: Blame[InsufficientPermission]
+)(implicit val o: Origin)
+    extends Binder[G] with ForPermWithValueImpl[G] with ResourceTerm[G]
 @scopes[Variable]
 @scopes[LocalHeapVariable]
 final case class Let[G](binding: Variable[G], value: Expr[G], main: Expr[G])(
