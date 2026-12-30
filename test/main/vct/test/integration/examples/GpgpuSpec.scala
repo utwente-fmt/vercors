@@ -1991,6 +1991,7 @@ __device__ void inc(int* p) {
 
   // cuda-samples (cpp/0_Introduction), with annotations
   vercors should verify using silicon example "concepts/cuda-samples/vectorAdd_kernel.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/vectorAdd_nvrtc.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/vectorAddDrv.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/simpleDrvRuntime.cu"
   vercors should verify using silicon example "concepts/cuda-samples/simplePrintf.cu"

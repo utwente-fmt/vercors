@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 41 |
-| Only the kernel verified | 3 |
+| Verified, the whole program or its main part | 42 |
+| Only the kernel verified | 2 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (41)
+## Verified (42)
 
 | Sample | What |
 |---|---|
+| vectorAdd_nvrtc | the kernel and the host, also that the result is right; without the compilation at run time, and with the runtime API instead of the driver API |
 | vectorAddDrv | the kernel and the host, also that the result is right; with the runtime API instead of the driver API |
 | cudaCompressibleMemory | both kernels and the host; with cudaMalloc instead of the driver API, and a fixed number of blocks. One function is in a file of its own (`cudaCompressibleMemory_init.cu`); that saxpy computes the right result is in `saxpy_kernels.cu` |
 | simpleDrvRuntime | the kernel and the host, also that the result is right; with an ordinary launch instead of one through the driver API |
@@ -57,13 +58,12 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (3)
+## Only the kernel (2)
 
 | Sample | What |
 |---|---|
 | dxtc | the kernel in three parts (`dxtc_load.cu`, `dxtc_colorSums.cu`, `dxtc_errors.cu`), with a block of 16 threads instead of a tile, and without one statement that is only safe if all ranks of a sort are different. **colorSums has a data race** (`dxtc_colorSums_race.cu`), so it is repaired. The host is verified against the contract of the kernel (`dxtc_host.cu`). **It allocates too little memory when the width or height of the image is not a multiple of 4** (`dxtc_host_size.cu`) |
 | vectorAddMMAP | the kernel (`vectorAdd_kernel.cu`); the host spreads the memory over several GPUs with the driver API |
-| vectorAdd_nvrtc | the same kernel; the host compiles it at run time |
 
 ## In scope, not verified yet (4)
 
