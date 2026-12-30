@@ -4,17 +4,18 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | | Samples |
 |---|---|
-| Verified, the whole program or its main part | 39 |
-| Only the kernel verified | 5 |
+| Verified, the whole program or its main part | 40 |
+| Only the kernel verified | 4 |
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
-## Verified (39)
+## Verified (40)
 
 | Sample | What |
 |---|---|
+| cudaCompressibleMemory | both kernels and the host; with cudaMalloc instead of the driver API, and a fixed number of blocks. One function is in a file of its own (`cudaCompressibleMemory_init.cu`); that saxpy computes the right result is in `saxpy_kernels.cu` |
 | simpleDrvRuntime | the kernel and the host, also that the result is right; with an ordinary launch instead of one through the driver API |
 | histogram | the 256-bin half: both kernels and the host |
 | LargeKernelParameter | the whole program; the structs with arrays are kernel parameters |
@@ -55,12 +56,11 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
-## Only the kernel (5)
+## Only the kernel (4)
 
 | Sample | What |
 |---|---|
 | dxtc | the kernel in three parts (`dxtc_load.cu`, `dxtc_colorSums.cu`, `dxtc_errors.cu`), with a block of 16 threads instead of a tile, and without one statement that is only safe if all ranks of a sort are different. **colorSums has a data race** (`dxtc_colorSums_race.cu`), so it is repaired. The host is verified against the contract of the kernel (`dxtc_host.cu`). **It allocates too little memory when the width or height of the image is not a multiple of 4** (`dxtc_host_size.cu`) |
-| cudaCompressibleMemory | both kernels (`saxpy_kernels.cu`), also that the result is right |
 | vectorAddDrv | the kernel (`vectorAdd_kernel.cu`); the host uses the driver API |
 | vectorAddMMAP | the same kernel; the host uses the driver API |
 | vectorAdd_nvrtc | the same kernel; the host compiles it at run time |
