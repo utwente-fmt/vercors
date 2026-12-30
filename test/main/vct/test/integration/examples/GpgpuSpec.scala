@@ -2067,6 +2067,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/simpleMultiCopy.cu"
   // The host uses the buffers before it waits for the event
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/simpleMultiCopy_race.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check", "--backend-option", "--moreJoins=1", "--backend-option", "--checkTimeout=100") example "concepts/cuda-samples/simpleMultiCopy_cycle.cu"
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/simpleMultiCopy_cycle_race.cu"
   vercors should verify using silicon example "concepts/cuda-samples/saxpy_kernels.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/cudaCompressibleMemory.cu"

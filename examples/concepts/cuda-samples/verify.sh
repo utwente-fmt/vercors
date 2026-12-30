@@ -17,7 +17,7 @@ for name in "$@"; do
     test/main/vct/test/integration/examples/GpgpuSpec.scala | grep "vercors should" | head -1)
   case $name in  # these take too long for a regression test
     sortingNetworks_oddEvenMergeSortShared) flags="--opaque-bitwise-operators --no-dead-code-check" ;;
-    globalToShmem_pipeline | simpleMultiCopy_cycle | simpleMultiCopy_streams)
+    globalToShmem_pipeline | simpleMultiCopy_streams)
       flags="--no-infer-heap-context-into-frame --no-dead-code-check" ;;
     # what comes before the file: flags("--a", "--b") or flag "--a" flag "b"
     *) flags=$(sed 's/ example ".*//; s/withCode "[^"]*"//' <<< "$test" | grep -oE '"[^"]*"' | tr -d '"' | tr '\n' ' ') ;;

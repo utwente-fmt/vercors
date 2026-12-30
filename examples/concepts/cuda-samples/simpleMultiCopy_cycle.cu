@@ -36,10 +36,12 @@
  * uploaded, used and input are only for the specification: they say what the streams did before.
  *
  * In this version, the host waits for the event of the next stream before it uses the buffers of that
- * stream. Verified: memory safety and race freedom, for the size of the sample. It takes 9 minutes,
- * which is too long for a regression test. See simpleMultiCopy_streams.cu for the loop.
+ * stream. Verified: memory safety and race freedom, for the size of the sample. See
+ * simpleMultiCopy_streams.cu for the loop.
  *
  * Use --no-infer-heap-context-into-frame and --no-dead-code-check, which save time.
+ * --backend-option --moreJoins=1 and --backend-option --checkTimeout=100 save more: this takes 9
+ * minutes without the first, and more than 5 without the second.
  */
 
 #include <stdio.h>
