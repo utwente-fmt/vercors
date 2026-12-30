@@ -4411,4 +4411,81 @@ void neg() {
   //@ assert y == -4;
 }
 """
+
+  // A synchronisation gives back what a predicate says that the stream has
+  vercors should verify using silicon in "predicate with a view of a stream and a unique pointer" cuda
+    """#include <cuda_runtime.h>
+/*@
+  resource in_stream(int s, unique<1> int* d, int n) =
+    d != NULL ** \pointer_length(d) == n **
+    (\forall* int i; 0 <= i && i < n; Perm({:\stream_view(s, d)[i]:}, write)) **
+    (\forall int i; 0 <= i && i < n; {:\stream_view(s, d)[i]:} == 0);
+@*/
+
+/*@
+  requires cuda_assume_streams_succeed() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
+  context s > 0;
+  context cuda_stream(s);
+  requires n > 0 && d != NULL && \pointer_length(d) == n;
+  requires (\forall* int i; 0 <= i && i < n; Perm({:d[i]:}, write));
+  ensures in_stream(s, d, n);
+@*/
+void start(/*@ device @*/ /*@unique<1>*/ int* d, int n, cudaStream_t s) {
+  cudaMemsetAsync(d, 0, n * sizeof(int), s);
+  //@ fold in_stream(s, d, n);
+}
+
+/*@
+  requires cuda_assume_streams_succeed() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
+  context s > 0;
+  context cuda_stream(s);
+  context n > 0;
+  requires in_stream(s, d, n);
+  ensures d != NULL && \pointer_length(d) == n;
+  ensures (\forall* int i; 0 <= i && i < n; Perm({:d[i]:}, write));
+  ensures d[0] == 0;
+@*/
+void wait(/*@ device @*/ /*@unique<1>*/ int* d, int n, cudaStream_t s) {
+  //@ unfold in_stream(s, d, n);
+  cudaStreamSynchronize(s);
+}
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "predicate with a view of a stream and a unique pointer, wrong value" cuda
+    """#include <cuda_runtime.h>
+/*@
+  resource in_stream(int s, unique<1> int* d, int n) =
+    d != NULL ** \pointer_length(d) == n **
+    (\forall* int i; 0 <= i && i < n; Perm({:\stream_view(s, d)[i]:}, write)) **
+    (\forall int i; 0 <= i && i < n; {:\stream_view(s, d)[i]:} == 0);
+@*/
+
+/*@
+  requires cuda_assume_streams_succeed() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
+  context s > 0;
+  context cuda_stream(s);
+  requires n > 0 && d != NULL && \pointer_length(d) == n;
+  requires (\forall* int i; 0 <= i && i < n; Perm({:d[i]:}, write));
+  ensures in_stream(s, d, n);
+@*/
+void start(/*@ device @*/ /*@unique<1>*/ int* d, int n, cudaStream_t s) {
+  cudaMemsetAsync(d, 0, n * sizeof(int), s);
+  //@ fold in_stream(s, d, n);
+}
+
+/*@
+  requires cuda_assume_streams_succeed() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
+  context s > 0;
+  context cuda_stream(s);
+  context n > 0;
+  requires in_stream(s, d, n);
+  ensures d != NULL && \pointer_length(d) == n;
+  ensures (\forall* int i; 0 <= i && i < n; Perm({:d[i]:}, write));
+  ensures d[0] == 1;
+@*/
+void wait(/*@ device @*/ /*@unique<1>*/ int* d, int n, cudaStream_t s) {
+  //@ unfold in_stream(s, d, n);
+  cudaStreamSynchronize(s);
+}
+"""
 }

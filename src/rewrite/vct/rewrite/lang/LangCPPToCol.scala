@@ -5839,6 +5839,13 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case call: CPPInvocation[Pre]
           if definitionOf(call.ref).exists(f => mentionsStreams(f.contract)) =>
         call.args.filter(isPointer)
+      // A predicate that hides what a stream holds
+      case CPPInvocation(predicate: CPPLocal[Pre], args, _, _)
+          if predicate.ref.exists {
+            case RefPredicate(p) => p.body.exists(mentionsStreams(_, Set(p)))
+            case _ => false
+          } =>
+        args.filter(isPointer)
     }
     val given = (func.contract.collect(uses) ++ func.body.collect(uses)).flatten
     val bases = given.map(base)

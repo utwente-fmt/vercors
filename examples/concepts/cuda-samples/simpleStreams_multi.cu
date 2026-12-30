@@ -39,6 +39,9 @@
  * Verified: memory safety and race freedom, and that h_out has the squares of h_in. The sample
  * does not check whether the calls succeed, so that is assumed.
  *
+ * What a stream has while its work is not done is in the predicate chunk_in_stream. This makes the
+ * loops much faster to verify than with the permissions themselves (99 s instead of 437 s).
+ *
  * Use --no-infer-heap-context-into-frame and --no-dead-code-check, which save time.
  */
 
@@ -89,6 +92,20 @@ __global__ void square_kernel(/*@unique<1>*/ const float* in, /*@unique<2>*/ flo
     }
 }
 
+/*@
+  // What the host has given to a stream: a part of h_in and h_out, and two arrays of the device.
+  // The stream has the squares once its work is done.
+  resource chunk_in_stream(int stream, unique<3> float* h_in, unique<4> float* h_out, unique<1> float* d_in, unique<2> float* d_out, int offset) =
+    h_in != NULL ** \pointer_length(h_in) == 16777216 ** h_out != NULL ** \pointer_length(h_out) == 16777216 **
+    d_in != NULL ** \pointer_length(d_in) == 4194304 ** d_out != NULL ** \pointer_length(d_out) == 4194304 **
+    0 <= offset ** offset + 4194304 <= 16777216 **
+    (\forall* int k; offset <= k && k < offset + 4194304; Perm({:\stream_view(stream, h_in)[k]:}, 1\2)) **
+    (\forall* int k; offset <= k && k < offset + 4194304; Perm({:\stream_view(stream, h_out)[k]:}, write)) **
+    (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream, d_in)[k]:}, write)) **
+    (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream, d_out)[k]:}, write)) **
+    (\forall int k; offset <= k && k < offset + 4194304; {:\stream_view(stream, h_out)[k]:} == \stream_view(stream, h_in)[k] * \stream_view(stream, h_in)[k]);
+@*/
+
 // The work of one stream: copy a chunk to the device, run the kernel, copy the result back
 /*@
   requires cuda_assume_streams_succeed() && cuda_assume_copies_succeed() && cuda_assume_launch_succeeds();
@@ -96,16 +113,12 @@ __global__ void square_kernel(/*@unique<1>*/ const float* in, /*@unique<2>*/ flo
   context cuda_stream(stream);
   context h_in != NULL && \pointer_length(h_in) == 16777216 && h_out != NULL && \pointer_length(h_out) == 16777216;
   context d_in != NULL && \pointer_length(d_in) == 4194304 && d_out != NULL && \pointer_length(d_out) == 4194304;
-  context offset == 0 || offset == 4194304 || offset == 8388608 || offset == 12582912;
+  context 0 <= offset && offset + 4194304 <= 16777216;
   requires (\forall* int k; offset <= k && k < offset + 4194304; Perm({:h_in[k]:}, 1\2));
   requires (\forall* int k; offset <= k && k < offset + 4194304; Perm({:h_out[k]:}, write));
   requires (\forall* int k; 0 <= k && k < 4194304; Perm({:d_in[k]:}, write));
   requires (\forall* int k; 0 <= k && k < 4194304; Perm({:d_out[k]:}, write));
-  ensures (\forall* int k; offset <= k && k < offset + 4194304; Perm({:\stream_view(stream, h_in)[k]:}, 1\2));
-  ensures (\forall* int k; offset <= k && k < offset + 4194304; Perm({:\stream_view(stream, h_out)[k]:}, write));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream, d_in)[k]:}, write));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream, d_out)[k]:}, write));
-  ensures (\forall int k; offset <= k && k < offset + 4194304; {:\stream_view(stream, h_out)[k]:} == \stream_view(stream, h_in)[k] * \stream_view(stream, h_in)[k]);
+  ensures chunk_in_stream(stream, h_in, h_out, d_in, d_out, offset);
 @*/
 void start_chunk(/*@unique<3>*/ float *h_in, /*@unique<4>*/ float *h_out, /*@ device @*/ /*@unique<1>*/ float *d_in, /*@ device @*/ /*@unique<2>*/ float *d_out, int offset, int chunk, cudaStream_t stream)
 {
@@ -121,6 +134,7 @@ void start_chunk(/*@unique<3>*/ float *h_in, /*@unique<4>*/ float *h_out, /*@ de
     // Element k of the array is element k - offset of the chunk
     //@ assert (\forall int k; offset <= k && k < offset + 4194304; {:\stream_view(stream, h_in) + k:} == \stream_view(stream, h_in + offset) + (k - offset));
     //@ assert (\forall int k; offset <= k && k < offset + 4194304; {:\stream_view(stream, h_out) + k:} == \stream_view(stream, h_out + offset) + (k - offset));
+    //@ fold chunk_in_stream(stream, h_in, h_out, d_in, d_out, offset);
 }
 
 // Wait for the work of one stream
@@ -130,12 +144,8 @@ void start_chunk(/*@unique<3>*/ float *h_in, /*@unique<4>*/ float *h_out, /*@ de
   context cuda_stream(stream);
   context h_in != NULL && \pointer_length(h_in) == 16777216 && h_out != NULL && \pointer_length(h_out) == 16777216;
   context d_in != NULL && \pointer_length(d_in) == 4194304 && d_out != NULL && \pointer_length(d_out) == 4194304;
-  context offset == 0 || offset == 4194304 || offset == 8388608 || offset == 12582912;
-  requires (\forall* int k; offset <= k && k < offset + 4194304; Perm({:\stream_view(stream, h_in)[k]:}, 1\2));
-  requires (\forall* int k; offset <= k && k < offset + 4194304; Perm({:\stream_view(stream, h_out)[k]:}, write));
-  requires (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream, d_in)[k]:}, write));
-  requires (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream, d_out)[k]:}, write));
-  requires (\forall int k; offset <= k && k < offset + 4194304; {:\stream_view(stream, h_out)[k]:} == \stream_view(stream, h_in)[k] * \stream_view(stream, h_in)[k]);
+  context 0 <= offset && offset + 4194304 <= 16777216;
+  requires chunk_in_stream(stream, h_in, h_out, d_in, d_out, offset);
   ensures (\forall* int k; offset <= k && k < offset + 4194304; Perm({:h_in[k]:}, 1\2));
   ensures (\forall* int k; offset <= k && k < offset + 4194304; Perm({:h_out[k]:}, write));
   ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:d_in[k]:}, write));
@@ -144,6 +154,7 @@ void start_chunk(/*@unique<3>*/ float *h_in, /*@unique<4>*/ float *h_out, /*@ de
 @*/
 void wait_chunk(/*@unique<3>*/ float *h_in, /*@unique<4>*/ float *h_out, /*@ device @*/ /*@unique<1>*/ float *d_in, /*@ device @*/ /*@unique<2>*/ float *d_out, int offset, cudaStream_t stream)
 {
+    //@ unfold chunk_in_stream(stream, h_in, h_out, d_in, d_out, offset);
     cudaStreamSynchronize(stream);
 }
 
@@ -243,26 +254,10 @@ void run_multi_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out, i
       loop_invariant i <= 3 ==> (\forall* int k; 12582912 <= k && k < 12582912 + 4194304; Perm({:h_out[k]:}, write));
       loop_invariant i <= 3 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:d_in[3][k]:}, write));
       loop_invariant i <= 3 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:d_out[3][k]:}, write));
-      loop_invariant i > 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[0], h_in)[k]:}, 1\2));
-      loop_invariant i > 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[0], h_out)[k]:}, write));
-      loop_invariant i > 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[0], d_in[0])[k]:}, write));
-      loop_invariant i > 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[0], d_out[0])[k]:}, write));
-      loop_invariant i > 0 ==> (\forall int k; 0 <= k && k < 0 + 4194304; {:\stream_view(streams[0], h_out)[k]:} == \stream_view(streams[0], h_in)[k] * \stream_view(streams[0], h_in)[k]);
-      loop_invariant i > 1 ==> (\forall* int k; 4194304 <= k && k < 4194304 + 4194304; Perm({:\stream_view(streams[1], h_in)[k]:}, 1\2));
-      loop_invariant i > 1 ==> (\forall* int k; 4194304 <= k && k < 4194304 + 4194304; Perm({:\stream_view(streams[1], h_out)[k]:}, write));
-      loop_invariant i > 1 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[1], d_in[1])[k]:}, write));
-      loop_invariant i > 1 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[1], d_out[1])[k]:}, write));
-      loop_invariant i > 1 ==> (\forall int k; 4194304 <= k && k < 4194304 + 4194304; {:\stream_view(streams[1], h_out)[k]:} == \stream_view(streams[1], h_in)[k] * \stream_view(streams[1], h_in)[k]);
-      loop_invariant i > 2 ==> (\forall* int k; 8388608 <= k && k < 8388608 + 4194304; Perm({:\stream_view(streams[2], h_in)[k]:}, 1\2));
-      loop_invariant i > 2 ==> (\forall* int k; 8388608 <= k && k < 8388608 + 4194304; Perm({:\stream_view(streams[2], h_out)[k]:}, write));
-      loop_invariant i > 2 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[2], d_in[2])[k]:}, write));
-      loop_invariant i > 2 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[2], d_out[2])[k]:}, write));
-      loop_invariant i > 2 ==> (\forall int k; 8388608 <= k && k < 8388608 + 4194304; {:\stream_view(streams[2], h_out)[k]:} == \stream_view(streams[2], h_in)[k] * \stream_view(streams[2], h_in)[k]);
-      loop_invariant i > 3 ==> (\forall* int k; 12582912 <= k && k < 12582912 + 4194304; Perm({:\stream_view(streams[3], h_in)[k]:}, 1\2));
-      loop_invariant i > 3 ==> (\forall* int k; 12582912 <= k && k < 12582912 + 4194304; Perm({:\stream_view(streams[3], h_out)[k]:}, write));
-      loop_invariant i > 3 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[3], d_in[3])[k]:}, write));
-      loop_invariant i > 3 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[3], d_out[3])[k]:}, write));
-      loop_invariant i > 3 ==> (\forall int k; 12582912 <= k && k < 12582912 + 4194304; {:\stream_view(streams[3], h_out)[k]:} == \stream_view(streams[3], h_in)[k] * \stream_view(streams[3], h_in)[k]);
+      loop_invariant i > 0 ==> chunk_in_stream(streams[0], h_in, h_out, d_in[0], d_out[0], 0);
+      loop_invariant i > 1 ==> chunk_in_stream(streams[1], h_in, h_out, d_in[1], d_out[1], 4194304);
+      loop_invariant i > 2 ==> chunk_in_stream(streams[2], h_in, h_out, d_in[2], d_out[2], 8388608);
+      loop_invariant i > 3 ==> chunk_in_stream(streams[3], h_in, h_out, d_in[3], d_out[3], 12582912);
     @*/
     for(int i = 0; i < NUM_STREAMS; i++){
         start_chunk(h_in, h_out, d_in[i], d_out[i], i * chunk, chunk, streams[i]);
@@ -292,26 +287,10 @@ void run_multi_stream(/*@unique<3>*/ float* h_in, /*@unique<4>*/ float* h_out, i
       loop_invariant cuda_stream(streams[3]);
       loop_invariant d_in[3] != NULL && \pointer_length(d_in[3]) == 4194304 && \pointer_block_offset(d_in[3]) == 0;
       loop_invariant d_out[3] != NULL && \pointer_length(d_out[3]) == 4194304 && \pointer_block_offset(d_out[3]) == 0;
-      loop_invariant i <= 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[0], h_in)[k]:}, 1\2));
-      loop_invariant i <= 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[0], h_out)[k]:}, write));
-      loop_invariant i <= 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[0], d_in[0])[k]:}, write));
-      loop_invariant i <= 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[0], d_out[0])[k]:}, write));
-      loop_invariant i <= 0 ==> (\forall int k; 0 <= k && k < 0 + 4194304; {:\stream_view(streams[0], h_out)[k]:} == \stream_view(streams[0], h_in)[k] * \stream_view(streams[0], h_in)[k]);
-      loop_invariant i <= 1 ==> (\forall* int k; 4194304 <= k && k < 4194304 + 4194304; Perm({:\stream_view(streams[1], h_in)[k]:}, 1\2));
-      loop_invariant i <= 1 ==> (\forall* int k; 4194304 <= k && k < 4194304 + 4194304; Perm({:\stream_view(streams[1], h_out)[k]:}, write));
-      loop_invariant i <= 1 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[1], d_in[1])[k]:}, write));
-      loop_invariant i <= 1 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[1], d_out[1])[k]:}, write));
-      loop_invariant i <= 1 ==> (\forall int k; 4194304 <= k && k < 4194304 + 4194304; {:\stream_view(streams[1], h_out)[k]:} == \stream_view(streams[1], h_in)[k] * \stream_view(streams[1], h_in)[k]);
-      loop_invariant i <= 2 ==> (\forall* int k; 8388608 <= k && k < 8388608 + 4194304; Perm({:\stream_view(streams[2], h_in)[k]:}, 1\2));
-      loop_invariant i <= 2 ==> (\forall* int k; 8388608 <= k && k < 8388608 + 4194304; Perm({:\stream_view(streams[2], h_out)[k]:}, write));
-      loop_invariant i <= 2 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[2], d_in[2])[k]:}, write));
-      loop_invariant i <= 2 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[2], d_out[2])[k]:}, write));
-      loop_invariant i <= 2 ==> (\forall int k; 8388608 <= k && k < 8388608 + 4194304; {:\stream_view(streams[2], h_out)[k]:} == \stream_view(streams[2], h_in)[k] * \stream_view(streams[2], h_in)[k]);
-      loop_invariant i <= 3 ==> (\forall* int k; 12582912 <= k && k < 12582912 + 4194304; Perm({:\stream_view(streams[3], h_in)[k]:}, 1\2));
-      loop_invariant i <= 3 ==> (\forall* int k; 12582912 <= k && k < 12582912 + 4194304; Perm({:\stream_view(streams[3], h_out)[k]:}, write));
-      loop_invariant i <= 3 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[3], d_in[3])[k]:}, write));
-      loop_invariant i <= 3 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(streams[3], d_out[3])[k]:}, write));
-      loop_invariant i <= 3 ==> (\forall int k; 12582912 <= k && k < 12582912 + 4194304; {:\stream_view(streams[3], h_out)[k]:} == \stream_view(streams[3], h_in)[k] * \stream_view(streams[3], h_in)[k]);
+      loop_invariant i <= 0 ==> chunk_in_stream(streams[0], h_in, h_out, d_in[0], d_out[0], 0);
+      loop_invariant i <= 1 ==> chunk_in_stream(streams[1], h_in, h_out, d_in[1], d_out[1], 4194304);
+      loop_invariant i <= 2 ==> chunk_in_stream(streams[2], h_in, h_out, d_in[2], d_out[2], 8388608);
+      loop_invariant i <= 3 ==> chunk_in_stream(streams[3], h_in, h_out, d_in[3], d_out[3], 12582912);
       loop_invariant i > 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in[k]:}, 1\2));
       loop_invariant i > 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:h_out[k]:}, write));
       loop_invariant i > 0 ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:d_in[0][k]:}, write));
