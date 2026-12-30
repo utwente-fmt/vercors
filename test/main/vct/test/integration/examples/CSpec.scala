@@ -1000,5 +1000,48 @@ void f() {
   }
 }
 """
+
+  vercors should verify using silicon in "typedef of a struct without a name" c
+    """typedef struct {
+  int x;
+  int y;
+} S;
+
+//@ context s != NULL ** Perm(s->x, write);
+//@ ensures s->x == 1;
+void f(S *s) {
+  s->x = 1;
 }
 
+int g() {
+  S t;
+  t.x = 3;
+  t.y = 4;
+  f(&t);
+  //@ assert t.x == 1 && t.y == 4;
+  return t.x;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "typedef of a struct without a name, wrong value" c
+    """typedef struct {
+  int x;
+  int y;
+} S;
+
+//@ context s != NULL ** Perm(s->x, write);
+//@ ensures s->x == 1;
+void f(S *s) {
+  s->x = 1;
+}
+
+int g() {
+  S t;
+  t.x = 3;
+  t.y = 4;
+  f(&t);
+  //@ assert t.x == 1 && t.y == 5;
+  return t.x;
+}
+"""
+}

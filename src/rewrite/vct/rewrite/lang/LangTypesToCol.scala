@@ -421,13 +421,15 @@ case class LangTypesToCol[Pre <: Generation](platformContext: PlatformContext)
               new CGlobalDeclaration[Post](
                 CDeclaration[Post](
                   dispatch(decl.contract),
-                  Seq(dispatch(struct)),
+                  // typedef struct { .. } S; has no name of its own. Names are
+                  // resolved already, so it can have the name S
+                  Seq(struct.rewrite(name =
+                    struct.name
+                      .orElse(Some(C.getDeclaratorInfo(init.decl).name))
+                  )),
                   Seq(),
                 )(decl.o)
               )(decl.o)
-            val structSpec = CStructSpecifier[Post](struct.name.get)(decl.o)
-            structSpec.ref = Some(RefCStruct(structDecl))
-
             globalDeclarations.succeed(declaration, structDecl)
           case decl =>
             val hasNonTrivialContract = decl.contract.nonEmpty
