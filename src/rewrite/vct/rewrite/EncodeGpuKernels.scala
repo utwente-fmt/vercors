@@ -220,10 +220,10 @@ case object EncodeGpuKernels extends RewriterBuilderArg[Option[(Int, Int)]] {
       error match {
         case ParPredicateNotInjective(_, predicate) =>
           kernel.blame.blame(KernelPredicateNotInjective(kernel, predicate))
-        case ParPreconditionFailed(_, _) =>
-          PanicBlame(
-            "Kernel parallel block precondition cannot fail, since an identical predicate is required before."
-          ).blame(error)
+        // The kernel requires the same for its global memory, but its shared
+        // memory is allocated by the kernel
+        case ParPreconditionFailed(failure, _) =>
+          kernel.blame.blame(KernelPreconditionFailed(failure, kernel))
         case ParPreconditionUnsatisfiable(
               _
             ) => // Should already be checked previously

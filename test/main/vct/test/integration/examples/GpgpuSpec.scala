@@ -4158,4 +4158,111 @@ __global__ void k(/*@unique<1>*/ int *out) {
   out[blockIdx.x * 32 + threadIdx.x] = s[threadIdx.x];
 }
 """
+
+  // From the sample eigenvalues, where all threads set the flag to 1
+  vercors should verify using silicon flags "--no-infer-heap-context-into-frame" in "Single variable in shared memory" cuda
+    """#include <cooperative_groups.h>
+#include <cuda_runtime.h>
+
+namespace cg = cooperative_groups;
+
+#define MAX_THREADS_BLOCK_SMALL_MATRIX 512
+
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 512 && gridDim.x == 1;
+  context left != NULL && \pointer_length(left) == 512 && right != NULL && \pointer_length(right) == 512;
+  context converged != NULL && \pointer_length(converged) == 512;
+  context Perm({:left[\gtid]:}, 1\2) ** Perm({:right[\gtid]:}, 1\2) ** Perm({:converged[\gtid]:}, write);
+  requires threadIdx.x == 0 ==> Perm(all_threads_converged, write);
+@*/
+__global__ void bisectKernel(/*@unique<1>*/ const float *left, /*@unique<2>*/ const float *right, /*@unique<3>*/ int *converged)
+{
+    cg::thread_block cta = cg::this_thread_block();
+    __shared__ unsigned int all_threads_converged;
+
+    if (threadIdx.x == 0) all_threads_converged = 1;
+    /*@
+      requires threadIdx.x == 0 ==> Perm(all_threads_converged, write);
+      kernel_invariant Perm(all_threads_converged, write);
+    @*/
+    cg::sync(cta);
+
+    // from subdivideActiveInterval
+    if (left[threadIdx.x] != right[threadIdx.x]) {
+        atomicExch(&all_threads_converged, 0);
+    }
+
+    /*@
+      ensures Perm(all_threads_converged, 1\512);
+    @*/
+    cg::sync(cta);
+
+    // check if done
+    if (1 == all_threads_converged) {
+        converged[threadIdx.x] = 1;
+    }
+}
+"""
+
+  vercors should fail withCode "assignFieldFailed" using silicon flags "--no-infer-heap-context-into-frame" in "All threads write a single variable in shared memory" cuda
+    """#include <cooperative_groups.h>
+#include <cuda_runtime.h>
+
+namespace cg = cooperative_groups;
+
+#define MAX_THREADS_BLOCK_SMALL_MATRIX 512
+
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 512 && gridDim.x == 1;
+  context left != NULL && \pointer_length(left) == 512 && right != NULL && \pointer_length(right) == 512;
+  context converged != NULL && \pointer_length(converged) == 512;
+  context Perm({:left[\gtid]:}, 1\2) ** Perm({:right[\gtid]:}, 1\2) ** Perm({:converged[\gtid]:}, write);
+  requires threadIdx.x == 0 ==> Perm(all_threads_converged, write);
+@*/
+__global__ void bisectKernel(/*@unique<1>*/ const float *left, /*@unique<2>*/ const float *right, /*@unique<3>*/ int *converged)
+{
+    cg::thread_block cta = cg::this_thread_block();
+    __shared__ unsigned int all_threads_converged;
+
+    all_threads_converged = 1;
+    /*@
+      requires threadIdx.x == 0 ==> Perm(all_threads_converged, write);
+      kernel_invariant Perm(all_threads_converged, write);
+    @*/
+    cg::sync(cta);
+
+    // from subdivideActiveInterval
+    if (left[threadIdx.x] != right[threadIdx.x]) {
+        atomicExch(&all_threads_converged, 0);
+    }
+
+    /*@
+      ensures Perm(all_threads_converged, 1\512);
+    @*/
+    cg::sync(cta);
+
+    // check if done
+    if (1 == all_threads_converged) {
+        converged[threadIdx.x] = 1;
+    }
+}
+"""
+
+  vercors should fail withCode "kernelPreFailed:perm" using silicon in "Every thread asks for the same shared memory" cuda
+    """#include <cuda_runtime.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context blockDim.x == 32 && gridDim.x == 1;
+  requires Perm(s[0], write);
+@*/
+__global__ void k() {
+  __shared__ int s[1];
+  s[0] = 1;
+}
+"""
 }

@@ -192,7 +192,7 @@ case object LangCPPToCol {
     override def code: String = "wrongGPULocalType"
     override def text: String =
       decl.o.messageInContext(
-        "Shared memory must be an array with a constant size (`__shared__ int s[32];`) or an array without size declared `extern` (`extern __shared__ int s[];`), without an initializer."
+        "Shared memory must be a variable of a primitive type (`__shared__ int x;`), an array with a constant size (`__shared__ int s[32];`) or an array without size declared `extern` (`extern __shared__ int s[];`), without an initializer."
       )
   }
 
@@ -1106,6 +1106,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   private val cudaDynamicSharedMem: mutable.Set[CPPNameTarget[Pre]] = mutable
     .Set()
   private val cudaSharedMem: mutable.Set[CPPNameTarget[Pre]] = mutable.Set()
+  // The single variables among these: the only element of their memory
+  private val cudaSharedVars: mutable.Set[CPPNameTarget[Pre]] = mutable.Set()
   private val cudaGlobalMem: mutable.Set[CPPNameTarget[Pre]] = mutable.Set()
   def inCudaKernel: Boolean = currentCudaKernel.nonEmpty
   // In a function that only runs on the GPU. With a barrier, or an index of the
@@ -2200,6 +2202,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             )
           case Some(_) => throw NotAValue(local)
         }
+      case ref: RefCPPLocalDeclaration[Pre] if cudaSharedVars.contains(ref) =>
+        DerefPointer[Post](Local(cppNameSuccessor.ref(ref)))(StructLocalDeref(
+          local
+        ))
       case ref: RefCPPLocalDeclaration[Pre]
           if cppLocalHeapNameSuccessor.contains(ref) =>
         // In a loop or after a fork, the permission may be missing
@@ -7131,6 +7137,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     checkConstantsRead(func)
     cudaDynamicSharedMem.clear()
     cudaSharedMem.clear()
+    cudaSharedVars.clear()
     cudaGlobalMem.clear()
     // Pointer and array parameters point to global memory
     info.params.get.foreach { p =>
@@ -7319,6 +7326,22 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             )
           case _ => throw CudaWrongSharedMemory(decl)
         }
+      // __shared__ T x; is memory with one element
+      case Some(t)
+          if !extern && !isClass(t) &&
+            CPP.getDeclaratorInfo(init.decl).params.isEmpty &&
+            CPP.unwrappedType(t).asPointer.isEmpty =>
+        val elementType = rw.dispatch(t)
+        val v = new Variable[Post](TNonNullPointer(elementType, None))
+        cppNameSuccessor(ref) = v
+        cudaSharedVars += ref
+        GpuStaticSharedMemory(
+          v,
+          NewNonNullPointer[Post](elementType, const[Post](1), None)(PanicBlame(
+            "The size is positive."
+          )),
+          sharedElementBytes(t),
+        )
       case _ => throw CudaWrongSharedMemory(decl)
     }
   }

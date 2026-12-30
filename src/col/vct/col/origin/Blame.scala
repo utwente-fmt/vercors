@@ -938,6 +938,18 @@ case class KernelPostconditionFailed(failure: ContractFailure, node: Node[_])
     s"The postcondition of `$node` may not hold, since $failure."
 }
 
+/** The precondition of a kernel asks for more than there is. For global memory
+  * the launch has to provide it, so this is about its shared memory.
+  */
+case class KernelPreconditionFailed(failure: ContractFailure, node: Node[_])
+    extends KernelFailure with WithContractFailure {
+  override def baseCode: String = "kernelPreFailed"
+  override def descInContext: String =
+    "The threads of a block may not get what the precondition of this kernel gives them (e.g. every thread asks for the whole of the same shared memory), since"
+  override def inlineDescWithSource(node: String, failure: String): String =
+    s"The precondition of `$node` may not hold for all threads of a block, since $failure."
+}
+
 case class ExtractedKernelPostconditionFailed(
     failure: ContractFailure,
     node: Node[_],
