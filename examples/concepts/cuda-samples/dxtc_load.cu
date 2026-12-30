@@ -193,8 +193,8 @@ __global__ void loadColorBlock(/*@unique<1>*/ const uint *image, int blockOffset
     // Resolve elements with the same index.
     /*@
       loop_invariant 0 <= i && i <= 15;
-      loop_invariant threadIdx.x != i ==> Perm({:xrefs[threadIdx.x]:}, write);
-      loop_invariant Perm({:xrefs[i]:}, 1\16);
+      loop_invariant threadIdx.x != i ==> Perm({:xrefs[threadIdx.x]:}, write) ** Perm({:xrefs[i]:}, 1\16);
+      loop_invariant threadIdx.x == i ==> Perm({:xrefs[threadIdx.x]:}, 1\16);
       decreases 15 - i;
     @*/
     for (int i = 0; i < 15; i++) {
