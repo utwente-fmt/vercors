@@ -119,7 +119,7 @@ __device__ inline uint addIndex(uint indices, uint p, int xref, int i) { return 
 
 /*@
   // The first loop of evalAllPermutations
-  context permutations != NULL && \pointer_length(permutations) == 992;
+  context permutations != NULL && \pointer_length(permutations) >= 992;
   context s_permutations != NULL && \pointer_length(s_permutations) == 160 && 0 <= idx && idx < 64;
   context colors != NULL && \pointer_length(colors) == 16;
   context Perm(bestStart, write) ** Perm(bestEnd, write) ** Perm(bestPermutation, write) ** Perm(bestError, write);
@@ -273,8 +273,8 @@ __device__ void saveBlockDXT1(ushort start, ushort end, uint permutation, int *x
   extract_body
   kernel_dim 1;
   context blockDim.x == 64 && 0 <= blockOffset && gridDim.x <= 16384 && blockOffset <= 1073741824;
-  context_everywhere permutations != NULL && \pointer_length(permutations) == 992;
-  context_everywhere result != NULL && \pointer_length(result) == blockOffset + gridDim.x;
+  context_everywhere permutations != NULL && \pointer_length(permutations) >= 992;
+  context_everywhere result != NULL && \pointer_length(result) >= blockOffset + gridDim.x;
   context (\forall* int k; 0 <= k && k < 992; Perm({:permutations[k]:}, 1\2097152));
   requires (\forall int k; 0 <= k && k < 992; 0 <= {:permutations[k]:} && permutations[k] < 4294967296);
   requires threadIdx.x == 0 ==> Perm({:result[blockIdx.x + blockOffset].x:}, write);

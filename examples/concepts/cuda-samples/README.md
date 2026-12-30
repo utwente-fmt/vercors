@@ -58,7 +58,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 | Sample | What |
 |---|---|
-| dxtc | the kernel in three parts (`dxtc_load.cu`, `dxtc_colorSums.cu`, `dxtc_errors.cu`), with a block of 16 threads instead of a tile, and without one statement that is only safe if all ranks of a sort are different. **colorSums has a data race** (`dxtc_colorSums_race.cu`), so it is repaired |
+| dxtc | the kernel in three parts (`dxtc_load.cu`, `dxtc_colorSums.cu`, `dxtc_errors.cu`), with a block of 16 threads instead of a tile, and without one statement that is only safe if all ranks of a sort are different. **colorSums has a data race** (`dxtc_colorSums_race.cu`), so it is repaired. The host is verified against the contract of the kernel (`dxtc_host.cu`). **It allocates too little memory when the width or height of the image is not a multiple of 4** (`dxtc_host_size.cu`) |
 | cudaCompressibleMemory | both kernels (`saxpy_kernels.cu`), also that the result is right |
 | vectorAddDrv | the kernel (`vectorAdd_kernel.cu`); the host uses the driver API |
 | vectorAddMMAP | the same kernel; the host uses the driver API |

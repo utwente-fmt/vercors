@@ -78,7 +78,7 @@ __device__ float3 sumOfColors();
   extract_body
   kernel_dim 1;
   context blockDim.x == 16 && gridDim.x <= 16384 && 0 <= blockOffset && blockOffset <= 1048576;
-  context_everywhere image != NULL && \pointer_length(image) == 16 * (blockOffset + gridDim.x);
+  context_everywhere image != NULL && \pointer_length(image) >= 16 * (blockOffset + gridDim.x);
   context (\forall* int k; 0 <= k && k < 16 * (blockOffset + gridDim.x); Perm({:image[k]:}, 1\1048576));
   requires (\forall int k; 0 <= k && k < 16 * (blockOffset + gridDim.x); 0 <= {:image[k]:} && image[k] < 4294967296);
   requires Perm({:colors[threadIdx.x].x:}, write) ** Perm({:colors[threadIdx.x].y:}, write) ** Perm({:colors[threadIdx.x].z:}, write);
