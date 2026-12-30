@@ -85,7 +85,33 @@ typedef unsigned int uint;
   ensures s == 4 ==> owner(\result, 4) == t && owner(\result + 4, 4) == t;
   ensures s == 2 ==> owner(\result, 2) == t && owner(\result + 2, 2) == t;
   ensures s == 1 ==> owner(\result, 1) == t && owner(\result + 1, 1) == t;
+  ensures owner(\result, s) == t && owner(\result + s, s) == t;
   pure int position(int t, int s) = s == 524288 ? t / 524288 * 1048576 + t % 524288 : s == 262144 ? t / 262144 * 524288 + t % 262144 : s == 131072 ? t / 131072 * 262144 + t % 131072 : s == 65536 ? t / 65536 * 131072 + t % 65536 : s == 32768 ? t / 32768 * 65536 + t % 32768 : s == 16384 ? t / 16384 * 32768 + t % 16384 : s == 8192 ? t / 8192 * 16384 + t % 8192 : s == 4096 ? t / 4096 * 8192 + t % 4096 : s == 2048 ? t / 2048 * 4096 + t % 2048 : s == 1024 ? t / 1024 * 2048 + t % 1024 : s == 512 ? t / 512 * 1024 + t % 512 : s == 256 ? t / 256 * 512 + t % 256 : s == 128 ? t / 128 * 256 + t % 128 : s == 64 ? t / 64 * 128 + t % 64 : s == 32 ? t / 32 * 64 + t % 32 : s == 16 ? t / 16 * 32 + t % 16 : s == 8 ? t / 8 * 16 + t % 8 : s == 4 ? t / 4 * 8 + t % 4 : s == 2 ? t / 2 * 4 + t % 2 : t / 1 * 2 + t % 1;
+
+  // The kernel computes this position with a bit operation
+  requires 0 <= t && t < 524288 && isStride(s);
+  ensures s == 524288 ==> 2 * t - (t & (s - 1)) == position(t, 524288);
+  ensures s == 262144 ==> 2 * t - (t & (s - 1)) == position(t, 262144);
+  ensures s == 131072 ==> 2 * t - (t & (s - 1)) == position(t, 131072);
+  ensures s == 65536 ==> 2 * t - (t & (s - 1)) == position(t, 65536);
+  ensures s == 32768 ==> 2 * t - (t & (s - 1)) == position(t, 32768);
+  ensures s == 16384 ==> 2 * t - (t & (s - 1)) == position(t, 16384);
+  ensures s == 8192 ==> 2 * t - (t & (s - 1)) == position(t, 8192);
+  ensures s == 4096 ==> 2 * t - (t & (s - 1)) == position(t, 4096);
+  ensures s == 2048 ==> 2 * t - (t & (s - 1)) == position(t, 2048);
+  ensures s == 1024 ==> 2 * t - (t & (s - 1)) == position(t, 1024);
+  ensures s == 512 ==> 2 * t - (t & (s - 1)) == position(t, 512);
+  ensures s == 256 ==> 2 * t - (t & (s - 1)) == position(t, 256);
+  ensures s == 128 ==> 2 * t - (t & (s - 1)) == position(t, 128);
+  ensures s == 64 ==> 2 * t - (t & (s - 1)) == position(t, 64);
+  ensures s == 32 ==> 2 * t - (t & (s - 1)) == position(t, 32);
+  ensures s == 16 ==> 2 * t - (t & (s - 1)) == position(t, 16);
+  ensures s == 8 ==> 2 * t - (t & (s - 1)) == position(t, 8);
+  ensures s == 4 ==> 2 * t - (t & (s - 1)) == position(t, 4);
+  ensures s == 2 ==> 2 * t - (t & (s - 1)) == position(t, 2);
+  ensures s == 1 ==> 2 * t - (t & (s - 1)) == position(t, 1);
+  ensures 2 * t - (t & (s - 1)) == position(t, s);
+  pure bool isPosition(uint t, uint s) = true;
 @*/
 
 /*@
@@ -134,28 +160,7 @@ __global__ void bitonicMergeGlobal(/*@unique<1>*/ uint *d_DstKey,
     // Bitonic merge
     uint ddd = dir ^ ((comparatorI & (size / 2)) != 0);
     uint pos = 2 * global_comparatorI - (global_comparatorI & (stride - 1));
-    /*@ ghost
-    if (stride == 524288) { assert pos == position(global_comparatorI, 524288); }
-    else if (stride == 262144) { assert pos == position(global_comparatorI, 262144); }
-    else if (stride == 131072) { assert pos == position(global_comparatorI, 131072); }
-    else if (stride == 65536) { assert pos == position(global_comparatorI, 65536); }
-    else if (stride == 32768) { assert pos == position(global_comparatorI, 32768); }
-    else if (stride == 16384) { assert pos == position(global_comparatorI, 16384); }
-    else if (stride == 8192) { assert pos == position(global_comparatorI, 8192); }
-    else if (stride == 4096) { assert pos == position(global_comparatorI, 4096); }
-    else if (stride == 2048) { assert pos == position(global_comparatorI, 2048); }
-    else if (stride == 1024) { assert pos == position(global_comparatorI, 1024); }
-    else if (stride == 512) { assert pos == position(global_comparatorI, 512); }
-    else if (stride == 256) { assert pos == position(global_comparatorI, 256); }
-    else if (stride == 128) { assert pos == position(global_comparatorI, 128); }
-    else if (stride == 64) { assert pos == position(global_comparatorI, 64); }
-    else if (stride == 32) { assert pos == position(global_comparatorI, 32); }
-    else if (stride == 16) { assert pos == position(global_comparatorI, 16); }
-    else if (stride == 8) { assert pos == position(global_comparatorI, 8); }
-    else if (stride == 4) { assert pos == position(global_comparatorI, 4); }
-    else if (stride == 2) { assert pos == position(global_comparatorI, 2); }
-    else { assert pos == position(global_comparatorI, 1); }
-    @*/
+    //@ assert isPosition(global_comparatorI, stride) && pos == position(global_comparatorI, stride);
 
     uint keyA = d_SrcKey[pos + 0];
     uint valA = d_SrcVal[pos + 0];

@@ -76,7 +76,23 @@ typedef unsigned int uint;
   ensures s == 4 ==> owner(\result, 4) == t && owner(\result + 4, 4) == t;
   ensures s == 2 ==> owner(\result, 2) == t && owner(\result + 2, 2) == t;
   ensures s == 1 ==> owner(\result, 1) == t && owner(\result + 1, 1) == t;
+  ensures owner(\result, s) == t && owner(\result + s, s) == t;
   pure int position(int t, int s) = s == 512 ? t : s == 256 ? t / 256 * 512 + t % 256 : s == 128 ? t / 128 * 256 + t % 128 : s == 64 ? t / 64 * 128 + t % 64 : s == 32 ? t / 32 * 64 + t % 32 : s == 16 ? t / 16 * 32 + t % 16 : s == 8 ? t / 8 * 16 + t % 8 : s == 4 ? t / 4 * 8 + t % 4 : s == 2 ? t / 2 * 4 + t % 2 : 2 * t;
+
+  // The kernel computes this position with a bit operation
+  requires 0 <= t && t < 512 && isStride(s);
+  ensures s == 512 ==> 2 * t - (t & (s - 1)) == position(t, 512);
+  ensures s == 256 ==> 2 * t - (t & (s - 1)) == position(t, 256);
+  ensures s == 128 ==> 2 * t - (t & (s - 1)) == position(t, 128);
+  ensures s == 64 ==> 2 * t - (t & (s - 1)) == position(t, 64);
+  ensures s == 32 ==> 2 * t - (t & (s - 1)) == position(t, 32);
+  ensures s == 16 ==> 2 * t - (t & (s - 1)) == position(t, 16);
+  ensures s == 8 ==> 2 * t - (t & (s - 1)) == position(t, 8);
+  ensures s == 4 ==> 2 * t - (t & (s - 1)) == position(t, 4);
+  ensures s == 2 ==> 2 * t - (t & (s - 1)) == position(t, 2);
+  ensures s == 1 ==> 2 * t - (t & (s - 1)) == position(t, 1);
+  ensures 2 * t - (t & (s - 1)) == position(t, s);
+  pure bool isPosition(uint t, uint s) = true;
 @*/
 
 /*@
@@ -160,18 +176,7 @@ __global__ void bitonicSortShared1(/*@unique<1>*/ uint *d_DstKey, /*@unique<2>*/
             cg::sync(cta);
             //@ ghost last = stride;
             uint pos = 2 * threadIdx.x - (threadIdx.x & (stride - 1));
-            /*@ ghost
-            if (stride == 512) { assert pos == position(threadIdx.x, 512); }
-            else if (stride == 256) { assert pos == position(threadIdx.x, 256); }
-            else if (stride == 128) { assert pos == position(threadIdx.x, 128); }
-            else if (stride == 64) { assert pos == position(threadIdx.x, 64); }
-            else if (stride == 32) { assert pos == position(threadIdx.x, 32); }
-            else if (stride == 16) { assert pos == position(threadIdx.x, 16); }
-            else if (stride == 8) { assert pos == position(threadIdx.x, 8); }
-            else if (stride == 4) { assert pos == position(threadIdx.x, 4); }
-            else if (stride == 2) { assert pos == position(threadIdx.x, 2); }
-            else { assert pos == position(threadIdx.x, 1); }
-            @*/
+            //@ assert isPosition(threadIdx.x, stride) && pos == position(threadIdx.x, stride);
             Comparator(s_key[pos + 0], s_val[pos + 0], s_key[pos + stride], s_val[pos + stride], ddd);
         }
     }
@@ -197,18 +202,7 @@ __global__ void bitonicSortShared1(/*@unique<1>*/ uint *d_DstKey, /*@unique<2>*/
             cg::sync(cta);
             //@ ghost last = stride;
             uint pos = 2 * threadIdx.x - (threadIdx.x & (stride - 1));
-            /*@ ghost
-            if (stride == 512) { assert pos == position(threadIdx.x, 512); }
-            else if (stride == 256) { assert pos == position(threadIdx.x, 256); }
-            else if (stride == 128) { assert pos == position(threadIdx.x, 128); }
-            else if (stride == 64) { assert pos == position(threadIdx.x, 64); }
-            else if (stride == 32) { assert pos == position(threadIdx.x, 32); }
-            else if (stride == 16) { assert pos == position(threadIdx.x, 16); }
-            else if (stride == 8) { assert pos == position(threadIdx.x, 8); }
-            else if (stride == 4) { assert pos == position(threadIdx.x, 4); }
-            else if (stride == 2) { assert pos == position(threadIdx.x, 2); }
-            else { assert pos == position(threadIdx.x, 1); }
-            @*/
+            //@ assert isPosition(threadIdx.x, stride) && pos == position(threadIdx.x, stride);
             Comparator(s_key[pos + 0], s_val[pos + 0], s_key[pos + stride], s_val[pos + stride], ddd);
         }
     }
