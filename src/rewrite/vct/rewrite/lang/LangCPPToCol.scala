@@ -6938,6 +6938,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     def isStruct(t: Type[Pre]): Boolean =
       CPP.unwrappedType(t).asPointer
         .exists(p => CPP.unwrappedType(p.element).isInstanceOf[CPPTClass[Pre]])
+    def isVoid(t: Type[Pre]): Boolean =
+      CPP.unwrappedType(t).asPointer
+        .exists(p => CPP.unwrappedType(p.element) == TVoid[Pre]())
     val fields = mutable.Set[String]()
     var casts = false
     def addressed(e: Expr[Pre]): Unit =
@@ -6948,12 +6951,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
     cppUnit.foreach {
       case AddrOf(e) => addressed(e)
+      // (T*) malloc(..) is new memory with elements of type T
+      case CPPCast(CPPInvocation(CPPLocal("__vercors_malloc", _), _, _, _), t)
+          if CPP.unwrappedType(t).asPointer.isDefined =>
       // A pointer to a struct as a pointer to its first field, or the reverse
       case CPPCast(e, t)
           if CPP.unwrappedType(t).asPointer.isDefined &&
-            CPP.unwrappedType(e.t).asPointer.isDefined &&
-            isStruct(t) != isStruct(stripCasts(e).t) &&
-            CPP.unwrappedType(t).asPointer.get.element != TVoid[Pre]() =>
+            CPP.unwrappedType(e.t).asPointer.isDefined && !isVoid(t) &&
+            (isStruct(t) != isStruct(stripCasts(e).t) ||
+              (!isVoid(e.t) && isStruct(t) != isStruct(e.t))) =>
         casts = true
       case _ =>
     }

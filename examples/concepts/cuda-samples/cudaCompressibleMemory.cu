@@ -32,9 +32,7 @@
 
 /* From NVIDIA/cuda-samples, cpp/3_CUDA_Features/cudaCompressibleMemory, with VerCors annotations: the whole program.
  *
- * Both kernels and the host. See cudaCompressibleMemory_init.cu for the function initFromHost,
- * which has a contract but no body here, and saxpy_kernels.cu for a proof that saxpy computes the
- * right result.
+ * Both kernels and the host. See saxpy_kernels.cu for a proof that saxpy computes the right result.
  *
  * Changes:
  * - The memory is allocated with cudaMalloc. The sample uses the driver API, to get compressible
@@ -42,6 +40,8 @@
  * - The number of blocks and threads is 64 and 128. The sample asks CUDA for a good number for the
  *   GPU at hand.
  * - runSaxpy is a function of its own: main does this twice.
+ * - initFromHost, and the assignment and the loop in it, are functions of their own.
+ * - Added: checks that malloc succeeds.
  *
  * Verified: memory safety and race freedom, for the size of the sample.
  *
@@ -108,6 +108,36 @@ __global__ void init(/*@unique<1>*/ float4 *x, /*@unique<2>*/ float4 *y, const f
     }
 }
 
+
+/*@
+  context p != NULL && 0 <= i && i < \pointer_length(p);
+  context Perm({:p[i]:}, write);
+@*/
+void setAll(/*@unique<4>*/ float4 *p, int i, const float init_val)
+{
+    p[i].w = init_val;
+    p[i].z = init_val;
+    p[i].y = init_val;
+    p[i].x = init_val;
+}
+
+/*@
+  requires n == 10485760;
+  context h_x != NULL && \pointer_length(h_x) == 10485760;
+  context (\forall* int k; 0 <= k && k < 10485760; Perm({:h_x[k]:}, write));
+@*/
+void fill(/*@unique<4>*/ float4 *h_x, const size_t n, const float init_val)
+{
+    /*@
+      loop_invariant 0 <= i && i <= n;
+      loop_invariant h_x != NULL && \pointer_length(h_x) == 10485760;
+      loop_invariant (\forall* int k; 0 <= k && k < 10485760; Perm({:h_x[k]:}, write));
+    @*/
+    for (int i = 0; i < n; i++) {
+        setAll(h_x, i, init_val);
+    }
+}
+
 /*@
   requires n == 10485760;
   context x != NULL && \pointer_length(x) == 10485760;
@@ -115,7 +145,27 @@ __global__ void init(/*@unique<1>*/ float4 *x, /*@unique<2>*/ float4 *y, const f
   context y != NULL && \pointer_length(y) == 10485760;
   context (\forall* int k; 0 <= k && k < 10485760; Perm({:y[k]:}, write));
 @*/
-void initFromHost(/*@ device @*/ /*@unique<1>*/ float4 *x, /*@ device @*/ /*@unique<2>*/ float4 *y, const size_t n, const float init_val);
+void initFromHost(/*@ device @*/ /*@unique<1>*/ float4 *x, /*@ device @*/ /*@unique<2>*/ float4 *y, const size_t n, const float init_val)
+{
+    // We are on config where compressible buffer can only be initialized through cudaMemcpy
+    // hence, x & y buffers are allocated as compressible and initialized via cudaMemcpy
+    // whereas z buffer is allocated as non-compressible.
+    /*@unique<4>*/ float4 *h_x = (/*@unique<4>*/ float4 *)malloc(n * sizeof(float4));
+    /*@unique<4>*/ float4 *h_y = (/*@unique<4>*/ float4 *)malloc(n * sizeof(float4));
+    // Added: the sample does not check this
+    if (h_x == NULL) {
+        exit(EXIT_FAILURE);
+    }
+    if (h_y == NULL) {
+        exit(EXIT_FAILURE);
+    }
+    fill(h_x, n, init_val);
+    fill(h_y, n, init_val);
+    checkCudaErrors(cudaMemcpy(x, h_x, n * sizeof(float4), cudaMemcpyHostToDevice));
+    checkCudaErrors(cudaMemcpy(y, h_y, n * sizeof(float4), cudaMemcpyHostToDevice));
+    free(h_x);
+    free(h_y);
+}
 
 /*@
   requires n == 10485760;

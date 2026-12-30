@@ -17,7 +17,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 |---|---|
 | vectorAdd_nvrtc | the kernel and the host, also that the result is right; without the compilation at run time, and with the runtime API instead of the driver API |
 | vectorAddDrv | the kernel and the host, also that the result is right; with the runtime API instead of the driver API |
-| cudaCompressibleMemory | both kernels and the host; with cudaMalloc instead of the driver API, and a fixed number of blocks. One function is in a file of its own (`cudaCompressibleMemory_init.cu`); that saxpy computes the right result is in `saxpy_kernels.cu` |
+| cudaCompressibleMemory | both kernels and the host; with cudaMalloc instead of the driver API, and a fixed number of blocks. That saxpy computes the right result is in `saxpy_kernels.cu` |
 | simpleDrvRuntime | the kernel and the host, also that the result is right; with an ordinary launch instead of one through the driver API |
 | histogram | the 256-bin half: both kernels and the host |
 | LargeKernelParameter | the whole program; the structs with arrays are kernel parameters |

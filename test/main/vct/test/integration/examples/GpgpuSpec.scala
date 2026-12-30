@@ -2032,7 +2032,6 @@ __device__ void inc(int* p) {
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/threadFenceReduction_multipass.cu"
   vercors should fail withCode "ptrBlock" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/threadFenceReduction_shared.cu"
   vercors should fail withCode "assignFieldFailed" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/threadFenceReduction_inplace.cu"
-  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/cudaCompressibleMemory_init.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/dxtc_errors.cu"
   vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/dxtc_load.cu"
   vercors should fail withCode "perm" using silicon example "concepts/cuda-samples/dxtc_colorSums_race.cu"
@@ -4332,6 +4331,56 @@ __global__ void k(int* a) {
 __global__ void k(int* a) {
   //@ assert perm(a[\gtid + 64 * 0]) == write;
   a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
+}
+"""
+
+  // Members of structs have a heap of their own, unless a pointer to them can
+  // come from a cast. Memory from malloc is new, so its cast does not matter.
+  vercors should verify using silicon in "an array of structs from malloc next to an array of int" cuda
+    """#include <cuda_runtime.h>
+#include <stdlib.h>
+struct S { int x; int y; };
+
+void f() {
+  S *s = (S*) malloc(4 * sizeof(S));
+  int *q = (int*) malloc(4 * sizeof(int));
+  if (s == NULL || q == NULL) exit(1);
+  s[1].x = 1;
+  s[2].y = 2;
+  q[1] = 3;
+  //@ assert s[1].x == 1 && s[2].y == 2 && q[1] == 3;
+  free(q);
+  free(s);
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon flag "--no-dead-code-check" in "a pointer to the first member of a struct from malloc" cuda
+    """#include <cuda_runtime.h>
+#include <stdlib.h>
+struct S { int x; int y; };
+
+void f() {
+  S *s = (S*) malloc(1 * sizeof(S));
+  if (s == NULL) exit(1);
+  s[0].x = 1;
+  int *q = (int*) s;
+  *q = 3;
+  //@ assert s[0].x == 1;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon flag "--no-dead-code-check" in "memory of malloc that is cast twice" cuda
+    """#include <cuda_runtime.h>
+#include <stdlib.h>
+struct S { int x; int y; };
+
+void f() {
+  int *q = (int*) (S*) malloc(1 * sizeof(S));
+  if (q == NULL) exit(1);
+  S *s = (S*) q;
+  s->x = 1;
+  *q = 3;
+  //@ assert s->x == 1;
 }
 """
 }
