@@ -39,8 +39,7 @@
  *
  * Changes:
  * - The sizes are the default ones, and the choice of the kernel on the command line is left out.
- * - The two events that measure the time are left out.
- * - The loop with 100 launches is a function with a contract.
+ * - The loop with 100 launches, with the measurement of its time, is a function with a contract.
  *
  * Verified: memory safety and race freedom of the host, with its non-blocking stream. The sample
  * does not check whether the launches succeed, so that is assumed.
@@ -88,7 +87,7 @@ void ConstantInit(/*@unique<4>*/ float *data, int size, float val)
     }
 }
 
-// Runs the kernel a number of times
+// Runs the kernel a number of times, and measures the time
 /*@
   requires cuda_assume_launch_succeeds();
   requires nIter >= 0 && stream > 0;
@@ -106,6 +105,14 @@ void runKernels(/*@ device @*/ /*@unique<1>*/ float *d_C, /*@ device @*/ /*@uniq
     dim3 threads(blockSize, blockSize);
     dim3 grid(1280 / threads.x, 1280 / threads.y);
 
+    // Allocate CUDA events that we'll use for timing
+    cudaEvent_t start, stop;
+    checkCudaErrors(cudaEventCreate(&start));
+    checkCudaErrors(cudaEventCreate(&stop));
+
+    // Record the start event
+    checkCudaErrors(cudaEventRecord(start, stream));
+
     /*@
       loop_invariant Perm(threads, write) ** threads.x == 16 ** threads.y == 16 ** threads.z == 1;
       loop_invariant Perm(grid, write) ** grid.x == 80 ** grid.y == 80 ** grid.z == 1;
@@ -122,7 +129,28 @@ void runKernels(/*@ device @*/ /*@unique<1>*/ float *d_C, /*@ device @*/ /*@uniq
         MatrixMulAsyncCopyMultiStage<<<grid, threads, 0, stream>>>(d_C, d_A, d_B, 1280, 1280);
     }
 
-    checkCudaErrors(cudaStreamSynchronize(stream));
+    // Record the stop event
+    checkCudaErrors(cudaEventRecord(stop, stream));
+
+    // Wait for the stop event to complete
+    checkCudaErrors(cudaEventSynchronize(stop));
+
+    float msecTotal = 0.0f;
+    checkCudaErrors(cudaEventElapsedTime(&msecTotal, start, stop));
+
+    // Compute and print the performance
+    float  msecPerMatrixMul  = msecTotal / nIter;
+    double flopsPerMatrixMul = 2.0 * 1280 * 1280 * 1280;
+    double gigaFlops         = (flopsPerMatrixMul * 1.0e-9f) / (msecPerMatrixMul / 1000.0f);
+    printf("Performance= %.2f GFlop/s, Time= %.3f msec, Size= %.0f Ops,"
+           " WorkgroupSize= %u threads/block\n",
+           gigaFlops,
+           msecPerMatrixMul,
+           flopsPerMatrixMul,
+           threads.x * threads.y);
+
+    checkCudaErrors(cudaEventDestroy(start));
+    checkCudaErrors(cudaEventDestroy(stop));
 }
 
 /**
