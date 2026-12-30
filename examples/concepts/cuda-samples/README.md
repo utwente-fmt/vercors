@@ -70,7 +70,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | Sample | What is missing or hard |
 |---|---|
 | simpleAWBarrier | `cuda::barrier`, but also warp primitives, tiles and a barrier for the whole grid |
-| eigenvalues | large; no single missing feature known yet |
+| eigenvalues | only the host for small matrices (`eigenvalues_host.cu`), against a contract of the kernel. The kernels are large; the bounds of their arrays depend on the number of eigenvalues in every interval, and all threads write the same flag without an atomic |
 | threadFenceReduction | templates with a bool argument, and fences |
 | newdelete | `new`, `delete` and virtual functions in kernels |
 
