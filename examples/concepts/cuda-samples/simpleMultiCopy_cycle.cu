@@ -78,6 +78,35 @@ __global__ void incKernel(/*@unique<1>*/ int *g_out, /*@unique<2>*/ int *g_in, i
 }
 
 /*@
+  // The buffers of the current stream. The stream has the new input, if it was uploaded.
+  resource current_buffers(bool uploaded, int stream, unique<3> int* h_in, unique<5> int* h_out, unique<2> int* d_in, unique<1> int* d_out) =
+    h_in != NULL ** \pointer_length(h_in) == 4194304 ** h_out != NULL ** \pointer_length(h_out) == 4194304 **
+    d_in != NULL ** \pointer_length(d_in) == 4194304 ** d_out != NULL ** \pointer_length(d_out) == 4194304 **
+    (\forall* int k; 0 <= k && k < 4194304; Perm({:h_out[k]:}, write)) **
+    (\forall* int k; 0 <= k && k < 4194304; Perm({:d_out[k]:}, write)) **
+    (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in[k]:}, 1\2)) **
+    (uploaded ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream, h_in)[k]:}, 1\2))) **
+    (uploaded ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream, d_in)[k]:}, write))) **
+    (!uploaded ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in[k]:}, 1\2))) **
+    (!uploaded ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:d_in[k]:}, write)));
+
+  // The buffers of another stream. If the stream was used, they are free after its last event. If it also
+  // had input, that is the memory that it reads.
+  resource other_buffers(bool used, bool input, int record, unique<3> int* h_in, unique<5> int* h_out, unique<2> int* d_in, unique<1> int* d_out) =
+    h_in != NULL ** \pointer_length(h_in) == 4194304 ** h_out != NULL ** \pointer_length(h_out) == 4194304 **
+    d_in != NULL ** \pointer_length(d_in) == 4194304 ** d_out != NULL ** \pointer_length(d_out) == 4194304 **
+    (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in[k]:}, 1\2)) **
+    (used && input ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(record, h_in)[k]:}, 1\2))) **
+    (!(used && input) ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in[k]:}, 1\2))) **
+    (used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(record, h_out)[k]:}, write))) **
+    (used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(record, d_in)[k]:}, write))) **
+    (used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(record, d_out)[k]:}, write))) **
+    (!used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:h_out[k]:}, write))) **
+    (!used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:d_in[k]:}, write))) **
+    (!used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:d_out[k]:}, write)));
+@*/
+
+/*@
   requires cuda_assume_launch_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
   context N == 4194304 && inner_reps == 5;
   context h_in_cur != NULL && \pointer_length(h_in_cur) == 4194304 && \pointer_block_offset(h_in_cur) == 0;
@@ -97,36 +126,15 @@ __global__ void incKernel(/*@unique<1>*/ int *g_out, /*@unique<2>*/ int *g_in, i
   context h_data_source != NULL && \pointer_length(h_data_source) == 4194304 && h_data_sink != NULL && \pointer_length(h_data_sink) == 4194304;
   context (\forall* int k; 0 <= k && k < 4194304; Perm({:h_data_source[k]:}, write));
   context (\forall* int k; 0 <= k && k < 4194304; Perm({:h_data_sink[k]:}, write));
-  requires (\forall* int k; 0 <= k && k < 4194304; Perm({:h_out_cur[k]:}, write));
-  requires (\forall* int k; 0 <= k && k < 4194304; Perm({:d_out_cur[k]:}, write));
-  requires (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in_cur[k]:}, 1\2));
-  requires uploaded ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream_cur, h_in_cur)[k]:}, 1\2));
-  requires uploaded ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream_cur, d_in_cur)[k]:}, write));
-  requires !uploaded ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in_cur[k]:}, 1\2));
-  requires !uploaded ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:d_in_cur[k]:}, write));
-  requires (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in_next[k]:}, 1\2));
-  requires used && input ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(cuda_event(cycleDone_next), h_in_next)[k]:}, 1\2));
-  requires !(used && input) ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in_next[k]:}, 1\2));
-  requires used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(cuda_event(cycleDone_next), h_out_next)[k]:}, write));
-  requires used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(cuda_event(cycleDone_next), d_in_next)[k]:}, write));
-  requires used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(cuda_event(cycleDone_next), d_out_next)[k]:}, write));
-  requires !used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:h_out_next[k]:}, write));
-  requires !used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:d_in_next[k]:}, write));
-  requires !used ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:d_out_next[k]:}, write));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in_cur[k]:}, 1\2));
-  ensures uploaded ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(cuda_event(cycleDone_cur), h_in_cur)[k]:}, 1\2));
-  ensures !uploaded ==> (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in_cur[k]:}, 1\2));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(cuda_event(cycleDone_cur), h_out_cur)[k]:}, write));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(cuda_event(cycleDone_cur), d_in_cur)[k]:}, write));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(cuda_event(cycleDone_cur), d_out_cur)[k]:}, write));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:h_in_next[k]:}, 1\2));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:h_out_next[k]:}, write));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:d_out_next[k]:}, write));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream_next, h_in_next)[k]:}, 1\2));
-  ensures (\forall* int k; 0 <= k && k < 4194304; Perm({:\stream_view(stream_next, d_in_next)[k]:}, write));
+  requires current_buffers(uploaded, stream_cur, h_in_cur, h_out_cur, d_in_cur, d_out_cur);
+  requires other_buffers(used, input, cuda_event(cycleDone_next), h_in_next, h_out_next, d_in_next, d_out_next);
+  ensures other_buffers(true, uploaded, cuda_event(cycleDone_cur), h_in_cur, h_out_cur, d_in_cur, d_out_cur);
+  ensures current_buffers(true, stream_next, h_in_next, h_out_next, d_in_next, d_out_next);
 @*/
 void cycle(/*@unique<3>*/ int *h_in_cur, /*@unique<5>*/ int *h_out_cur, /*@ device @*/ /*@unique<2>*/ int *d_in_cur, /*@ device @*/ /*@unique<1>*/ int *d_out_cur, cudaStream_t stream_cur, cudaEvent_t cycleDone_cur, /*@unique<3>*/ int *h_in_next, /*@unique<5>*/ int *h_out_next, /*@ device @*/ /*@unique<2>*/ int *d_in_next, /*@ device @*/ /*@unique<1>*/ int *d_out_next, cudaStream_t stream_next, cudaEvent_t cycleDone_next, /*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h_data_sink, int N, int inner_reps, bool uploaded, bool used, bool input)
 {
+    //@ unfold current_buffers(uploaded, stream_cur, h_in_cur, h_out_cur, d_in_cur, d_out_cur);
+    //@ unfold other_buffers(used, input, cuda_event(cycleDone_next), h_in_next, h_out_next, d_in_next, d_out_next);
     int memsize = N * sizeof(int);
 
     // Ensure that processing and copying of the last cycle has finished
@@ -148,4 +156,6 @@ void cycle(/*@unique<3>*/ int *h_in_cur, /*@unique<5>*/ int *h_out_cur, /*@ devi
     checkCudaErrors(cudaMemcpyAsync(h_out_cur, d_out_cur, N * sizeof(int), cudaMemcpyDeviceToHost, stream_cur));
 
     checkCudaErrors(cudaEventRecord(cycleDone_cur, stream_cur));
+    //@ fold other_buffers(true, uploaded, cuda_event(cycleDone_cur), h_in_cur, h_out_cur, d_in_cur, d_out_cur);
+    //@ fold current_buffers(true, stream_next, h_in_next, h_out_next, d_in_next, d_out_next);
 }
