@@ -66,19 +66,27 @@
 @*/
 __global__ void fwtBatch1Kernel(/*@unique<1>*/ float *d_Output, /*@unique<1>*/ float *d_Input, int log2N);
 
+// The thread that has element k of a vector in the stage with this stride
+/*@
+  requires 0 <= k && k < 8388608;
+  ensures 0 <= \result && \result < 2097152;
+  pure int owner(int stride, int k) =
+    stride == 2097152 ? k / 8388608 * 2097152 + k % 2097152 :
+    stride == 524288 ? k / 2097152 * 524288 + k % 524288 :
+    stride == 131072 ? k / 524288 * 131072 + k % 131072 :
+    stride == 32768 ? k / 131072 * 32768 + k % 32768 :
+    stride == 8192 ? k / 32768 * 8192 + k % 8192 :
+    k / 8192 * 2048 + k % 2048;
+@*/
+
 /*@
   kernel_dim 2;
   context blockDim.x == 256 && blockDim.y == 1 && gridDim.x == 8192;
   context_everywhere d_Output != NULL && d_Output == d_Input && \pointer_length(d_Output) == 8388608 * gridDim.y;
   // the strides that the host uses
   requires stride == 2097152 || stride == 524288 || stride == 131072 || stride == 32768 || stride == 8192 || stride == 2048;
-  // the elements of a thread, for each stride
-  context (\forall* int k; stride == 2097152 && 0 <= k && k < 8388608 && threadIdx.x == (k / 8388608 * 2097152 + k % 2097152) % 256 && blockIdx.x == (k / 8388608 * 2097152 + k % 2097152) / 256; Perm({:d_Output[k + 8388608 * blockIdx.y]:}, write));
-  context (\forall* int k; stride == 524288 && 0 <= k && k < 8388608 && threadIdx.x == (k / 2097152 * 524288 + k % 524288) % 256 && blockIdx.x == (k / 2097152 * 524288 + k % 524288) / 256; Perm({:d_Output[k + 8388608 * blockIdx.y]:}, write));
-  context (\forall* int k; stride == 131072 && 0 <= k && k < 8388608 && threadIdx.x == (k / 524288 * 131072 + k % 131072) % 256 && blockIdx.x == (k / 524288 * 131072 + k % 131072) / 256; Perm({:d_Output[k + 8388608 * blockIdx.y]:}, write));
-  context (\forall* int k; stride == 32768 && 0 <= k && k < 8388608 && threadIdx.x == (k / 131072 * 32768 + k % 32768) % 256 && blockIdx.x == (k / 131072 * 32768 + k % 32768) / 256; Perm({:d_Output[k + 8388608 * blockIdx.y]:}, write));
-  context (\forall* int k; stride == 8192 && 0 <= k && k < 8388608 && threadIdx.x == (k / 32768 * 8192 + k % 8192) % 256 && blockIdx.x == (k / 32768 * 8192 + k % 8192) / 256; Perm({:d_Output[k + 8388608 * blockIdx.y]:}, write));
-  context (\forall* int k; stride == 2048 && 0 <= k && k < 8388608 && threadIdx.x == (k / 8192 * 2048 + k % 2048) % 256 && blockIdx.x == (k / 8192 * 2048 + k % 2048) / 256; Perm({:d_Output[k + 8388608 * blockIdx.y]:}, write));
+  // the elements of a thread
+  context (\forall* int k; 0 <= k && k < 8388608 && threadIdx.x == owner(stride, k) % 256 && blockIdx.x == owner(stride, k) / 256; Perm({:d_Output[k + 8388608 * blockIdx.y]:}, write));
 @*/
 __global__ void fwtBatch2Kernel(/*@unique<1>*/ float *d_Output, /*@unique<1>*/ float *d_Input, int stride);
 
