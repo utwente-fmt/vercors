@@ -4639,4 +4639,33 @@ void freeOther(/*@ device @*/ /*@unique<1>*/ int* d) {
   cudaFree(d);
 }
 """
+
+  vercors should verify using silicon flag "--opaque-bitwise-operators" in "the negation of an unsigned number" cuda
+    """#include <cuda_runtime.h>
+//@ requires 0 <= g && g < 4294967296 && 0 <= h && h < 4294967296;
+void negate(unsigned int g, unsigned int h) {
+  unsigned int one = 1;
+  unsigned int m = -one;
+  //@ assert m == 4294967295;
+  unsigned int zero = 0;
+  unsigned int n = -zero;
+  //@ assert n == 0;
+  unsigned int k = -(g & 1);
+  //@ assert k == 0 || k == 4294967295;
+  h ^= k;
+  //@ assert 0 <= h && h < 4294967296;
+  int i = 1;
+  int j = -i;
+  //@ assert j == -1;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "the negation of an unsigned number, which is not negative" cuda
+    """#include <cuda_runtime.h>
+void negate() {
+  unsigned int one = 1;
+  unsigned int m = -one;
+  //@ assert m == -1;
+}
+"""
 }

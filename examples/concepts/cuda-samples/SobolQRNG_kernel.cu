@@ -59,8 +59,7 @@
 //:: verdict Pass
 
 /* From NVIDIA/cuda-samples, cpp/5_Domain_Specific/SobolQRNG/sobol_gpu.cu, with VerCors
- * annotations. The kernel, without the host code. Change: mask = -(g & 1) relies on the wrap of
- * unsigned numbers, which VerCors does not model, so it is written as a condition.
+ * annotations. The kernel, with unchanged code, without the host code.
  *
  * Verified: memory safety and race freedom, for 100000 vectors, 16 blocks per dimension, and any
  * number of dimensions.
@@ -145,7 +144,7 @@ __global__ void sobolGPU_kernel(unsigned n_vectors, unsigned n_dimensions, /*@un
         // We do this by setting a mask with all bits equal to
         // g_k. In reality we keep shifting g so that g_k is the
         // LSB of g. This way we avoid multiplication.
-        mask = (g & 1) == 1 ? 0xFFFFFFFFU : 0U; // the sample has -(g & 1), see above
+        mask = -(g & 1);
         X ^= mask & v[k];
         g = g >> 1;
     }

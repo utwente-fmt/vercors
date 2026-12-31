@@ -593,6 +593,16 @@ case class LangSpecificToCol[Pre <: Generation](
           determineBitVectorSize(e, left, right),
           isSigned(bitOperandType(left)),
         )(b.blame)(e.o)
+      // The negation of an unsigned number x of n bits is 2^n - x, and 0 for 0
+      case UMinus(arg) if unsignedBits(arg).isDefined =>
+        implicit val o: Origin = e.o
+        val modulus = const[Post](BigInt(2).pow(unsignedBits(arg).get))
+        Cast(
+          UncheckedMath(Mod(modulus - dispatch(arg), modulus)(PanicBlame(
+            "A power of two is not zero."
+          ))),
+          TypeValue(dispatch(bitOperandType(arg))),
+        )
       case b @ BitNot(arg, 0, true) =>
         BitNot(
           dispatch(arg),
@@ -618,6 +628,14 @@ case class LangSpecificToCol[Pre <: Generation](
       case _ => Cast(dispatch(e), TypeValue(dispatch(bitOperandType(other))))
     }
   }
+
+  // The number of bits, if the type of e (after promotion) is unsigned
+  private def unsignedBits(e: Expr[Pre]): Option[Int] =
+    bitOperandType(e) match {
+      case t: TCInt[Pre] if !t.signed =>
+        Some(BinOperatorTypes.getBits(t)).filter(_ >= 32)
+      case _ => None
+    }
 
   // C converts the signed one of two numbers, unless its type is larger
   private def convertedToUnsigned(e: Expr[Pre], other: Expr[Pre]): Boolean = {
@@ -706,6 +724,7 @@ case class LangSpecificToCol[Pre <: Generation](
       case BitOr(left, right, _, _) => arithmeticType(left, right)
       case BitXor(left, right, _, _) => arithmeticType(left, right)
       case BitNot(arg, _, _) => bitOperandType(arg)
+      case UMinus(arg) => bitOperandType(arg)
       case AmbiguousMinus(left, right) => arithmeticType(left, right)
       case AmbiguousPlus(left, right) => arithmeticType(left, right)
       case AmbiguousMult(left, right) => arithmeticType(left, right)

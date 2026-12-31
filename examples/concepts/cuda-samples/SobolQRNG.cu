@@ -65,8 +65,6 @@
  * for the default of 100000 vectors and 100 dimensions.
  *
  * Changes:
- * - mask = -(g & 1) in the kernel is written as a condition, because VerCors does not model the
- *   wrap of unsigned numbers.
  * - The options of the command line, and the special case for one vector, are left out.
  * - malloc and free instead of new and delete, checks instead of exceptions, and printf instead of
  *   std::cout. (The sample frees arrays from new[] with delete, which should be delete[].)
@@ -170,7 +168,7 @@ __global__ void sobolGPU_kernel(unsigned n_vectors, unsigned n_dimensions, /*@un
         // We do this by setting a mask with all bits equal to
         // g_k. In reality we keep shifting g so that g_k is the
         // LSB of g. This way we avoid multiplication.
-        mask = (g & 1) == 1 ? 0xFFFFFFFFU : 0U; // the sample has -(g & 1), see above
+        mask = -(g & 1);
         X ^= mask & v[k];
         g = g >> 1;
     }
