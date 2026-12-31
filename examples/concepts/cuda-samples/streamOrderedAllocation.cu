@@ -32,9 +32,9 @@
 
 /* From NVIDIA/cuda-samples, cpp/2_Concepts_and_Techniques/streamOrderedAllocation,
  * with VerCors annotations. Changes: the number of blocks is computed with
- * integers instead of ceil on floats, and the events that
- * measure time are removed, as is cudaSetDevice(dev): findCudaDevice already does
- * that. The host checks that malloc succeeds.
+ * integers instead of ceil on floats, and the loop of
+ * streamOrderedAllocationPostSync is a function with a contract. cudaSetDevice(dev)
+ * is removed: findCudaDevice already does that. The host checks that malloc succeeds.
  *
  * Verified: memory safety and race freedom of the kernel and the host code, for
  * vectors of any size that is a multiple of 256, and that c is the sum of a and
@@ -161,12 +161,10 @@ int basicStreamOrderedAllocation(const int dev, const int nelem, /*@unique<4>*/ 
     return errorNorm / refNorm < 1.e-6f ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-// streamOrderedAllocationPostSync(): demonstrates If the application wants the
-// memory to persist in the pool beyond synchronization, then it sets the
-// release threshold on the pool. This way, when the application reaches the
-// "steady state", it is no longer allocating/freeing memory from the OS.
+// The loop of streamOrderedAllocationPostSync
 /*@
-  requires dev >= 0 && cuda_assume_launch_succeeds();
+  requires cuda_assume_launch_succeeds();
+  context cuda_stream(stream);
   requires 0 < nelem && nelem <= 2147483392 && nelem % 256 == 0;
   context a != NULL && \pointer_length(a) == nelem;
   context b != NULL && \pointer_length(b) == nelem;
@@ -176,32 +174,17 @@ int basicStreamOrderedAllocation(const int dev, const int nelem, /*@unique<4>*/ 
   context (\forall* int i; 0 <= i && i < nelem; Perm({:c[i]:}, write));
   ensures (\forall int i; 0 <= i && i < nelem; {:c[i]:} == a[i] + b[i]);
 @*/
-int streamOrderedAllocationPostSync(const int dev, const int nelem, /*@unique<4>*/ const float *a, /*@unique<5>*/ const float *b, /*@unique<6>*/ float *c)
+void iterations(const int nelem, /*@unique<4>*/ const float *a, /*@unique<5>*/ const float *b, /*@unique<6>*/ float *c, cudaStream_t stream)
 {
     /*@unique<1>*/ float *d_a; // Device buffers
     /*@unique<2>*/ float *d_b;
     /*@unique<3>*/ float *d_c;
-    float  errorNorm, refNorm, ref, diff;
     size_t bytes = nelem * sizeof(float);
-
-    cudaStream_t  stream;
-    cudaMemPool_t memPool;
-    printf("Starting streamOrderedAllocationPostSync()\n");
-    checkCudaErrors(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-
-    checkCudaErrors(cudaDeviceGetDefaultMemPool(&memPool, dev));
-    uint64_t thresholdVal = ULONG_MAX;
-    // set high release threshold on the default pool so that cudaFreeAsync will
-    // not actually release memory to the system. By default, the release
-    // threshold for a memory pool is set to zero. This implies that the CUDA
-    // driver is allowed to release a memory chunk back to the system as long as
-    // it does not contain any active suballocations.
-    checkCudaErrors(cudaMemPoolSetAttribute(memPool, cudaMemPoolAttrReleaseThreshold, (void *)&thresholdVal));
 
     /*@
       loop_invariant 0 <= i && i <= 20 && cuda_assume_launch_succeeds();
       loop_invariant 0 < nelem && nelem <= 2147483392 && nelem % 256 == 0 && bytes == nelem * 4;
-      loop_invariant Perm(stream, write) ** cuda_stream(stream);
+      loop_invariant cuda_stream(stream);
       loop_invariant a != NULL && \pointer_length(a) == nelem;
       loop_invariant b != NULL && \pointer_length(b) == nelem;
       loop_invariant c != NULL && \pointer_length(c) == nelem;
@@ -227,6 +210,55 @@ int streamOrderedAllocationPostSync(const int dev, const int nelem, /*@unique<4>
         checkCudaErrors(cudaFreeAsync(d_c, stream));
         checkCudaErrors(cudaStreamSynchronize(stream));
     }
+}
+
+// streamOrderedAllocationPostSync(): demonstrates If the application wants the
+// memory to persist in the pool beyond synchronization, then it sets the
+// release threshold on the pool. This way, when the application reaches the
+// "steady state", it is no longer allocating/freeing memory from the OS.
+/*@
+  requires dev >= 0 && cuda_assume_launch_succeeds();
+  requires 0 < nelem && nelem <= 2147483392 && nelem % 256 == 0;
+  context a != NULL && \pointer_length(a) == nelem;
+  context b != NULL && \pointer_length(b) == nelem;
+  context c != NULL && \pointer_length(c) == nelem;
+  context (\forall* int i; 0 <= i && i < nelem; Perm({:a[i]:}, write));
+  context (\forall* int i; 0 <= i && i < nelem; Perm({:b[i]:}, write));
+  context (\forall* int i; 0 <= i && i < nelem; Perm({:c[i]:}, write));
+  ensures (\forall int i; 0 <= i && i < nelem; {:c[i]:} == a[i] + b[i]);
+@*/
+int streamOrderedAllocationPostSync(const int dev, const int nelem, /*@unique<4>*/ const float *a, /*@unique<5>*/ const float *b, /*@unique<6>*/ float *c)
+{
+    float  errorNorm, refNorm, ref, diff;
+    size_t bytes = nelem * sizeof(float);
+
+    cudaStream_t  stream;
+    cudaMemPool_t memPool;
+    cudaEvent_t   start, end;
+    printf("Starting streamOrderedAllocationPostSync()\n");
+    checkCudaErrors(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    checkCudaErrors(cudaEventCreate(&start));
+    checkCudaErrors(cudaEventCreate(&end));
+
+    checkCudaErrors(cudaDeviceGetDefaultMemPool(&memPool, dev));
+    uint64_t thresholdVal = ULONG_MAX;
+    // set high release threshold on the default pool so that cudaFreeAsync will
+    // not actually release memory to the system. By default, the release
+    // threshold for a memory pool is set to zero. This implies that the CUDA
+    // driver is allowed to release a memory chunk back to the system as long as
+    // it does not contain any active suballocations.
+    checkCudaErrors(cudaMemPoolSetAttribute(memPool, cudaMemPoolAttrReleaseThreshold, (void *)&thresholdVal));
+
+    // Record the start event
+    checkCudaErrors(cudaEventRecord(start, stream));
+    iterations(nelem, a, b, c, stream);
+    checkCudaErrors(cudaEventRecord(end, stream));
+    // Wait for the end event to complete
+    checkCudaErrors(cudaEventSynchronize(end));
+
+    float msecTotal = 0.0f;
+    checkCudaErrors(cudaEventElapsedTime(&msecTotal, start, end));
+    printf("Total elapsed time = %f ms over %d iterations\n", msecTotal, MAX_ITER);
 
     /* Compare the results */
     printf("> Checking the results from vectorAddGPU() ...\n");
