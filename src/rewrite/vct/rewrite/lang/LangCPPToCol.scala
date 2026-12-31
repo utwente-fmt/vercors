@@ -6944,6 +6944,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         val size = elementCount(arg, element, throw CPPUnsupportedMalloc(c))
         NewPointer[Post](rw.dispatch(element), size, None)(CPPMallocFailed(inv))
       case (_: Null[Pre], _: TPointer[Pre]) => rw.dispatch(c.expr)
+      // The literal 0 is a null pointer
+      case (CIntegerValue(v, _), _: TPointer[Pre]) if v == 0 => Null[Post]()
       case (e, _) if sameType(e.t, c.castType) => rw.dispatch(e)
       case (e, _) if isInt(number(e.t)) && isInt(target) =>
         Cast(rw.dispatch(e), TypeValue(rw.dispatch(target)))

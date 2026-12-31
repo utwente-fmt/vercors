@@ -4694,4 +4694,20 @@ void roundDown(int x) {
   //@ assert a == x - x % 512;
 }
 """
+
+  vercors should verify using silicon in "the literal 0 as a null pointer in a cast" cuda
+    """#include <cuda_runtime.h>
+void nullPointer() {
+  int *p = (int *)0;
+  //@ assert p == NULL;
+}
+"""
+
+  vercors should fail withCode "ptrNull" using silicon in "a read of the null pointer from a cast" cuda
+    """#include <cuda_runtime.h>
+int nullPointer() {
+  int *p = (int *)0;
+  return p[0];
+}
+"""
 }

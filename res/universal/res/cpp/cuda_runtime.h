@@ -536,6 +536,29 @@ typedef long cudaMemPool_t;
 cudaError_t cudaDeviceGetDefaultMemPool(cudaMemPool_t* memPool, int device);
 cudaError_t cudaMemPoolSetAttribute(cudaMemPool_t memPool, int attr, void* value);
 
+// The policy of the L2 cache. It does not influence the values that a program
+// computes, so these functions do nothing.
+#define cudaAccessPropertyNormal 0
+#define cudaAccessPropertyStreaming 1
+#define cudaAccessPropertyPersisting 2
+struct cudaAccessPolicyWindow {
+  void* base_ptr;
+  size_t num_bytes;
+  float hitRatio;
+  int hitProp;
+  int missProp;
+};
+typedef int cudaStreamAttrID;
+#define cudaStreamAttributeAccessPolicyWindow 1
+// (A union in CUDA)
+struct cudaStreamAttrValue {
+  cudaAccessPolicyWindow accessPolicyWindow;
+};
+#define cudaLimitPersistingL2CacheSize 5
+cudaError_t cudaDeviceSetLimit(int limit, size_t value);
+cudaError_t cudaStreamSetAttribute(cudaStream_t stream, cudaStreamAttrID attr, const cudaStreamAttrValue* value);
+cudaError_t cudaCtxResetPersistingL2Cache();
+
 //@ decreases;
 void cuda_from_host(void* p);
 //@ decreases;

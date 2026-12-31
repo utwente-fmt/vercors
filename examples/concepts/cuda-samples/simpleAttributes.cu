@@ -36,8 +36,10 @@
  * Changes:
  * - All accesses that race in the sample (see simpleAttributes_race.cu) are atomic.
  * - The shared variable hit is an array of one element.
- * - The policy of the cache, which does not influence the result, and the timer are left out. The
- *   number of blocks is 65535, which is the value of maxGridSize[1] on all GPUs.
+ * - The policy of the cache, which does not influence the result, does not get its base_ptr: VerCors
+ *   does not support the cast to void* of a pointer with a unique type. The initializer = {0} of a struct
+ *   is left out too; all fields are set after it.
+ * - The number of blocks is 65535, which is the value of maxGridSize[1] on all GPUs.
  * - The program stops when the size of the cache is 0, since the kernel divides by the size.
  *
  * Verified: memory safety and race freedom of the kernel and the host, for a cache of any size.
@@ -52,6 +54,21 @@
 #include <cstdlib>
 #include <cuda_runtime.h>
 #include <helper_cuda.h>
+#include <helper_functions.h>
+
+/*@
+  ensures Perm(\result.base_ptr, write) ** Perm(\result.num_bytes, write) ** Perm(\result.hitRatio, write) ** Perm(\result.hitProp, write) ** Perm(\result.missProp, write);
+@*/
+cudaAccessPolicyWindow initAccessPolicyWindow(void)
+{
+    cudaAccessPolicyWindow accessPolicyWindow;
+    accessPolicyWindow.base_ptr               = (void *)0;
+    accessPolicyWindow.num_bytes              = 0;
+    accessPolicyWindow.hitRatio               = 0.f;
+    accessPolicyWindow.hitProp                = cudaAccessPropertyNormal;
+    accessPolicyWindow.missProp               = cudaAccessPropertyStreaming;
+    return accessPolicyWindow;
+}
 
 /*@
   extract_body
@@ -106,18 +123,24 @@ static __global__ void kernCacheSegmentTest(/*@unique<1>*/ int *data, int dataSi
 
 int main(int argc, char **argv)
 {
+    cudaAccessPolicyWindow accessPolicyWindow;
     cudaDeviceProp         deviceProp;
+    cudaStreamAttrValue    streamAttrValue;
     cudaStream_t           stream;
+    cudaStreamAttrID       streamAttrID;
     /*@unique<1>*/ int    *dataDevicePointer;
     /*@unique<3>*/ int    *dataHostPointer;
     int                    dataSize;
     /*@unique<2>*/ int    *bigDataDevicePointer;
     /*@unique<4>*/ int    *bigDataHostPointer;
     int                    bigDataSize;
+    StopWatchInterface    *timer = 0;
 
     // use command-line specified CUDA device, otherwise use device with highest
     // Gflops/s
     int devID = findCudaDevice(argc, (const char **)argv);
+    sdkCreateTimer(&timer);
+    sdkStartTimer(&timer);
     // Get device properties
     checkCudaErrors(cudaGetDeviceProperties(&deviceProp, devID));
     dim3 blocks(65535, 1);
@@ -131,6 +154,17 @@ int main(int argc, char **argv)
 
     // Create stream to assiocate with window
     checkCudaErrors(cudaStreamCreate(&stream));
+
+    // Set the amount of l2 cache that will be persisting to maximum the device
+    // can support
+    checkCudaErrors(cudaDeviceSetLimit(cudaLimitPersistingL2CacheSize, deviceProp.persistingL2CacheMaxSize));
+
+    // Stream attribute to set
+    streamAttrID = cudaStreamAttributeAccessPolicyWindow;
+
+    // Default window
+    streamAttrValue.accessPolicyWindow = initAccessPolicyWindow();
+    accessPolicyWindow                 = initAccessPolicyWindow();
 
     // Allocate size of both buffers
     bigDataSize = (deviceProp.l2CacheSize * 4) / sizeof(int);
@@ -165,6 +199,19 @@ int main(int argc, char **argv)
     checkCudaErrors(cudaMemcpyAsync(dataDevicePointer, dataHostPointer, dataSize * sizeof(int), cudaMemcpyHostToDevice, stream));
     checkCudaErrors(cudaMemcpyAsync(bigDataDevicePointer, bigDataHostPointer, bigDataSize * sizeof(int), cudaMemcpyHostToDevice, stream));
 
+    // Make a window for the buffer of interest
+    accessPolicyWindow.num_bytes       = dataSize * sizeof(int);
+    accessPolicyWindow.hitRatio        = 1.f;
+    accessPolicyWindow.hitProp         = cudaAccessPropertyPersisting;
+    accessPolicyWindow.missProp        = cudaAccessPropertyNormal;
+    streamAttrValue.accessPolicyWindow = accessPolicyWindow;
+
+    // Assign window to stream
+    checkCudaErrors(cudaStreamSetAttribute(stream, streamAttrID, &streamAttrValue));
+
+    // Demote any previous persisting lines
+    checkCudaErrors(cudaCtxResetPersistingL2Cache());
+
     checkCudaErrors(cudaStreamSynchronize(stream));
     kernCacheSegmentTest<<<blocks, threads, 0, stream>>>(dataDevicePointer, dataSize, bigDataDevicePointer, bigDataSize, 0xAFFFF);
 
@@ -177,6 +224,10 @@ int main(int argc, char **argv)
     checkCudaErrors(cudaFreeHost(bigDataHostPointer));
     checkCudaErrors(cudaFree(dataDevicePointer));
     checkCudaErrors(cudaFree(bigDataDevicePointer));
+
+    sdkStopTimer(&timer);
+    printf("Processing time: %f (ms)\n", sdkGetTimerValue(&timer));
+    sdkDeleteTimer(&timer);
 
     exit(EXIT_SUCCESS);
 }
