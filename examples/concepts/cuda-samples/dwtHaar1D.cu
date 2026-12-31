@@ -32,14 +32,16 @@
 
 /* From NVIDIA/cuda-samples, cpp/5_Domain_Specific/dwtHaar1D, with VerCors annotations: the whole program.
  *
- * The main part: the function getLevels, and the part of runTest that computes the decomposition,
- * for a signal of 4096 values, which is the length of the signal that comes with the sample. The
+ * The main part: the functions getLevels and runTest, for a signal of 4096 values, which is the length of the signal that comes with the sample. The
  * computation has two steps: 10 levels with 4 blocks of 512 threads, and 2 levels with one block
  * of 2 threads.
  *
  * Changes:
- * - The signal is a parameter. Reading and writing files, the command line and the comparison with
- *   a reference are left out.
+ * - The names of the files are the default ones, not those of the command line. (The sample copies the
+ *   name of the result with strcpy into 256 characters, so a longer name overflows this buffer.)
+ * - The program stops when the signal does not have 4096 values.
+ * - The functions of helper_image.h and helper_string.h, which read, write and compare files, have
+ *   contracts but no body.
  * - The kernel is there twice, once for each step, each with its own contract: dwtHaar1D and
  *   dwtHaar1D_last. The body of the first is verified in dwtHaar1D_kernels.cu.
  * - The program stops when malloc fails, which the sample does not check.
@@ -314,14 +316,81 @@ bool getLevels(unsigned int len, unsigned int *levels)
     return retval;
 }
 
-// The part of runTest that computes the decomposition
+// The helpers of the samples (cuda-samples/Common), with contracts
+
+// The path of the file, in new memory, or NULL
 /*@
-  requires slength == 4096;
-  context signal != NULL && \pointer_length(signal) == 4096;
-  context (\forall* int k; 0 <= k && k < 4096; Perm({:signal[k]:}, 1\2));
+  ensures \result != NULL ==> \pointer_length(\result) >= 1 && \pointer_length(\result) == \pointer_block_length(\result) && \pointer_block_offset(\result) == 0;
+  ensures \result != NULL ==> (\forall* int k; 0 <= k && k < \pointer_length(\result); Perm({:\result[k]:}, write));
 @*/
-void runTest(/*@unique<4>*/ float *signal, unsigned int slength)
+char *sdkFindFilePath(const char *filename, const char *executable_path);
+
+// Reads the numbers in the file into new memory
+/*@
+  requires filename != NULL;
+  context data != NULL && \pointer_length(data) >= 1 ** Perm(data[0], write);
+  context len != NULL && \pointer_length(len) >= 1 ** Perm(len[0], write);
+  requires data[0] == NULL;
+  ensures \result ==> data[0] != NULL && \pointer_length(data[0]) == len[0];
+  ensures \result ==> \pointer_block_length(data[0]) == len[0] && \pointer_block_offset(data[0]) == 0;
+  ensures \result ==> (\forall* int k; 0 <= k && k < len[0]; Perm({:data[0][k]:}, write));
+@*/
+bool sdkReadFile(const char *filename, /*@unique<4>*/ float **data, unsigned int *len, bool verbose);
+
+/*@
+  requires filename != NULL;
+  context data != NULL && \pointer_length(data) >= len;
+  context (\forall* int k; 0 <= k && k < len; Perm({:data[k]:}, 1\2));
+@*/
+bool sdkWriteFile(const char *filename, /*@unique<5>*/ float *data, unsigned int len, float epsilon, bool verbose);
+
+/*@
+  requires epsilon >= 0;
+  context reference != NULL && \pointer_length(reference) >= len;
+  context data != NULL && \pointer_length(data) >= len;
+  context (\forall* int k; 0 <= k && k < len; Perm({:reference[k]:}, 1\2));
+  context (\forall* int k; 0 <= k && k < len; Perm({:data[k]:}, 1\2));
+@*/
+bool sdkCompareL2fe(/*@unique<4>*/ float *reference, /*@unique<5>*/ float *data, const unsigned int len, const float epsilon);
+
+//@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
+//@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+void runTest(int argc, char **argv)
 {
+    bool bResult = false; // flag for final validation of the results
+
+    printf("%s Starting...\n\n", argv[0]);
+
+    // use command-line specified CUDA device, otherwise use device with highest
+    // Gflops/s
+    findCudaDevice(argc, (const char **)argv);
+
+    char *s_fname      = sdkFindFilePath("signal.dat", argv[0]);
+    char *r_gold_fname = sdkFindFilePath("regression.gold.dat", argv[0]);
+    const char *r_fname = "result.dat";
+
+    // read in signal
+    unsigned int slength = 0;
+    /*@unique<4>*/ float *signal  = NULL;
+
+    if (s_fname == NULL) {
+        fprintf(stderr, "Cannot find the file containing the signal.\n");
+
+        exit(EXIT_FAILURE);
+    }
+
+    if (sdkReadFile(s_fname, &signal, &slength, false) == true) {
+        printf("Reading signal from \"%s\"\n", s_fname);
+    }
+    else {
+        exit(EXIT_FAILURE);
+    }
+
+    // Added: the size for which this is verified
+    if (slength != 4096) {
+        exit(EXIT_FAILURE);
+    }
+
     // get the number of decompositions necessary to perform a full decomposition
     unsigned int dlevels_complete = 0;
 
@@ -329,6 +398,7 @@ void runTest(/*@unique<4>*/ float *signal, unsigned int slength)
         // error message
         fprintf(stderr, "Signal length not supported.\n");
         // cleanup and abort
+        free(signal);
         exit(EXIT_FAILURE);
     }
 
@@ -455,10 +525,63 @@ void runTest(/*@unique<4>*/ float *signal, unsigned int slength)
     }
     checkCudaErrors(cudaMemcpy(odata, d_odata, smem_size, cudaMemcpyDeviceToHost));
 
+    // post processing
+    // write file for regression test
+    if (sdkWriteFile(r_fname, odata, slength, 0.001f, false) == true) {
+        printf("Writing result to \"%s\"\n", r_fname);
+    }
+    else {
+        exit(EXIT_FAILURE);
+    }
+
+    // load the reference solution
+    unsigned int len_reference = 0;
+    /*@unique<4>*/ float *reference     = NULL;
+
+    if (r_gold_fname == NULL) {
+        fprintf(stderr, "Cannot read the file containing the reference result of the wavelet decomposition.\n");
+
+        exit(EXIT_FAILURE);
+    }
+
+    if (sdkReadFile(r_gold_fname, &reference, &len_reference, false) == true) {
+        printf("Reading reference result from \"%s\"\n", r_gold_fname);
+    }
+    else {
+        exit(EXIT_FAILURE);
+    }
+
+    // The sample has assert(slength == len_reference)
+    if (slength != len_reference) {
+        exit(EXIT_FAILURE);
+    }
+
+    // compare the computed solution and the reference
+    bResult = (bool)sdkCompareL2fe(reference, odata, slength, 0.001f);
+    free(reference);
+
     // free allocated host and device memory
     checkCudaErrors(cudaFree(d_odata));
     checkCudaErrors(cudaFree(d_idata));
     checkCudaErrors(cudaFree(approx_final));
 
+    free(signal);
     free(odata);
+    free(s_fname);
+    free(r_gold_fname);
+
+    if (bResult) {
+        printf("Test success!\n");
+    }
+    else {
+        printf("Test failure!\n");
+    }
+}
+
+//@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
+//@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+int main(int argc, char **argv)
+{
+    // run test
+    runTest(argc, argv);
 }

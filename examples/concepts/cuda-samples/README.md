@@ -24,7 +24,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | UnifiedMemoryPerf | the kernel, and the host for the four kinds of memory with explicit copies |
 | interval | main part: the host with the default kernel (`interval_kernel.cu`), without the comparison with the CPU |
 | SobolQRNG | main part: 100000 vectors and 100 dimensions, on a GPU with at most 25 multiprocessors; the function that computes the direction numbers has its own file (`SobolQRNG_directions.cu`) |
-| dwtHaar1D | main part: the decomposition of a signal of 4096 values, in two steps; reading and writing files is left out |
+| dwtHaar1D | main part: the decomposition of a signal of 4096 values, in two steps; the functions that read, write and compare files have only a contract |
 | alignedTypes | main part: three of the twelve types, each with its own memory; the bytes of one element, which the sample fills and compares, are assumed |
 | scan | main part: the whole program for one short and one large array length; the kernels have arrays of `uint` instead of `uint4` (`scan_kernels.cu` has the original types) |
 | BlackScholes | whole program, for the sizes of the sample; the kernel has arrays of `float` instead of `float2` (`BlackScholes_kernel.cu` has the original types) |
