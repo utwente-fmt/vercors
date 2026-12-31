@@ -65,14 +65,14 @@
  * for the default of 100000 vectors and 100 dimensions.
  *
  * Changes:
- * - The options of the command line, and the special case for one vector, are left out.
+ * - The options of the command line are left out.
  * - malloc and free instead of new and delete, checks instead of exceptions, and printf instead of
  *   std::cout. (The sample frees arrays from new[] with delete, which should be delete[].)
  * - initSobolDirectionVectors, which computes the direction numbers from a table, has a contract
  *   but no body here. It is verified in SobolQRNG_directions.cu.
  * - The reference on the CPU computes the pointer v from the index of the dimension, because
  *   VerCors does not allow a pointer to the end of an array.
- * - The host checks that the norm of the reference is not 0 before it divides by it.
+ * - The host checks that the norm of the reference is not 0 before it divides by it, and stops if it is.
  *
  * Assumed: the GPU has at most 25 multiprocessors, so that there is one block per dimension.
  * SobolQRNG_kernel.cu has the kernel for 16 blocks per dimension.
@@ -94,6 +94,7 @@
 
 namespace cg = cooperative_groups;
 
+#define L1ERROR_TOLERANCE (1e-6)
 #define n_directions 32
 
 #define k_2powneg32 2.3283064E-10F
@@ -433,35 +434,63 @@ int main(int argc, char *argv[])
     float l1norm_ref  = 0.0F;
     float l1error;
 
-    /*@
-      loop_invariant 0 <= d && d <= 100;
-      loop_invariant h_outputCPU != NULL && \pointer_length(h_outputCPU) == 10000000;
-      loop_invariant (\forall* int k; 0 <= k && k < 10000000; Perm({:h_outputCPU[k]:}, write));
-      loop_invariant h_outputGPU != NULL && \pointer_length(h_outputGPU) == 10000000;
-      loop_invariant (\forall* int k; 0 <= k && k < 10000000; Perm({:h_outputGPU[k]:}, write));
-    @*/
-    for (int d = 0; d < n_dimensions; d++) {
+    // Special case if n_vectors is 1, when the vector should be exactly 0
+    if (n_vectors == 1) {
         /*@
-          loop_invariant 0 <= v && v <= 100000;
+          loop_invariant 0 <= d && d <= 100 && n_vectors == 1;
           loop_invariant h_outputCPU != NULL && \pointer_length(h_outputCPU) == 10000000;
           loop_invariant (\forall* int k; 0 <= k && k < 10000000; Perm({:h_outputCPU[k]:}, write));
           loop_invariant h_outputGPU != NULL && \pointer_length(h_outputGPU) == 10000000;
           loop_invariant (\forall* int k; 0 <= k && k < 10000000; Perm({:h_outputGPU[k]:}, write));
         @*/
-        for (int v = 0; v < n_vectors; v++) {
+        for (int d = 0, v = 0; d < n_dimensions; d++) {
             float ref = h_outputCPU[d * n_vectors + v];
             l1norm_diff += fabs(h_outputGPU[d * n_vectors + v] - ref);
             l1norm_ref += fabs(ref);
         }
-    }
 
-    // Output the L1-Error
-    if (l1norm_ref == 0) {
-        printf("Error: L1-Norm of the reference is zero, golden generator appears broken\n");
+        // Output the L1-Error
+        l1error = l1norm_diff;
+
+        if (l1norm_ref != 0) {
+            printf("Error: L1-Norm of the reference is not zero (for single vector), golden generator appears broken\n");
+        }
+        else {
+            printf("L1-Error: %f\n", l1error);
+        }
     }
     else {
-        l1error = l1norm_diff / l1norm_ref;
-        printf("L1-Error: %f\n", l1error);
+        /*@
+          loop_invariant 0 <= d && d <= 100;
+          loop_invariant h_outputCPU != NULL && \pointer_length(h_outputCPU) == 10000000;
+          loop_invariant (\forall* int k; 0 <= k && k < 10000000; Perm({:h_outputCPU[k]:}, write));
+          loop_invariant h_outputGPU != NULL && \pointer_length(h_outputGPU) == 10000000;
+          loop_invariant (\forall* int k; 0 <= k && k < 10000000; Perm({:h_outputGPU[k]:}, write));
+        @*/
+        for (int d = 0; d < n_dimensions; d++) {
+            /*@
+              loop_invariant 0 <= v && v <= 100000;
+              loop_invariant h_outputCPU != NULL && \pointer_length(h_outputCPU) == 10000000;
+              loop_invariant (\forall* int k; 0 <= k && k < 10000000; Perm({:h_outputCPU[k]:}, write));
+              loop_invariant h_outputGPU != NULL && \pointer_length(h_outputGPU) == 10000000;
+              loop_invariant (\forall* int k; 0 <= k && k < 10000000; Perm({:h_outputGPU[k]:}, write));
+            @*/
+            for (int v = 0; v < n_vectors; v++) {
+                float ref = h_outputCPU[d * n_vectors + v];
+                l1norm_diff += fabs(h_outputGPU[d * n_vectors + v] - ref);
+                l1norm_ref += fabs(ref);
+            }
+        }
+
+        // Output the L1-Error
+        if (l1norm_ref == 0) {
+            printf("Error: L1-Norm of the reference is zero, golden generator appears broken\n");
+            exit(EXIT_FAILURE);
+        }
+        else {
+            l1error = l1norm_diff / l1norm_ref;
+            printf("L1-Error: %f\n", l1error);
+        }
     }
 
     // Cleanup and terminate
@@ -472,4 +501,7 @@ int main(int argc, char *argv[])
     free(h_outputGPU);
     checkCudaErrors(cudaFree(d_directions));
     checkCudaErrors(cudaFree(d_output));
+
+    // Check pass/fail using L1 error
+    exit(l1error < L1ERROR_TOLERANCE ? EXIT_SUCCESS : EXIT_FAILURE);
 }
