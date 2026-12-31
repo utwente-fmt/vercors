@@ -39,9 +39,9 @@
  * Changes:
  * - Each type has its own memory and timer. The sample uses the same memory for elements of all
  *   types, with a cast.
- * - initInput, which fills the input, and testCPU, which compares the results, have a contract but
- *   their bodies are not verified: the sample does this on the bytes of the elements.
- * - The size of the memory is rounded down to a multiple of 256 with % instead of a mask.
+ * - The sample fills the input and compares the results as arrays of bytes. VerCors does not support
+ *   the cast of an element to its bytes. Here, the loops go over the elements, and the two functions
+ *   for the bytes of one element (fillBytes and sameBytes) are assumed.
  * - The program stops when malloc fails, which the sample does not check.
  *
  * Assumed: the size of each type is one of 1, 2, 4, 8, 12, 16 and 32 bytes.
@@ -49,7 +49,8 @@
  * Verified: memory safety and race freedom of the kernel and the host, for any amount of memory up
  * to that of the sample.
  *
- * Use --no-infer-heap-context-into-frame and --no-dead-code-check, which save time.
+ * Use --opaque-bitwise-operators, for the mask of the size of the memory. The options
+ * --no-infer-heap-context-into-frame and --no-dead-code-check save time.
  */
 
 #include <cuda_runtime.h>
@@ -170,7 +171,27 @@ __global__ void testKernel(/*@unique<1>*/ TData *d_odata, /*@unique<2>*/ TData *
     }
 }
 
-// Fills the input. Contract only: the sample fills it as an array of bytes.
+// Fills an element with the bytes first, first + 1, and so on. Contract only: VerCors does not support
+// the cast of an element to its bytes.
+template <class TData>
+/*@
+  requires element != NULL && \pointer_length(element) >= 1;
+  context Perm(element[0], write);
+@*/
+void fillBytes(/*@unique<3>*/ TData *element, int first)
+{
+    //@ assume false;
+}
+
+// Whether the first packedElementSize bytes of two elements are the same. Contract only, see above.
+template <class TData>
+bool sameBytes(TData src, TData dst, int packedElementSize)
+{
+    //@ assume false;
+    return true;
+}
+
+// Fills the input. The sample does this in the main program.
 template <class TData>
 /*@
   requires numElements >= 0;
@@ -179,11 +200,23 @@ template <class TData>
 @*/
 void initInput(/*@unique<3>*/ TData *h_idata, int numElements)
 {
-    //@ assume false;
+    /*@
+      loop_invariant 0 <= pos && pos <= numElements;
+      loop_invariant (\forall* int k; 0 <= k && k < numElements; Perm({:h_idata[k]:}, write));
+    @*/
+    for (int pos = 0; pos < numElements; pos++) {
+        fillBytes<TData>(h_idata + pos, pos * (int)sizeof(TData));
+    }
 }
 
-// Validation routine for simple copy kernel. Contract only: the sample compares the bytes of the
-// elements, without the padding.
+////////////////////////////////////////////////////////////////////////////////
+// Validation routine for simple copy kernel.
+// We must know "packed" size of TData (number_of_fields * sizeof(simple_type))
+// and compare only these "packed" parts of the structure,
+// containing actual user data. The compiler behavior with padding bytes
+// is undefined, since padding is merely a placeholder
+// and doesn't contain any user data.
+////////////////////////////////////////////////////////////////////////////////
 template <class TData>
 /*@
   requires numElements >= 0;
@@ -194,7 +227,20 @@ template <class TData>
 @*/
 int testCPU(/*@unique<4>*/ TData *h_odata, /*@unique<3>*/ TData *h_idata, int numElements, int packedElementSize)
 {
-    //@ assume false;
+    /*@
+      loop_invariant 0 <= pos && pos <= numElements;
+      loop_invariant (\forall* int k; 0 <= k && k < numElements; Perm({:h_odata[k]:}, write));
+      loop_invariant (\forall* int k; 0 <= k && k < numElements; Perm({:h_idata[k]:}, 1\2));
+    @*/
+    for (int pos = 0; pos < numElements; pos++) {
+        TData src = h_idata[pos];
+        TData dst = h_odata[pos];
+
+        if (!sameBytes<TData>(src, dst, packedElementSize)) {
+            return 0;
+        }
+    }
+
     return 1;
 }
 
@@ -294,8 +340,7 @@ int main(int argc, char **argv)
         (192.0f / (_ConvertSMVer2Cores(deviceProp.major, deviceProp.minor) * (float)deviceProp.multiProcessorCount)),
         1.0f);
 
-    int MemorySize = (int)(MEM_SIZE / scale_factor);
-    MemorySize     = MemorySize - MemorySize % 256; // force multiple of 256 bytes
+    int MemorySize = (int)(MEM_SIZE / scale_factor) & 0xffffff00; // force multiple of 256 bytes
 
     printf("> Compute scaling value = %4.2f\n", scale_factor);
     printf("> Memory Size = %d\n", MemorySize);

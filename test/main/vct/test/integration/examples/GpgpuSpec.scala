@@ -2074,7 +2074,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/saxpy_kernels.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/cudaCompressibleMemory.cu"
   vercors should verify using silicon example "concepts/cuda-samples/alignedTypes_kernel.cu"
-  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/alignedTypes.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/alignedTypes.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/quasirandomGenerator.cu"
   // The errors of copies and synchronisations are assumed not to happen
   vercors should verify using silicon flags("--no-dead-code-check") example "concepts/cuda-samples/sharedCtx.cu"
@@ -4654,6 +4654,10 @@ void negate(unsigned int g, unsigned int h) {
   //@ assert k == 0 || k == 4294967295;
   h ^= k;
   //@ assert 0 <= h && h < 4294967296;
+  unsigned int c = -1U;
+  //@ assert c == 4294967295;
+  // In a specification, numbers have no bounds
+  //@ assert -one < 0;
   int i = 1;
   int j = -i;
   //@ assert j == -1;
@@ -4666,6 +4670,28 @@ void negate() {
   unsigned int one = 1;
   unsigned int m = -one;
   //@ assert m == -1;
+}
+"""
+
+  vercors should verify using silicon flag "--opaque-bitwise-operators" in "a mask that rounds down to a multiple of a power of two" cuda
+    """#include <cuda_runtime.h>
+//@ requires 0 <= x && x <= 50000000 && 0 <= y && y < 4294967296;
+void roundDown(int x, unsigned int y) {
+  int a = x & 0xffffff00;
+  //@ assert a == x - x % 256;
+  int b = x & ~3;
+  //@ assert b == x - x % 4;
+  unsigned int c = y & ~15U;
+  //@ assert c == y - y % 16;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon flag "--opaque-bitwise-operators" in "a mask that rounds down to a multiple of a power of two, wrong power" cuda
+    """#include <cuda_runtime.h>
+//@ requires 0 <= x && x <= 50000000;
+void roundDown(int x) {
+  int a = x & 0xffffff00;
+  //@ assert a == x - x % 512;
 }
 """
 }

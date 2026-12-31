@@ -93,6 +93,8 @@ case class LangSpecificToCol[Pre <: Generation](
 
   val currentThis: ScopedStack[Expr[Post]] = ScopedStack()
   val currentClass: ScopedStack[Class[Pre]] = ScopedStack()
+  // Integers have no bounds in specifications
+  private val inSpecification: ScopedStack[Unit] = ScopedStack()
 
   def specLocal(
       target: SpecNameTarget[Pre],
@@ -288,6 +290,9 @@ case class LangSpecificToCol[Pre <: Generation](
 
   override def dispatch(stat: Statement[Pre]): Statement[Post] =
     stat match {
+      case _: Assert[Pre] | _: Assume[Pre] | _: Inhale[Pre] | _: Exhale[Pre] |
+          _: Refute[Pre] if inSpecification.isEmpty =>
+        inSpecification.having(()) { dispatch(stat) }
       case stmt
           if veymont.currentProg.nonEmpty &&
             !veymont.currentStatement.topOption.contains(stmt) =>
@@ -593,8 +598,10 @@ case class LangSpecificToCol[Pre <: Generation](
           determineBitVectorSize(e, left, right),
           isSigned(bitOperandType(left)),
         )(b.blame)(e.o)
-      // The negation of an unsigned number x of n bits is 2^n - x, and 0 for 0
-      case UMinus(arg) if unsignedBits(arg).isDefined =>
+      // In the program, the negation of an unsigned number x of n bits is
+      // 2^n - x, and 0 for 0
+      case UMinus(arg)
+          if inSpecification.isEmpty && unsignedBits(arg).isDefined =>
         implicit val o: Origin = e.o
         val modulus = const[Post](BigInt(2).pow(unsignedBits(arg).get))
         Cast(
@@ -801,14 +808,18 @@ case class LangSpecificToCol[Pre <: Generation](
       !convertedToUnsigned(left, right) && !convertedToUnsigned(right, left)
   }
 
-  override def dispatch(
-      node: LoopContract[Pre]
-  ): LoopContract[Rewritten[Pre]] = {
-    node match {
-      case llvmLoopContract: LLVMLoopContract[Pre] =>
-        llvm.rewriteLoopContract(llvmLoopContract)
-      case inv: LoopInvariant[Pre] => cpp.loopInvariant(inv)
-      case other => rewriteDefault(other)
+  override def dispatch(node: LoopContract[Pre]): LoopContract[Rewritten[Pre]] =
+    inSpecification.having(()) {
+      node match {
+        case llvmLoopContract: LLVMLoopContract[Pre] =>
+          llvm.rewriteLoopContract(llvmLoopContract)
+        case inv: LoopInvariant[Pre] => cpp.loopInvariant(inv)
+        case other => rewriteDefault(other)
+      }
     }
-  }
+
+  override def dispatch(
+      contract: ApplicableContract[Pre]
+  ): ApplicableContract[Post] =
+    inSpecification.having(()) { super.dispatch(contract) }
 }

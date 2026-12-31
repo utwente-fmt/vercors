@@ -374,7 +374,16 @@ case class EncodeBitVectors[Pre <: Generation](opaque: Boolean)
     ) ++ (0 to maxPower(bits, signed)).map(k =>
       (zero <= l && r === const(BigInt(2).pow(k) - 1)) ==>
         (res === TruncMod(l, pow2(k))(PanicBlame("Not zero")))
-    )
+    ) ++
+      // A mask of all but the lowest k bits: -(2^k), as the number of the type
+      (1 to maxPower(bits, signed)).map(k =>
+        (zero <= l && r === const(
+          (if (signed)
+             BigInt(0)
+           else
+             BigInt(2).pow(bits)) - BigInt(2).pow(k)
+        )) ==> (res === l - TruncMod(l, pow2(k))(PanicBlame("Not zero")))
+      )
   }
 
   private def orFacts(
@@ -490,18 +499,18 @@ case class EncodeBitVectors[Pre <: Generation](opaque: Boolean)
       (l, r, o) =>
         functionInvocation[Post](TrueSatisfiable, f.ref, args = Seq(l, r))(o)
     } else { (l, r, o) => SmtlibBvShr[Post](l, r)(o) }
-  private lazy val not: (Expr[Post], Origin) => Expr[Post] =
-    if (opaque) {
-      val f = globalDeclarations.declare(
-        function[Post](
-          AbstractApplicable,
-          TrueSatisfiable,
-          TInt(),
-          args = Seq(new Variable(TInt())(BaseOrigin.where(name = "e"))),
-        )(BaseOrigin.where(name = "bvnot"))
-      )
-      (e, o) =>
-        functionInvocation[Post](TrueSatisfiable, f.ref, args = Seq(e))(o)
+  // The complement is arithmetic: -1 - e, or for an unsigned number 2^n - 1 - e
+  private def not(
+      implicit bits: Int,
+      signed: Boolean,
+  ): (Expr[Post], Origin) => Expr[Post] =
+    if (opaque) { (e, o) =>
+      val allOnes =
+        if (signed)
+          BigInt(-1)
+        else
+          BigInt(2).pow(bits) - 1
+      Minus(const[Post](allOnes)(o), e)(o)
     } else { (e, o) => SmtlibBvNot[Post](e)(o) }
 
   override def dispatch(e: Expr[Pre]): Expr[Post] = {
@@ -516,7 +525,10 @@ case class EncodeBitVectors[Pre <: Generation](opaque: Boolean)
       case op @ BitNot(arg, b, s) =>
         implicit val bits: Int = b
         implicit val signed: Boolean = s
-        from(not(simplifyBV(to(dispatch(arg), op.blame)), o), doAssume = true)
+        from(
+          not(b, s)(simplifyBV(to(dispatch(arg), op.blame)), o),
+          doAssume = true,
+        )
       case _ => super.dispatch(e)
     }
   }
