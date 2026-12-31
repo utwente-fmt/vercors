@@ -1074,7 +1074,7 @@ int main() { int x = 5; int r = twice(&x, 4); return r - 10; }
 /*@
   requires p != NULL ** Perm(*p, write);
   ensures Perm(*p, write) ** *p == \old(*p) + 1 ** \result == *p;
-  exits Perm(*p, write) ** *p == \old(*p) + 1 ** \exit_status == n;
+  exits Perm(*p, write) ** *p == \old(*p) + 1 ** \exit_status == n ** n > 0;
 @*/
 int next(int *p, int n) {
   *p = *p + 1;
@@ -1219,7 +1219,7 @@ void f() { int *p = (int*) malloc(0 * sizeof(int)); if (p != NULL) { /*@ assert 
 void f(int n) {
   int *p = (int*) malloc(n * sizeof(int));
   if (p != NULL) {
-    //@ assert \pointer_length(p) == n;
+    //@ assert n > 0 ==> \pointer_length(p) == n;
     if (n > 3) p[3] = 1;
     free(p);
   }

@@ -540,7 +540,9 @@ case class EncodeArrayValues[Pre <: Generation]() extends Rewriter[Pre] {
   ) = {
     implicit val o: Origin = arrayCreationOrigin
     // !nullable? then 'ar != null ==> ...'; otherwise 'ar != null ** ...'
-    // ar.length == size
+    // size > 0 ==> ar.length == size
+    //   (a pointer is always strictly inside its block, see pointer.pvl, so a
+    //   length of 0 would be a contradiction: everything verifies after malloc(0))
     // (if type ar[i] is not a struct)
     // forall ar[i] :: Perm(ar[i], write)
     // (if type ar[i] is pointer or struct):
@@ -564,7 +566,8 @@ case class EncodeArrayValues[Pre <: Generation]() extends Rewriter[Pre] {
       )
 
       var ensures =
-        (PointerBlockLength(result)(FramedPtrBlockLength) === sizeArg.get) &*
+        ((sizeArg.get > zero) ==>
+          (PointerBlockLength(result)(FramedPtrBlockLength) === sizeArg.get)) &*
           (PointerBlockOffset(result)(FramedPtrBlockOffset) === zero)
 
       // Pointer location needs pointer add, not pointer subscript
