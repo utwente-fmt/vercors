@@ -4804,4 +4804,21 @@ int main() {
   return 0;
 }
 """
+
+  vercors should error withCode "streamUsesLocal" in "a stream that uses an array in a struct that is a parameter" cuda
+    """// vercors-only: nvcc does not see that the copy may read w too late
+#include <cuda_runtime.h>
+struct Work { int id; int a[8]; };
+/*@
+  requires cuda_stream(stream) ** d != NULL ** \pointer_length(d) == 8;
+  requires stream > 0;
+  requires (\forall* int i; 0 <= i && i < 8; Perm({:d[i]:}, write));
+  requires Perm(w.a, 1\2);
+  requires w.a != NULL ** \pointer_length(w.a) == 8;
+  requires (\forall* int i; 0 <= i && i < 8; Perm({:w.a[i]:}, write));
+@*/
+void start(/*@ device @*/ /*@unique<1>*/ int *d, Work w, cudaStream_t stream) {
+  cudaMemcpyAsync(d, w.a, 8 * sizeof(int), cudaMemcpyHostToDevice, stream);
+}
+"""
 }

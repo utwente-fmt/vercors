@@ -6602,16 +6602,36 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       func: CPPFunctionDefinition[Pre]
   ): Expr[Pre] => Boolean = deviceAnalysis(func)._1
 
+  private def isArrayField(e: CPPClassMethodOrFieldAccess[Pre]): Boolean =
+    e.ref.exists {
+      case RefCPPClassField(field) =>
+        CPP.unwrappedType(
+          CPP.typeOrReturnTypeFromDeclarator(field.specs, field.declarator)
+        ).isInstanceOf[CPPTArray[Pre]]
+      case _ => false
+    }
+
   /** The address of a parameter must not go to a stream: the parameter is gone
     * when the function returns, while the stream may still use it. (For locals,
     * see blockWithStreamLocals.)
     */
   private def checkStreamParameters(func: CPPFunctionDefinition[Pre]): Unit =
     if (cudaUsesStreams) {
+      // The parameter, or a field of it if it is a struct
+      def isPart(e: Expr[Pre]): Boolean =
+        e match {
+          case l: CPPLocal[Pre] =>
+            l.ref.exists(_.isInstanceOf[RefCPPParam[Pre]])
+          case CPPClassMethodOrFieldAccess(obj, _) => isPart(obj)
+          case _ => false
+        }
       def address(e: Expr[Pre]): Boolean =
         stripCasts(e) match {
-          case AddrOf(l: CPPLocal[Pre]) =>
-            l.ref.exists(_.isInstanceOf[RefCPPParam[Pre]])
+          case AddrOf(part) if isPart(part) => true
+          case AddrOf(AmbiguousSubscript(p, _)) => address(p)
+          // An array in a struct (a parameter that is an array is a pointer)
+          case field: CPPClassMethodOrFieldAccess[Pre] =>
+            isPart(field) && isArrayField(field)
           case AmbiguousPlus(a, b) => address(a) || address(b)
           case _ => false
         }
