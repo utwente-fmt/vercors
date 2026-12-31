@@ -39,8 +39,9 @@
  * - The size is the default one, 1024 by 1024. The code that computes the size from the properties
  *   of the GPU, or takes it from the command line, is left out.
  * - A switch launches the kernels, instead of a pointer to a kernel.
- * - The time is not measured.
  * - The program stops when malloc fails, which the sample does not check.
+ * - The bandwidth is only computed when the measured time is not 0, since it divides by the time.
+ * - The sample sets the memory to 0 twice after each kernel, here once.
  * - compareData, which compares two arrays, has a contract but no body.
  *
  * Verified: memory safety and race freedom of the host.
@@ -259,6 +260,12 @@ int main(int argc, char **argv)
     int size_x = 1024;
     int size_y = 1024;
 
+    // CUDA events
+    cudaEvent_t start, stop;
+
+    // size of memory required to store the matrix
+    size_t mem_size = sizeof(float) * size_x * size_y;
+
     // allocate host memory
     /*@unique<3>*/ float *h_idata       = (/*@unique<3>*/ float *)malloc(size_x * size_y * sizeof(float));
     /*@unique<3>*/ float *h_odata       = (/*@unique<3>*/ float *)malloc(size_x * size_y * sizeof(float));
@@ -290,6 +297,10 @@ int main(int argc, char **argv)
     // Compute reference transpose solution
     computeTransposeGold(transposeGold, h_idata, size_x, size_y);
 
+    // create events for timing
+    checkCudaErrors(cudaEventCreate(&start));
+    checkCudaErrors(cudaEventCreate(&stop));
+
     //
     // loop over different kernels
     //
@@ -297,7 +308,8 @@ int main(int argc, char **argv)
     bool success = true;
 
     /*@
-      loop_invariant 0 <= k && k <= 8 && size_x == 1024 && size_y == 1024;
+      loop_invariant 0 <= k && k <= 8 && size_x == 1024 && size_y == 1024 && mem_size == 4194304;
+      loop_invariant Perm(start, write) ** \initialized(start) ** Perm(stop, write) ** \initialized(stop);
       loop_invariant h_idata != NULL && \pointer_length(h_idata) == 1048576;
       loop_invariant (\forall* int k; 0 <= k && k < 1048576; Perm({:h_idata[k]:}, write));
       loop_invariant h_odata != NULL && \pointer_length(h_odata) == 1048576;
@@ -316,6 +328,9 @@ int main(int argc, char **argv)
         // warmup to avoid timing startup
         launch(k, d_odata, d_idata, size_x, size_y);
 
+        // take measurements for loop over kernel launches
+        checkCudaErrors(cudaEventRecord(start, 0));
+
         /*@
           loop_invariant 0 <= i && i <= 100;
           loop_invariant d_idata != NULL && \pointer_length(d_idata) == 1048576;
@@ -328,6 +343,11 @@ int main(int argc, char **argv)
             // Ensure no launch failure
             checkCudaErrors(cudaGetLastError());
         }
+
+        checkCudaErrors(cudaEventRecord(stop, 0));
+        checkCudaErrors(cudaEventSynchronize(stop));
+        float kernelTime;
+        checkCudaErrors(cudaEventElapsedTime(&kernelTime, start, stop));
 
         checkCudaErrors(cudaMemcpy(h_odata, d_odata, size_x * size_y * sizeof(float), cudaMemcpyDeviceToHost));
 
@@ -350,6 +370,34 @@ int main(int argc, char **argv)
             success = false;
         }
 
+        // take measurements for loop inside kernel
+        checkCudaErrors(cudaMemcpy(h_odata, d_odata, size_x * size_y * sizeof(float), cudaMemcpyDeviceToHost));
+
+        // compare with the reference solution
+        if (k == 0 || k == 1) {
+            res = compareData(h_idata, h_odata, size_x * size_y, 0.01f, 0.0f);
+        }
+        else if (k == 5 || k == 6) {
+            // fine- and coarse-grained kernels are not full
+            // transposes, so bypass check
+            res = compareData(h_odata, h_odata, size_x * size_y, 0.01f, 0.0f);
+        }
+        else {
+            res = compareData(transposeGold, h_odata, size_x * size_y, 0.01f, 0.0f);
+        }
+
+        if (res == false) {
+            printf("*** kernel %d FAILED ***\n", k);
+            success = false;
+        }
+
+        // report effective bandwidths
+        if (kernelTime > 0) {
+            float kernelBandwidth = 2.0f * 1000.0f * mem_size / (1024 * 1024 * 1024) / (kernelTime / NUM_REPS);
+            printf("transpose %d, Throughput = %.4f GB/s, Time = %.5f ms, Size = %u fp32 elements, NumDevsUsed = %u, Workgroup = %u\n",
+                   k, kernelBandwidth, kernelTime / NUM_REPS, (size_x * size_y), 1, TILE_DIM * BLOCK_ROWS);
+        }
+
         // Reset d_odata to zero before starting the next loop iteration to avoid
         // carrying over results from previous kernels.
         /*@
@@ -370,6 +418,9 @@ int main(int argc, char **argv)
     free(transposeGold);
     cudaFree(d_idata);
     cudaFree(d_odata);
+
+    checkCudaErrors(cudaEventDestroy(start));
+    checkCudaErrors(cudaEventDestroy(stop));
 
     if (!success) {
         printf("Test failed!\n");

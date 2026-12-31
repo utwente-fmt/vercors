@@ -29,7 +29,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | scan | main part: the whole program for one short and one large array length; the kernels have arrays of `uint` instead of `uint4` (`scan_kernels.cu` has the original types) |
 | BlackScholes | whole program, for the sizes of the sample; the kernel has arrays of `float` instead of `float2` (`BlackScholes_kernel.cu` has the original types) |
 | FDTD3d | main part: the function that runs the steps and swaps the buffers, for one size, with the kernel in its own file (`FDTD3d_kernel.cu`) |
-| transpose | whole program with all eight kernels (`transpose_kernels.cu`, `transpose_diagonal.cu`), without its time measurement; two of them also have the right result |
+| transpose | whole program with all eight kernels (`transpose_kernels.cu`, `transpose_diagonal.cu`); two of them also have the right result |
 | globalToShmemAsyncCopy | main part: the host with one of the eight kernels (`globalToShmem_pipeline.cu`), after repair; another repaired kernel verifies too (`globalToShmem_fixed.cu`). **Five kernels compute wrong products** for matrices that are not constant, which the sample does not notice. VerCors reports both causes: a wrong index (`globalToShmem_index.cu`), and 5 stages in 4 buffers (`globalToShmem_pipeline_original.cu`). It also rejects the obvious repair of the second (`globalToShmem_pipeline_four.cu`), which is a data race |
 | binomialOptions | whole program, with its input in constant memory and its output in a global array of the device |
 | fp16ScalarProduct | whole program, with both kernels in their own files; the operators on `half2` are written as functions, and what these compute is not specified |
