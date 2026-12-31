@@ -4821,4 +4821,81 @@ void start(/*@ device @*/ /*@unique<1>*/ int *d, Work w, cudaStream_t stream) {
   cudaMemcpyAsync(d, w.a, 8 * sizeof(int), cudaMemcpyHostToDevice, stream);
 }
 """
+
+  vercors should fail withCode "streamUsesLocal" using silicon flag "--no-dead-code-check" in "a stream that uses one of two local arrays after their scope" cuda
+    """#include <cuda_runtime.h>
+/*@
+  requires cuda_stream(stream) ** d != NULL ** \pointer_length(d) == 8;
+  requires stream > 0;
+  requires (\forall* int i; 0 <= i && i < 8; Perm({:d[i]:}, write));
+@*/
+void start(/*@ device @*/ /*@unique<1>*/ int *d, cudaStream_t stream, bool c) {
+  int x[8];
+  int y[8];
+  cudaMemcpyAsync(d, c ? x : y, 8 * sizeof(int), cudaMemcpyHostToDevice, stream);
+}
+"""
+
+  vercors should error withCode "streamUsesLocal" in "a stream that uses one of two arrays in a parameter" cuda
+    """// vercors-only: nvcc does not see that the copy may read w too late
+#include <cuda_runtime.h>
+struct Work { int a[8]; int b[8]; };
+/*@
+  requires cuda_stream(stream) ** d != NULL ** \pointer_length(d) == 8;
+  requires stream > 0;
+  requires (\forall* int i; 0 <= i && i < 8; Perm({:d[i]:}, write));
+  requires Perm(w.a, 1\2) ** Perm(w.b, 1\2);
+  requires w.a != NULL ** \pointer_length(w.a) == 8;
+  requires w.b != NULL ** \pointer_length(w.b) == 8;
+  requires (\forall* int i; 0 <= i && i < 8; Perm({:w.a[i]:}, write));
+  requires (\forall* int i; 0 <= i && i < 8; Perm({:w.b[i]:}, write));
+@*/
+void start(/*@ device @*/ /*@unique<1>*/ int *d, cudaStream_t stream, bool c, Work w) {
+  cudaMemcpyAsync(d, c ? w.a : w.b, 8 * sizeof(int), cudaMemcpyHostToDevice, stream);
+}
+"""
+
+  vercors should fail withCode "streamUsesLocal" using silicon flag "--no-dead-code-check" in "a stream that uses a local array of a loop after a break" cuda
+    """#include <cuda_runtime.h>
+/*@
+  requires cuda_stream(stream) ** d != NULL ** \pointer_length(d) == 8;
+  requires stream > 0;
+  requires (\forall* int i; 0 <= i && i < 8; Perm({:d[i]:}, write));
+@*/
+void start(/*@ device @*/ /*@unique<1>*/ int *d, cudaStream_t stream, bool c) {
+  /*@
+    loop_invariant i == 0;
+    loop_invariant cuda_stream(stream);
+    loop_invariant (\forall* int i; 0 <= i && i < 8; Perm({:d[i]:}, write));
+  @*/
+  for (int i = 0; i < 1; i++) {
+    int x[8];
+    cudaMemcpyAsync(d, x, 8 * sizeof(int), cudaMemcpyHostToDevice, stream);
+    break;
+  }
+}
+"""
+
+  vercors should verify using silicon flag "--no-dead-code-check" in "a break after a stream is done with a local array of the loop" cuda
+    """#include <cuda_runtime.h>
+#include <stdlib.h>
+/*@
+  requires cuda_stream(stream) ** d != NULL ** \pointer_length(d) == 8;
+  requires stream > 0;
+  requires (\forall* int i; 0 <= i && i < 8; Perm({:d[i]:}, write));
+@*/
+void start(/*@ device @*/ /*@unique<1>*/ int *d, cudaStream_t stream, bool c) {
+  /*@
+    loop_invariant i == 0;
+    loop_invariant cuda_stream(stream);
+    loop_invariant (\forall* int i; 0 <= i && i < 8; Perm({:d[i]:}, write));
+  @*/
+  for (int i = 0; i < 1; i++) {
+    int x[8];
+    cudaMemcpyAsync(d, x, 8 * sizeof(int), cudaMemcpyHostToDevice, stream);
+    if (cudaStreamSynchronize(stream) != cudaSuccess) exit(1);
+    break;
+  }
+}
+"""
 }

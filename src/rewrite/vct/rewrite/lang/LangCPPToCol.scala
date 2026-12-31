@@ -6008,6 +6008,8 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             case AddrOf(AmbiguousSubscript(p, _)) => pointsTo(p)
             case AmbiguousPlus(a, b) => pointsTo(a) || pointsTo(b)
             case AmbiguousMinus(a, _) => pointsTo(a)
+            case Select(_, a, b) => pointsTo(a) || pointsTo(b)
+            case PreAssignExpression(_, value) => pointsTo(value)
             case _ => false
           }
         // Another pointer to the local: that may be given to a stream too
@@ -6633,6 +6635,9 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           case field: CPPClassMethodOrFieldAccess[Pre] =>
             isPart(field) && isArrayField(field)
           case AmbiguousPlus(a, b) => address(a) || address(b)
+          case AmbiguousMinus(a, _) => address(a)
+          case Select(_, a, b) => address(a) || address(b)
+          case PreAssignExpression(_, value) => address(value)
           case _ => false
         }
       func.body.foreach {
