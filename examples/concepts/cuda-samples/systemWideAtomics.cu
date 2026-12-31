@@ -33,13 +33,18 @@
 /* From NVIDIA/cuda-samples, cpp/0_Introduction/systemWideAtomics, with VerCors
  * annotations.
  *
- * Changes: the host always waits for the kernel before it does its own atomic
- * operations, and it only uses managed memory. The variable tid is an int. In the original, the host and the
- * kernel can update the memory at the same time. Both only use atomic
- * operations, but VerCors has no invariants that the host and a kernel share.
- * The body of atomicKernel_CPU and the bitwise operations are left out.
+ * Changes: the host always waits for the kernel before it does its own atomic operations, and it
+ * only uses managed memory. The variable tid is an int. In the original, the host and the kernel can
+ * update the memory at the same time. Both only use atomic operations, but VerCors has no invariants
+ * that the host and a kernel share. The atomic functions of GCC have a contract here.
  *
- * Verified: memory safety and race freedom of the kernel and the host code.
+ * Verified: memory safety and race freedom of the kernel and the host code. The values that the
+ * function verify compares are not specified.
+ *
+ * Note: the shifts 1 << tid and 1 << i go up to 16383 and 32767. C++ does not define a shift of an
+ * int by 32 or more, and VerCors does not check this.
+ *
+ * Use --opaque-bitwise-operators: otherwise the proof of the bitwise operations does not finish.
  */
 
 /* A program demonstrating trivial use of system-wide atomics on migratable
@@ -64,6 +69,8 @@
   context blockDim.x == 256 && gridDim.x == 64;
   context_everywhere atom_arr != NULL && \pointer_length(atom_arr) == 10;
   kernel_invariant (\forall* int i; 0 <= i && i < 10; Perm({:atom_arr[i]:}, write));
+  // The bitwise operations need values of 32 bits
+  kernel_invariant (\forall int i; 7 <= i && i < 10; -2147483648 <= {:atom_arr[i]:} && atom_arr[i] <= 2147483647);
 @*/
 __global__ void atomicKernel(/*@unique<1>*/ int *atom_arr)
 {
@@ -95,17 +102,165 @@ __global__ void atomicKernel(/*@unique<1>*/ int *atom_arr)
         // Atomic compare-and-swap
         atomicCAS_system(&atom_arr[6], tid - 1, tid);
 
-        // (The bitwise atomic instructions And, Or and Xor on elements 7, 8 and 9
-        // are left out: their verification does not finish)
+        // Atomic AND
+        atomicAnd_system(&atom_arr[7], 2 * tid + 7);
+
+        // Atomic OR
+        atomicOr_system(&atom_arr[8], 1 << tid);
+
+        // Atomic XOR
+        atomicXor_system(&atom_arr[9], tid);
     }
 }
 
+// The atomic functions of GCC. They are only used when the host is the only one that uses the memory
+/*@
+  requires p != NULL && \pointer_length(p) >= 1;
+  context Perm(p[0], write);
+  ensures \result == \old(p[0]);
+  ensures p[0] == \old(p[0]) + v;
+@*/
+int __sync_fetch_and_add(/*@unique<1>*/ int *p, int v);
+/*@
+  requires p != NULL && \pointer_length(p) >= 1;
+  context Perm(p[0], write);
+  ensures \result == \old(p[0]);
+  ensures p[0] == v;
+@*/
+int __sync_lock_test_and_set(/*@unique<1>*/ int *p, int v);
+/*@
+  requires p != NULL && \pointer_length(p) >= 1;
+  context Perm(p[0], write);
+  ensures \result == \old(p[0]);
+  ensures p[0] == (\old(p[0]) == expected ? v : \old(p[0]));
+@*/
+int __sync_val_compare_and_swap(/*@unique<1>*/ int *p, int expected, int v);
+/*@
+  requires p != NULL && \pointer_length(p) >= 1;
+  context Perm(p[0], write);
+  requires -2147483648 <= p[0] && p[0] <= 2147483647 && -2147483648 <= v && v <= 2147483647;
+  ensures -2147483648 <= p[0] && p[0] <= 2147483647;
+  ensures \result == \old(p[0]);
+  ensures p[0] == (\old(p[0]) & v);
+@*/
+int __sync_fetch_and_and(/*@unique<1>*/ int *p, int v);
+/*@
+  requires p != NULL && \pointer_length(p) >= 1;
+  context Perm(p[0], write);
+  requires -2147483648 <= p[0] && p[0] <= 2147483647 && -2147483648 <= v && v <= 2147483647;
+  ensures -2147483648 <= p[0] && p[0] <= 2147483647;
+  ensures \result == \old(p[0]);
+  ensures p[0] == (\old(p[0]) | v);
+@*/
+int __sync_fetch_and_or(/*@unique<1>*/ int *p, int v);
+/*@
+  requires p != NULL && \pointer_length(p) >= 1;
+  context Perm(p[0], write);
+  requires -2147483648 <= p[0] && p[0] <= 2147483647 && -2147483648 <= v && v <= 2147483647;
+  ensures -2147483648 <= p[0] && p[0] <= 2147483647;
+  ensures \result == \old(p[0]);
+  ensures p[0] == (\old(p[0]) ^ v);
+@*/
+int __sync_fetch_and_xor(/*@unique<1>*/ int *p, int v);
+
 // The host does the same, as threads no_of_threads .. 2 * no_of_threads - 1
 /*@
+  requires no_of_threads == 16384;
   context atom_arr != NULL && \pointer_length(atom_arr) == 10;
   context (\forall* int i; 0 <= i && i < 10; Perm({:atom_arr[i]:}, write));
+  context (\forall int i; 7 <= i && i < 10; -2147483648 <= {:atom_arr[i]:} && atom_arr[i] <= 2147483647);
 @*/
-void atomicKernel_CPU(/*@unique<1>*/ int *atom_arr, int no_of_threads);
+void atomicKernel_CPU(/*@unique<1>*/ int *atom_arr, int no_of_threads)
+{
+    /*@
+      loop_invariant no_of_threads == 16384 && no_of_threads <= i && i <= 2 * no_of_threads;
+      loop_invariant atom_arr != NULL && \pointer_length(atom_arr) == 10;
+      loop_invariant (\forall* int k; 0 <= k && k < 10; Perm({:atom_arr[k]:}, write));
+      loop_invariant (\forall int k; 7 <= k && k < 10; -2147483648 <= {:atom_arr[k]:} && atom_arr[k] <= 2147483647);
+    @*/
+    for (int i = no_of_threads; i < 2 * no_of_threads; i++) {
+        /*@
+          loop_invariant no_of_threads == 16384 && no_of_threads <= i && i < 2 * no_of_threads && 0 <= j && j <= 50;
+          loop_invariant atom_arr != NULL && \pointer_length(atom_arr) == 10;
+          loop_invariant (\forall* int k; 0 <= k && k < 10; Perm({:atom_arr[k]:}, write));
+          loop_invariant (\forall int k; 7 <= k && k < 10; -2147483648 <= {:atom_arr[k]:} && atom_arr[k] <= 2147483647);
+        @*/
+        for (int j = 0; j < LOOP_NUM; j++) {
+            // Atomic addition
+            __sync_fetch_and_add(&atom_arr[0], 10);
+
+            // Atomic exchange
+            __sync_lock_test_and_set(&atom_arr[1], i);
+
+            // Atomic maximum
+            int old, expected;
+            /*@
+              loop_invariant no_of_threads == 16384 && no_of_threads <= i && i < 2 * no_of_threads && 0 <= j && j < 50;
+              loop_invariant atom_arr != NULL && \pointer_length(atom_arr) == 10;
+              loop_invariant (\forall* int k; 0 <= k && k < 10; Perm({:atom_arr[k]:}, write));
+              loop_invariant (\forall int k; 7 <= k && k < 10; -2147483648 <= {:atom_arr[k]:} && atom_arr[k] <= 2147483647);
+            @*/
+            do {
+                expected = atom_arr[2];
+                old      = __sync_val_compare_and_swap(&atom_arr[2], expected, max(expected, i));
+            } while (old != expected);
+
+            // Atomic minimum
+            /*@
+              loop_invariant no_of_threads == 16384 && no_of_threads <= i && i < 2 * no_of_threads && 0 <= j && j < 50;
+              loop_invariant atom_arr != NULL && \pointer_length(atom_arr) == 10;
+              loop_invariant (\forall* int k; 0 <= k && k < 10; Perm({:atom_arr[k]:}, write));
+              loop_invariant (\forall int k; 7 <= k && k < 10; -2147483648 <= {:atom_arr[k]:} && atom_arr[k] <= 2147483647);
+            @*/
+            do {
+                expected = atom_arr[3];
+                old      = __sync_val_compare_and_swap(&atom_arr[3], expected, min(expected, i));
+            } while (old != expected);
+
+            // Atomic increment (modulo 17+1)
+            int limit = 17;
+            /*@
+              loop_invariant no_of_threads == 16384 && no_of_threads <= i && i < 2 * no_of_threads && 0 <= j && j < 50;
+              loop_invariant atom_arr != NULL && \pointer_length(atom_arr) == 10;
+              loop_invariant (\forall* int k; 0 <= k && k < 10; Perm({:atom_arr[k]:}, write));
+              loop_invariant (\forall int k; 7 <= k && k < 10; -2147483648 <= {:atom_arr[k]:} && atom_arr[k] <= 2147483647);
+            @*/
+            do {
+                expected = atom_arr[4];
+                old      = __sync_val_compare_and_swap(&atom_arr[4], expected, (expected >= limit) ? 0 : expected + 1);
+            } while (old != expected);
+
+            // Atomic decrement
+            limit = 137;
+            /*@
+              loop_invariant no_of_threads == 16384 && no_of_threads <= i && i < 2 * no_of_threads && 0 <= j && j < 50;
+              loop_invariant atom_arr != NULL && \pointer_length(atom_arr) == 10;
+              loop_invariant (\forall* int k; 0 <= k && k < 10; Perm({:atom_arr[k]:}, write));
+              loop_invariant (\forall int k; 7 <= k && k < 10; -2147483648 <= {:atom_arr[k]:} && atom_arr[k] <= 2147483647);
+            @*/
+            do {
+                expected = atom_arr[5];
+                old      = __sync_val_compare_and_swap(
+                    &atom_arr[5], expected, ((expected == 0) || (expected > limit)) ? limit : expected - 1);
+            } while (old != expected);
+
+            // Atomic compare-and-swap
+            __sync_val_compare_and_swap(&atom_arr[6], i - 1, i);
+
+            // Bitwise atomic instructions
+
+            // Atomic AND
+            __sync_fetch_and_and(&atom_arr[7], 2 * i + 7);
+
+            // Atomic OR
+            __sync_fetch_and_or(&atom_arr[8], 1 << i);
+
+            // Atomic XOR
+            // 11th element should be 0xff
+            __sync_fetch_and_xor(&atom_arr[9], i);
+        }
+    }
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 //! Compute reference data set
@@ -218,6 +373,45 @@ int verify(/*@unique<1>*/ int *testData, const int len)
         return false;
     }
 
+    val = 0xff;
+
+    //@ loop_invariant 0 <= i && len == 32768; loop_invariant -2147483648 <= val && val <= 2147483647; loop_invariant (\forall* int j; 0 <= j && j < 10; Perm({:testData[j]:}, 1\2));
+    for (int i = 0; i < len; ++i) {
+        // 8th element should be 1
+        val &= (2 * i + 7);
+    }
+
+    if (val != testData[7]) {
+        printf("atomicAnd failed\n");
+        return false;
+    }
+
+    val = 0;
+
+    //@ loop_invariant 0 <= i && len == 32768; loop_invariant -2147483648 <= val && val <= 2147483647; loop_invariant (\forall* int j; 0 <= j && j < 10; Perm({:testData[j]:}, 1\2));
+    for (int i = 0; i < len; ++i) {
+        // 9th element should be 0xff
+        val |= (1 << i);
+    }
+
+    if (val != testData[8]) {
+        printf("atomicOr failed\n");
+        return false;
+    }
+
+    val = 0xff;
+
+    //@ loop_invariant 0 <= i && len == 32768; loop_invariant -2147483648 <= val && val <= 2147483647; loop_invariant (\forall* int j; 0 <= j && j < 10; Perm({:testData[j]:}, 1\2));
+    for (int i = 0; i < len; ++i) {
+        // 11th element should be 0xff
+        val ^= i;
+    }
+
+    if (val != testData[9]) {
+        printf("atomicXor failed\n");
+        return false;
+    }
+
     return true;
 }
 
@@ -267,6 +461,7 @@ int main(int argc, char **argv)
     /*@
       loop_invariant 0 <= i && i <= 10;
       loop_invariant (\forall* int j; 0 <= j && j < 10; Perm({:atom_arr[j]:}, write));
+      loop_invariant (\forall int j; 0 <= j && j < i; {:atom_arr[j]:} == 0);
     @*/
     for (unsigned int i = 0; i < numData; i++)
         atom_arr[i] = 0;

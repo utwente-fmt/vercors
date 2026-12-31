@@ -55,7 +55,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | simpleVoteIntrinsics | whole program; what the votes return is only partly modelled |
 | simpleZeroCopy | whole program for its default options; the kernel computes the sum |
 | streamOrderedAllocation | whole program for any size, also that the result is the sum; without the events that measure time |
-| systemWideAtomics | the arithmetic atomics on the GPU, with managed memory |
+| systemWideAtomics | whole program with managed memory, but the host waits for the GPU before it does its own atomic operations |
 | vectorAdd | whole program for the default size; the kernel computes the sum |
 
 ## Only the kernel (2)

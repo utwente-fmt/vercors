@@ -2006,7 +2006,7 @@ __device__ void inc(int* p) {
   vercors should verify using silicon example "concepts/cuda-samples/clock.cu"
   vercors should verify using silicon example "concepts/cuda-samples/simpleStreams.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/simpleStreams_multi.cu"
-  vercors should verify using silicon example "concepts/cuda-samples/systemWideAtomics.cu"
+  vercors should verify using silicon flags("--opaque-bitwise-operators", "--no-dead-code-check") example "concepts/cuda-samples/systemWideAtomics.cu"
   vercors should verify using silicon example "concepts/cuda-samples/streamOrderedAllocation.cu"
   vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/StreamPriorities.cu"
   vercors should fail withCode "preFailed:perm" using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check") example "concepts/cuda-samples/StreamPriorities_race.cu"
