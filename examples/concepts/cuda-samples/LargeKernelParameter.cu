@@ -35,7 +35,6 @@
  * The two kernels, unchanged, and the host.
  *
  * Changes:
- * - The first call, cudaFree(0), is left out.
  * - assert(copied_params) is a test that ends the program, because assert has to be proved.
  * - goto Exit is replaced by the code after that label.
  * - helper_timer.h and printf instead of std::chrono and std::cout.
@@ -138,6 +137,8 @@ __global__ void kernelLargeParam(__grid_constant__ const param_large_t p, /*@uni
 int main()
 {
     int rc;
+    cudaFree(0);
+
     StopWatchInterface *timer = NULL;
     sdkCreateTimer(&timer);
 

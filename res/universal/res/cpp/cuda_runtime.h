@@ -278,8 +278,10 @@ void __vercors_cuda_release(int bytes);
 //@ given bool reserved;
 cudaError_t cudaMalloc(void** devPtr, size_t size);
 
-// cudaFree(p) frees p, like free.
+// cudaFree(p) frees p, like free. cudaFree(0) does nothing: in C++, the literal
+// 0 is a null pointer (VerCors gives an error for another integer).
 cudaError_t cudaFree(void* devPtr);
+cudaError_t cudaFree(int zero);
 
 // Pinned host memory: cudaMallocHost(&p, n * sizeof(T)) allocates n elements
 // of T in p, as cudaMalloc (it may fail in the same way); the flags do not

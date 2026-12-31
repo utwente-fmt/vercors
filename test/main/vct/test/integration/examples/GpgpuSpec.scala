@@ -4610,4 +4610,32 @@ void timed(/*@ device @*/ /*@unique<1>*/ int* d, cudaStream_t s) {
   cudaEventDestroy(stop);
 }
 """
+
+  vercors should verify using silicon in "a free of the null pointer, which does nothing" cuda
+    """#include <cuda_runtime.h>
+//@ context d != NULL && \pointer_length(d) == 128;
+//@ context (\forall* int i; 0 <= i && i < 128; Perm({:d[i]:}, write));
+//@ ensures (\forall int i; 0 <= i && i < 128; {:d[i]:} == \old(d[i]));
+void freeNull(/*@ device @*/ /*@unique<1>*/ int* d) {
+  cudaFree(0);
+  cudaFree(NULL);
+}
+"""
+
+  vercors should error withCode "unsupportedCudaRuntimeCall" in "a free of an integer that is not the null pointer" cuda
+    """#include <cuda_runtime.h>
+void freeInteger() {
+  int n = 0;
+  cudaFree(n);
+}
+"""
+
+  vercors should fail withCode "ptrFreePerm" using silicon in "a free of a device array without permission" cuda
+    """#include <cuda_runtime.h>
+//@ requires d != NULL && \pointer_length(d) == 128 && \pointer_block_offset(d) == 0;
+void freeOther(/*@ device @*/ /*@unique<1>*/ int* d) {
+  cudaFree(0);
+  cudaFree(d);
+}
+"""
 }

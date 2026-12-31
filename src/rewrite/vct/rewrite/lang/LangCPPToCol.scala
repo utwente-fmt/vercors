@@ -2450,6 +2450,12 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           mayFail = true,
           Option.when(cudaUsesStreams)(cudaStream(None)),
         )
+      // cudaFree(0) and cudaFree(NULL) do nothing
+      case (CPPLocal("cudaFree", Seq()), Seq(ptr)) if isNull(ptr) =>
+        return cudaStatus()
+      case (CPPLocal("cudaFree", Seq()), Seq(ptr))
+          if CPP.unwrappedType(stripCasts(ptr).t).asPointer.isEmpty =>
+        throw CudaUnsupportedRuntimeCall(inv)
       case (CPPLocal("cudaFree", Seq()), Seq(ptr)) =>
         // The bytes of the freed block become cuda_device_memory again:
         // its length (read before it is freed) times the size of an element.
