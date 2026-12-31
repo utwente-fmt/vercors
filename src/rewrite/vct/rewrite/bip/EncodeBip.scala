@@ -61,6 +61,8 @@ case object EncodeBip extends RewriterBuilderArg[VerificationResults] {
           }
         case ctx: SignalsFailed =>
           PanicBlame("BIP transition does not have signals").blame(ctx)
+        case ctx: ExitsFailed =>
+          PanicBlame("BIP transition does not exit").blame(ctx)
         case ctx: ExceptionNotInSignals =>
           PanicBlame("BIP transition does not have signals").blame(ctx)
       }

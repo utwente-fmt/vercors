@@ -107,6 +107,7 @@ __global__ void modulateKernel(/*@unique<1>*/ float *d_A, /*@unique<1>*/ float *
   context d_Data != NULL && \pointer_length(d_Data) == 8388608;
   context (\forall* int k; 0 <= k && k < 8388608; Perm({:d_Data[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void fwtBatchGPU(/*@ device @*/ /*@unique<1>*/ float *d_Data, int M, int log2N)
 {
     const int THREAD_N = 256;
@@ -156,6 +157,7 @@ void dyadicConvolutionCPU(/*@unique<4>*/ float *h_Result, /*@unique<4>*/ float *
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 1;
 int main(int argc, char *argv[])
 {
     /*@unique<4>*/ float *h_Data;

@@ -179,6 +179,7 @@ static __global__ void inverseCNDKernel(/*@unique<1>*/ float *d_Output, /*@uniqu
   context (\forall* int k; 0 <= k && k < 93; Perm({:c_Table[k]:}, write));
   ensures (\forall int k; 0 <= k && k < 93; 0 <= {:c_Table[k]:} && c_Table[k] < 4294967296);
 @*/
+//@ exits \exit_status == 1;
 void initTableGPU(unsigned int *tableCPU)
 {
     checkCudaErrors(cudaMemcpyToSymbol(c_Table, tableCPU, QRNG_DIMENSIONS * QRNG_RESOLUTION * sizeof(unsigned int)));
@@ -192,6 +193,7 @@ void initTableGPU(unsigned int *tableCPU)
   context (\forall* int k; 0 <= k && k < 93; Perm({:c_Table[k]:}, write));
   context (\forall int k; 0 <= k && k < 93; 0 <= {:c_Table[k]:} && c_Table[k] < 4294967296);
 @*/
+//@ exits \exit_status == 1;
 void quasirandomGeneratorGPU(/*@ device @*/ /*@unique<1>*/ float *d_Output, unsigned int seed, unsigned int N)
 {
     dim3 threads(128, QRNG_DIMENSIONS);
@@ -204,6 +206,7 @@ void quasirandomGeneratorGPU(/*@ device @*/ /*@unique<1>*/ float *d_Output, unsi
   context d_Output != NULL && \pointer_length(d_Output) == 3145728;
   context (\forall* int k; 0 <= k && k < 3145728; Perm({:d_Output[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void inverseCNDgpu(/*@ device @*/ /*@unique<1>*/ float *d_Output, /*@ device @*/ /*@unique<2>*/ unsigned int *d_Input, unsigned int N)
 {
     inverseCNDKernel<<<128, 128>>>(d_Output, d_Input, N);
@@ -224,6 +227,7 @@ void initQuasirandomGenerator(unsigned int *table);
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     // Start logs

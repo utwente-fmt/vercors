@@ -237,6 +237,7 @@ static const uint PARTIAL_HISTOGRAM256_COUNT = 240;
   context d_PartialHistograms != NULL && \pointer_length(d_PartialHistograms) == 61440;
   context (\forall* int k; 0 <= k && k < 61440; Perm({:d_PartialHistograms[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void histogram256(/*@ device @*/ /*@unique<4>*/ uint *d_Histogram, /*@ device @*/ /*@unique<2>*/ uint *d_Data, uint byteCount, /*@ device @*/ /*@unique<1>*/ uint *d_PartialHistograms)
 {
     assert(byteCount % sizeof(uint) == 0);
@@ -301,6 +302,7 @@ const int numRuns = 16;
   requires argv != NULL && \pointer_length(argv) == argc;
   requires (\forall* int i; 0 <= i && i < argc; Perm({:argv[i]:}, 1\2));
 @*/
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     /*@unique<5>*/ uint *h_Data;

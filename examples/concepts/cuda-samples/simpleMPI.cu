@@ -53,7 +53,10 @@
 #include <stdlib.h>
 
 // Shut down MPI cleanly if something goes wrong
-//@ ensures false;
+/*@
+  ensures false;
+  exits \exit_status == err;
+@*/
 void my_abort(int err);
 
 // Error handling macro
@@ -103,6 +106,8 @@ void initData(float *data, int dataSize)
   requires blockSize == 256 && gridSize > 0 && gridSize <= 2147483647;
   context hostData != NULL && \pointer_length(hostData) == 256 * gridSize;
   context (\forall* int i; 0 <= i && i < 256 * gridSize; Perm({:hostData[i]:}, write));
+  // The status is the error code
+  exits true;
 @*/
 void computeGPU(float *hostData, int blockSize, int gridSize)
 {

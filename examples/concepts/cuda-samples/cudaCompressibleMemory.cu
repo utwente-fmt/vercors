@@ -145,6 +145,7 @@ void fill(/*@unique<4>*/ float4 *h_x, const size_t n, const float init_val)
   context y != NULL && \pointer_length(y) == 10485760;
   context (\forall* int k; 0 <= k && k < 10485760; Perm({:y[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void initFromHost(/*@ device @*/ /*@unique<1>*/ float4 *x, /*@ device @*/ /*@unique<2>*/ float4 *y, const size_t n, const float init_val)
 {
     // We are on config where compressible buffer can only be initialized through cudaMemcpy
@@ -176,6 +177,7 @@ void initFromHost(/*@ device @*/ /*@unique<1>*/ float4 *x, /*@ device @*/ /*@uni
   context z != NULL && \pointer_length(z) == 10485760;
   context (\forall* int k; 0 <= k && k < 10485760; Perm({:z[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void launchSaxpy(const float  a,
                  /*@ device @*/ /*@unique<1>*/ float4      *x,
                  /*@ device @*/ /*@unique<2>*/ float4      *y,
@@ -207,6 +209,7 @@ void launchSaxpy(const float  a,
 
 // Added: main does this twice, for compressible and for other memory
 //@ requires n == 10485760;
+//@ exits \exit_status == 1;
 void runSaxpy(const float a, const size_t n, const float init_val, const bool compressibleZbuf)
 {
     /*@unique<1>*/ float4 *x;
@@ -221,6 +224,7 @@ void runSaxpy(const float a, const size_t n, const float init_val, const bool co
     checkCudaErrors(cudaFree(z));
 }
 
+//@ exits \exit_status == 1;
 int main(int argc, char **argv)
 {
     const size_t n = 10485760;

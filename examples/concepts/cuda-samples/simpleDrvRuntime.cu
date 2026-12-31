@@ -130,6 +130,7 @@ int checkResult(/*@unique<4>*/ float *h_A, /*@unique<4>*/ float *h_B, /*@unique<
 }
 
 // Host code
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     /*@unique<4>*/ float *h_A;

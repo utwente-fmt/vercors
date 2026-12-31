@@ -134,6 +134,7 @@ __global__ void kernelLargeParam(__grid_constant__ const param_large_t p, /*@uni
     *result = tmp;
 }
 
+//@ exits \exit_status == 1;
 int main()
 {
     int rc;

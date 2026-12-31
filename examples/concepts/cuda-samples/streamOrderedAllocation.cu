@@ -101,6 +101,7 @@ __global__ void vectorAddGPU(/*@unique<1>*/ const float *a, /*@unique<2>*/ const
   context (\forall* int i; 0 <= i && i < nelem; Perm({:c[i]:}, write));
   ensures (\forall int i; 0 <= i && i < nelem; {:c[i]:} == a[i] + b[i]);
 @*/
+//@ exits \exit_status == 1;
 int basicStreamOrderedAllocation(const int dev, const int nelem, /*@unique<4>*/ const float *a, /*@unique<5>*/ const float *b, /*@unique<6>*/ float *c)
 {
     /*@unique<1>*/ float *d_a; // Device buffers
@@ -174,6 +175,7 @@ int basicStreamOrderedAllocation(const int dev, const int nelem, /*@unique<4>*/ 
   context (\forall* int i; 0 <= i && i < nelem; Perm({:c[i]:}, write));
   ensures (\forall int i; 0 <= i && i < nelem; {:c[i]:} == a[i] + b[i]);
 @*/
+//@ exits \exit_status == 1;
 void iterations(const int nelem, /*@unique<4>*/ const float *a, /*@unique<5>*/ const float *b, /*@unique<6>*/ float *c, cudaStream_t stream)
 {
     /*@unique<1>*/ float *d_a; // Device buffers
@@ -227,6 +229,7 @@ void iterations(const int nelem, /*@unique<4>*/ const float *a, /*@unique<5>*/ c
   context (\forall* int i; 0 <= i && i < nelem; Perm({:c[i]:}, write));
   ensures (\forall int i; 0 <= i && i < nelem; {:c[i]:} == a[i] + b[i]);
 @*/
+//@ exits \exit_status == 1;
 int streamOrderedAllocationPostSync(const int dev, const int nelem, /*@unique<4>*/ const float *a, /*@unique<5>*/ const float *b, /*@unique<6>*/ float *c)
 {
     float  errorNorm, refNorm, ref, diff;
@@ -295,6 +298,7 @@ int streamOrderedAllocationPostSync(const int dev, const int nelem, /*@unique<4>
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
 //@ requires cuda_assume_launch_succeeds();
+//@ exits \exit_status == 1 || \exit_status == 2;
 int main(int argc, char **argv)
 {
     int    nelem;

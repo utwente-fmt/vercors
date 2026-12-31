@@ -197,6 +197,14 @@ case object EncodeGpuKernels extends RewriterBuilderArg[Option[(Int, Int)]] {
       )
   }
 
+  private case class KernelMayExit(kernel: GpuKernel[_]) extends UserError {
+    override def code: String = "unsupportedExit"
+    override def text: String =
+      kernel.o.messageInContext(
+        "A kernel cannot stop the program, so it cannot have an exits clause."
+      )
+  }
+
   private case class KernelNotInjective(kernel: GpuKernel[_])
       extends Blame[ReceiverNotInjective] {
     override def blame(error: ReceiverNotInjective): Unit =
@@ -1076,6 +1084,8 @@ case class EncodeGpuKernels[Pre <: Generation](
   }
 
   private def encodeKernel(kernel: GpuKernel[Pre]): Procedure[Post] = {
+    if (kernel.contract.signals.nonEmpty)
+      throw KernelMayExit(kernel)
     implicit val o: Origin = kernel.o
     val contract = kernel.contract
     val blockDimVec = new Vec(BlockDim)

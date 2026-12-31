@@ -341,8 +341,9 @@ cudaError_t cudaGetDevice(int* dev);
 
 // Without a GPU, cudaGetDeviceCount fails (cudaErrorNoDevice) with count 0.
 //@ context count != NULL ** \pointer_length(count) >= 1 ** Perm(count[0], write);
-//@ ensures count[0] >= 0;
+// After another error, count is unknown.
 //@ ensures \result == 0 ==> count[0] >= 1;
+//@ ensures \result == 0 ==> \initialized(count[0]);
 //@ ensures cuda_assume_gpu_present() ==> \result == 0;
 cudaError_t cudaGetDeviceCount(int* count);
 
@@ -484,12 +485,13 @@ cudaError_t cudaMemsetAsync(void* devPtr, int value, size_t count, cudaStream_t 
 cudaError_t cudaMallocAsync(void** devPtr, size_t size, cudaStream_t stream);
 cudaError_t cudaFreeAsync(void* devPtr, cudaStream_t stream);
 
-// The product of the lowest 24 bits: that of the numbers when these fit
+// The lowest 32 bits of the product of the lowest 24 bits: the product of the
+// numbers, when these and the product fit
 //@ requires -8388608 <= x && x < 8388608 && -8388608 <= y && y < 8388608;
-//@ ensures \result == x * y;
+//@ ensures -2147483648 <= x * y && x * y <= 2147483647 ==> \result == x * y;
 int __mul24(int x, int y);
 //@ requires 0 <= x && x < 16777216 && 0 <= y && y < 16777216;
-//@ ensures \result == x * y;
+//@ ensures x * y <= 4294967295 ==> \result == x * y;
 unsigned int __umul24(unsigned int x, unsigned int y);
 // The position of the lowest bit that is set, from 1; 0 when there is none
 //@ ensures 0 <= \result && \result <= 32 && (\result == 0) == (x == 0);
@@ -532,7 +534,7 @@ typedef long cudaMemPool_t;
 #define cudaMemPoolAttrReleaseThreshold 4
 #define cudaDevAttrMemoryPoolsSupported 119
 //@ context memPool != NULL ** \pointer_length(memPool) >= 1 ** Perm(memPool[0], write);
-//@ ensures \initialized(memPool[0]);
+//@ ensures \result == 0 ==> \initialized(memPool[0]);
 cudaError_t cudaDeviceGetDefaultMemPool(cudaMemPool_t* memPool, int device);
 cudaError_t cudaMemPoolSetAttribute(cudaMemPool_t memPool, int attr, void* value);
 

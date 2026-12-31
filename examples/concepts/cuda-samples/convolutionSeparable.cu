@@ -287,6 +287,7 @@ void setConvolutionKernel(/*@unique<3>*/ float *h_Kernel)
   context (\forall* int k; 0 <= k && k < 9437184; Perm({:d_Src[k]:}, 1\2));
   context (\forall* int k; 0 <= k && k < 17; Perm({:c_Kernel[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void convolutionRowsGPU(/*@ device @*/ /*@unique<1>*/ float *d_Dst, /*@ device @*/ /*@unique<1>*/ float *d_Src, int imageW, int imageH)
 {
     assert(ROWS_BLOCKDIM_X * ROWS_HALO_STEPS >= KERNEL_RADIUS);
@@ -307,6 +308,7 @@ void convolutionRowsGPU(/*@ device @*/ /*@unique<1>*/ float *d_Dst, /*@ device @
   context (\forall* int k; 0 <= k && k < 9437184; Perm({:d_Src[k]:}, 1\2));
   context (\forall* int k; 0 <= k && k < 17; Perm({:c_Kernel[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void convolutionColumnsGPU(/*@ device @*/ /*@unique<1>*/ float *d_Dst, /*@ device @*/ /*@unique<1>*/ float *d_Src, int imageW, int imageH)
 {
     assert(COLUMNS_BLOCKDIM_Y * COLUMNS_HALO_STEPS >= KERNEL_RADIUS);
@@ -406,6 +408,7 @@ void convolutionColumnCPU(/*@unique<4>*/ float *h_Dst, /*@unique<4>*/ float *h_S
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     // start logs

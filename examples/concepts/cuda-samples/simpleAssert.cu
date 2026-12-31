@@ -66,6 +66,7 @@ __global__ void simpleAssertKernel(int N)
 
 // main reads and writes the global variables sampleName and testResult
 //@ context Perm(sampleName, 1\2) ** Perm(testResult, write);
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     int         Nblocks  = 2;

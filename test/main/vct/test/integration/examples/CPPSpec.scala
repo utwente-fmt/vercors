@@ -254,6 +254,7 @@ void f(int x) {
 """
 #include <stdlib.h>
 
+//@ exits \exit_status == 1;
 void f(int x) {
   if (x < 0) {
     exit(EXIT_FAILURE);
@@ -874,6 +875,165 @@ void f() {
     //@ assert p[3] == 0;
     free(p);
   }
+}
+"""
+
+  vercors should verify using silicon in "A function that calls a function that may exit, may exit too" cpp
+"""
+#include <stdlib.h>
+
+/*@ requires p != NULL ** Perm(*p, 1\2);
+    ensures Perm(*p, 1\2) ** *p > 0;
+    exits \exit_status == 3; @*/
+void positive(int *p) { if (*p <= 0) exit(3); }
+/*@ requires p != NULL ** Perm(*p, write);
+    ensures Perm(*p, write) ** \result == 10 ** *p > 0;
+    exits \exit_status == 3 || \exit_status == n; @*/
+int twice(int *p, int n) {
+  int r = 0;
+  /*@ loop_invariant 0 <= i && i <= 10 && r == i; loop_invariant Perm(*p, write) ** (i > 0 ==> *p > 0);
+      loop_invariant n == \old(n); @*/
+  for (int i = 0; i < 10; i++) { positive(p); r = r + 1; if (*p > 100) exit(n); }
+  return r;
+}
+//@ ensures \result == 0;
+//@ exits \exit_status == 3 || \exit_status == 4;
+int main() { int x = 5; int r = twice(&x, 4); return r - 10; }
+"""
+
+  vercors should verify using silicon in "What holds when the program stops can be about memory" cpp
+"""
+#include <stdlib.h>
+/*@
+  requires p != NULL ** Perm(*p, write);
+  ensures Perm(*p, write) ** *p == \old(*p) + 1;
+  exits Perm(*p, write) ** *p == \old(*p) + 1 && \exit_status == n;
+@*/
+int next(int *p, int n) {
+  *p = *p + 1;
+  if (n > 0 && *p > 100) exit(n);
+  return *p;
+}
+/*@
+  requires p != NULL ** Perm(*p, write);
+  ensures Perm(*p, write) ** \result == 2 * \old(*p) + 3;
+  exits Perm(*p, write) ** \exit_status == 3 && *p == \old(*p) + 2;
+@*/
+int twice(int *p) { return next(p, 0) + next(p, 3); }
+"""
+
+  vercors should fail withCode "exitsFailed:false" using silicon in "Another value in memory when the program stops" cpp
+"""
+#include <stdlib.h>
+/*@
+  requires p != NULL ** Perm(*p, write);
+  ensures Perm(*p, write) ** *p == \old(*p) + 1;
+  exits Perm(*p, write) ** *p == \old(*p) && \exit_status == n;
+@*/
+int next(int *p, int n) {
+  *p = *p + 1;
+  if (n > 0 && *p > 100) exit(n);
+  return *p;
+}
+/*@
+  requires p != NULL ** Perm(*p, write);
+  ensures Perm(*p, write) ** \result == 2 * \old(*p) + 3;
+  exits Perm(*p, write) ** \exit_status == 3 && *p == \old(*p) + 2;
+@*/
+int twice(int *p) { return next(p, 0) + next(p, 3); }
+"""
+
+  vercors should fail withCode "exitsFailed:false" using silicon in "A function stops the program with another status" cpp
+"""
+#include <stdlib.h>
+
+//@ exits \exit_status == 0;
+void f(int x) { if (x > 0) exit(1); }
+"""
+
+  vercors should fail withCode "exitsFailed:false" using silicon in "The program stops with another status in a call" cpp
+"""
+#include <stdlib.h>
+
+//@ ensures x <= 0;
+//@ exits x > 0 && \exit_status == 1;
+void f(int x) { if (x > 0) exit(1); }
+//@ exits \exit_status == 0;
+void g(int x) { f(x); }
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "After a call that may exit, only its ensures clauses hold" cpp
+"""
+#include <stdlib.h>
+
+//@ ensures x <= 0;
+//@ exits true;
+void f(int x) { if (x > 0) exit(1); }
+//@ exits true;
+void g(int x) { f(x); }
+//@ ensures y == 0;
+//@ exits true;
+void h(int y) { f(y); }
+"""
+
+  vercors should error withCode "exitNotSpecified" in "A call of exit without an exits clause" cpp
+"""
+#include <stdlib.h>
+
+void f(int x) { if (x > 0) exit(1); }
+"""
+
+  vercors should error withCode "exitNotSpecified" in "A call of a function that may exit without an exits clause" cpp
+"""
+#include <stdlib.h>
+
+//@ exits \exit_status == 1;
+void f(int x) { if (x > 0) exit(1); }
+void g(int x) { f(x); }
+"""
+
+  vercors should verify using silicon in "An exits clause is about the original value of an argument" cpp
+"""
+#include <stdlib.h>
+//@ exits \exit_status == n + 1;
+void f(int n) { n = n + 1; exit(n); }
+//@ exits \exit_status == m + 1;
+int g(int m) { f(m); return 1; }
+"""
+
+  vercors should fail withCode "exitsFailed:false" using silicon in "An exits clause is not about a changed argument" cpp
+"""
+#include <stdlib.h>
+//@ exits \exit_status == n;
+void f(int n) { n = n + 1; exit(n); }
+"""
+
+  vercors should verify using silicon in "Casts to an integer round towards zero, and the target of a compound assignment is evaluated once" cpp
+"""
+#include <assert.h>
+void f1() { int a = (int)(-1.5); assert(a == -1); int b = (int) 1.5; assert(b == 1); int c = (int)(-2.0); assert(c == -2); }
+void f3() { int a[4] = {0, 0, 0, 0}; int i = 0; a[i++] += 1; assert(i == 1); assert(a[0] == 1); a[i++]++; assert(i == 2); assert(a[1] == 1); ++a[i++]; assert(i == 3 && a[2] == 1); int k = a[--i] *= 5; assert(k == 5 && i == 2 && a[2] == 5); }
+/*@ context p != NULL ** Perm(*p, write); ensures *p == \old(*p) + 1; ensures \result == \old(*p); @*/
+int next(int *p) { *p = *p + 1; return *p - 1; }
+void f4() { int a[4] = {0, 0, 0, 0}; int i = 0; a[next(&i)] += 2; assert(i == 1); assert(a[0] == 2); a[next(&i)] = a[next(&i)] + 1; assert(i == 3); }
+void f5(int c) { int a[4] = {0, 0, 0, 0}; int i = 0; if (c > 0 && (a[i++] += 1) > 0) { assert(i == 1); } else { assert(c > 0 || i == 0); } assert(i <= 1); }
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "A cast of a negative number does not round down" cpp
+"""
+void f() {
+  int a = (int) (-1.5);
+  //@ assert a == -2;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "An index with a side effect is not evaluated twice" cpp
+"""
+void f() {
+  int a[4] = {0, 0, 0, 0};
+  int i = 0;
+  a[i++] += 1;
+  //@ assert i == 2;
 }
 """
 }

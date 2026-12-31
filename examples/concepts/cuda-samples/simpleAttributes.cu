@@ -121,6 +121,7 @@ static __global__ void kernCacheSegmentTest(/*@unique<1>*/ int *data, int dataSi
     }
 }
 
+//@ exits \exit_status == 0 || \exit_status == 1 || \exit_status == 2;
 int main(int argc, char **argv)
 {
     cudaAccessPolicyWindow accessPolicyWindow;

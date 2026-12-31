@@ -54,6 +54,7 @@ __global__ void bump_half(/*@unique<1>*/ int *a) {
 
 // Stops the program when a call failed
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) {
   if (status != cudaSuccess) exit(1);
 }
@@ -1078,9 +1079,11 @@ int main() {
 #include <stdlib.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 
 /*@ requires n > 0 && n <= 1000 && z >= 0 && z <= n; @*/
+//@ exits \exit_status == 1;
 void run(int n, int z) {
   /*@unique<3>*/ int *h;
   /*@unique<5>*/ int *p;
@@ -1101,6 +1104,7 @@ void run(int n, int z) {
   check(cudaMemcpy(c, b, n * sizeof(int), cudaMemcpyDeviceToDevice));
   assert(h[0] == 0);
 }
+//@ exits \exit_status == 1;
 int main() { run(4, 0); return 0; }
 """
 
@@ -1110,9 +1114,11 @@ int main() { run(4, 0); return 0; }
 #include <stdlib.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 
 /*@ requires n > 0 && n <= 1000 && z >= 0 && z <= n; @*/
+//@ exits \exit_status == 1;
 void run(int n, int z) {
   /*@unique<3>*/ int *h;
   /*@unique<5>*/ int *p;
@@ -1133,6 +1139,7 @@ void run(int n, int z) {
   check(cudaMemcpy(p, b, z * sizeof(int), cudaMemcpyDeviceToHost));
   assert(h[0] == 0);
 }
+//@ exits \exit_status == 1;
 int main() { run(4, 0); return 0; }
 """
 
@@ -1141,9 +1148,11 @@ int main() { run(4, 0); return 0; }
 #include <stdlib.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 
 /*@ requires n > 0 && n <= 1000 && z >= 0 && z <= n; @*/
+//@ exits \exit_status == 1;
 void run(int n, int z) {
   /*@unique<3>*/ int *h;
   /*@unique<5>*/ int *p;
@@ -1164,6 +1173,7 @@ void run(int n, int z) {
   check(cudaMemcpy(p, b, n * sizeof(int), cudaMemcpyDeviceToHost));
   assert(h[0] == 0);
 }
+//@ exits \exit_status == 1;
 int main() { run(4, 0); return 0; }
 """
 
@@ -1172,9 +1182,11 @@ int main() { run(4, 0); return 0; }
 #include <stdlib.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 
 /*@ requires n > 0 && n <= 1000 && z >= 0 && z <= n; @*/
+//@ exits \exit_status == 1;
 void run(int n, int z) {
   /*@unique<3>*/ int *h;
   /*@unique<5>*/ int *p;
@@ -1195,6 +1207,7 @@ void run(int n, int z) {
   check(cudaMemcpy(p, q, n * sizeof(int), cudaMemcpyHostToHost));
   assert(h[0] == 0);
 }
+//@ exits \exit_status == 1;
 int main() { run(4, 0); return 0; }
 """
 
@@ -1202,6 +1215,7 @@ int main() { run(4, 0); return 0; }
 #include <cuda_runtime.h>
 #include <stdlib.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@
   extract_body
@@ -1214,6 +1228,7 @@ __global__ void k(/*@unique<1>*/ int *a, int n) {
   a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
 }
 /*@ requires blocks > 0 && blocks <= 1000; @*/
+//@ exits \exit_status == 1;
 void run(int blocks) {
   int n = 32 * blocks;
   /*@unique<1>*/ int *a;
@@ -1227,6 +1242,7 @@ void run(int blocks) {
   check(cudaGetLastError());
   k<<<blocks, 32, 0, t>>>(a, n);
 }
+//@ exits \exit_status == 1;
 int main() { run(4); return 0; }
 """
 
@@ -1234,6 +1250,7 @@ int main() { run(4); return 0; }
 #include <cuda_runtime.h>
 #include <stdlib.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@
   extract_body
@@ -1246,6 +1263,7 @@ __global__ void k(/*@unique<1>*/ int *a, int n) {
   a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
 }
 /*@ requires blocks > 0 && blocks <= 1000; @*/
+//@ exits \exit_status == 1;
 void run(int blocks) {
   int n = 32 * blocks;
   /*@unique<1>*/ int *a;
@@ -1259,6 +1277,7 @@ void run(int blocks) {
   
   k<<<blocks, 32, 0, t>>>(a, n);
 }
+//@ exits \exit_status == 1;
 int main() { run(4); return 0; }
 """
 
@@ -1266,6 +1285,7 @@ int main() { run(4); return 0; }
 #include <cuda_runtime.h>
 #include <stdlib.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@
   extract_body
@@ -1278,6 +1298,7 @@ __global__ void k(/*@unique<1>*/ int *a, int n) {
   a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
 }
 /*@ requires blocks > 0 && blocks <= 1000; @*/
+//@ exits \exit_status == 1;
 void run(int blocks) {
   int n = 32 * blocks;
   /*@unique<1>*/ int *a;
@@ -1289,6 +1310,7 @@ void run(int blocks) {
   check(cudaGetLastError());
   k<<<blocks, 32, 0, t>>>(a, n);
 }
+//@ exits \exit_status == 1;
 int main() { run(4); return 0; }
 """
 
@@ -1299,8 +1321,10 @@ int main() { run(4); return 0; }
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@ requires n > 0 && n <= 50000000 && z >= 0 && z <= n; @*/
+//@ exits \exit_status == 1;
 void run(int n, int z) {
   /*@unique<3>*/ int *h;
   /*@unique<1>*/ int *a;
@@ -1316,6 +1340,7 @@ void run(int n, int z) {
   check(cudaMemcpy(c, h, z * sizeof(int), cudaMemcpyHostToDevice));
   assert(h[0] == 0);
 }
+//@ exits \exit_status == 1;
 int main() { run(50000000, 0); return 0; }
 """
 
@@ -1326,8 +1351,10 @@ int main() { run(50000000, 0); return 0; }
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@ requires n > 0 && n <= 50000000 && z >= 0 && z <= n; @*/
+//@ exits \exit_status == 1;
 void run(int n, int z) {
   /*@unique<3>*/ int *h;
   /*@unique<1>*/ int *a;
@@ -1343,6 +1370,7 @@ void run(int n, int z) {
   check(cudaMemcpy(c, h, z * sizeof(int), cudaMemcpyDefault));
   assert(h[0] == 0);
 }
+//@ exits \exit_status == 1;
 int main() { run(50000000, 0); return 0; }
 """
 
@@ -1353,7 +1381,9 @@ int main() { run(50000000, 0); return 0; }
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+//@ exits \exit_status == 1;
 int main() {
   /*@unique<1>*/ int *h;
   /*@unique<2>*/ int *a;
@@ -1374,6 +1404,7 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@
   extract_body
@@ -1434,7 +1465,9 @@ void again(/*@ device @*/ /*@unique<1>*/ int *a, int *g, cudaStream_t s) {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+//@ exits \exit_status == 1;
 int main() {
   int *a;
   check(cudaMalloc(&a, 32 * sizeof(int)));
@@ -1450,8 +1483,10 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 void set(int *p);
+//@ exits \exit_status == 1;
 int main() {
   int *a;
   check(cudaMalloc(&a, 32 * sizeof(int)));
@@ -1469,9 +1504,11 @@ void set(int *p) { p[0] = 1; }
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 //@ context p != NULL ** \pointer_length(p) >= 1 ** Perm(p[0], write);
 __host__ __device__ void set(int *p) { p[0] = 1; }
+//@ exits \exit_status == 1;
 int main() {
   int *a;
   check(cudaMalloc(&a, 32 * sizeof(int)));
@@ -1487,7 +1524,9 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+//@ exits \exit_status == 1;
 int main() {
   int *a;
   check(cudaMalloc(&a, 32 * sizeof(int)));
@@ -1503,6 +1542,7 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@
   extract_body
@@ -1514,6 +1554,7 @@ void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 @*/
 __global__ void fill(int *a) { a[threadIdx.x] = 1; }
 struct Buffer { int *data; };
+//@ exits \exit_status == 1;
 int main() {
   Buffer b;
   check(cudaMallocHost(&b.data, 32 * sizeof(int)));
@@ -1532,6 +1573,7 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@
   extract_body
@@ -1547,6 +1589,7 @@ __global__ void one(/*@unique<1>*/ int *a, int n) { a[blockIdx.x * blockDim.x + 
 cudaStream_t make_stream();
 
 /*@ requires blocks > 0 && blocks <= 60000; @*/
+//@ exits \exit_status == 1;
 void run(int blocks) {
   int n = 32 * blocks;
   /*@unique<1>*/ int *a;
@@ -1561,6 +1604,7 @@ void run(int blocks) {
   check(cudaMemcpy(g, a, n * sizeof(int), cudaMemcpyDeviceToHost));
   assert(g[n - 1] == 1);
 }
+//@ exits \exit_status == 1;
 int main() { run(20000); return 0; }
 """
 
@@ -1571,6 +1615,7 @@ int main() { run(20000); return 0; }
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 int main() {
   cudaSetDevice(99);
@@ -1587,6 +1632,7 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@
   kernel_dim 1;
@@ -1612,6 +1658,7 @@ __global__ void k(int *a) {
   __syncthreads();
   a[threadIdx.x] = s[0];
 }
+//@ exits \exit_status == 1;
 int main() {
   int *a; int *g;
   check(cudaMalloc(&a, 32 * sizeof(int)));
@@ -1631,6 +1678,7 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@
   kernel_dim 1;
@@ -1655,6 +1703,7 @@ __global__ void k(int *a) {
   __syncthreads();
   a[threadIdx.x] = s[1 - threadIdx.x];
 }
+//@ exits \exit_status == 1;
 int main() {
   int *a; int *g;
   check(cudaMalloc(&a, 2 * sizeof(int)));
@@ -1674,6 +1723,7 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 /*@
   extract_body
@@ -1685,6 +1735,7 @@ void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 @*/
 __global__ void fill(int *a) { a[threadIdx.x] = 1; }
 struct Buffer { int *data; };
+//@ exits \exit_status == 1;
 int main() {
   int *h;
   Buffer b;
@@ -1705,6 +1756,7 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 void init() { cudaSetDevice(99); }
 int main() {
@@ -1722,7 +1774,9 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+//@ exits \exit_status == 1;
 int main() {
   int *h; int *a;
   check(cudaMallocHost(&h, 32 * sizeof(int)));
@@ -1743,7 +1797,9 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
+//@ exits \exit_status == 1;
 int main() {
   int *h;
   check(cudaMallocHost(&h, 32 * sizeof(int)));
@@ -1760,8 +1816,10 @@ int main() {
 #include <string.h>
 #include <assert.h>
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 int *make();
+//@ exits \exit_status == 1;
 int main() {
   int *a = make();
   a[0] = 1;
@@ -1769,6 +1827,7 @@ int main() {
 }
 //@ ensures \result != NULL ** \pointer_length(\result) == 32;
 //@ ensures (\forall* int i; 0 <= i && i < 32; Perm(\result[i], write));
+//@ exits \exit_status == 1;
 int *make() {
   int *d;
   check(cudaMalloc(&d, 32 * sizeof(int)));

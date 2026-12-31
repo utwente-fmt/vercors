@@ -2554,6 +2554,19 @@ case class CPPToCol[G](
         collector.decreases += ((contract, convert(decreases)))
       case ValContractClause13(_, dim, _) =>
         collector.kernel_dim += ((contract, convert(dim)))
+      case ValContractClause14(_, exp, _) =>
+        // What holds when the program stops (exit) during this function: a
+        // signals clause for a number instead of an exception. See EncodeExit
+        val status =
+          new Variable[G](CPPPrimitiveType[G](Seq(CPPInt())))(
+            origin(contract).sourceName("\\exit_status")
+              .where(name = "exit_status")
+          )
+        collector.signals +=
+          ((
+            contract,
+            SignalsClause(status, convert(exp))(OriginProvider(contract)),
+          ))
     }
 
   def convert(implicit decreases: ValDecreasesContext): DecreasesClause[G] =
@@ -3444,6 +3457,7 @@ case class CPPToCol[G](
       case ValPrimaryContext1("\\current_thread") => CurrentThreadId()
       case ValPrimaryContext2("\\ltid") => LocalThreadId()
       case ValPrimaryContext3("\\gtid") => GlobalThreadId()
+      case ValPrimaryContext4(_) => local(e, "\\exit_status")
     }
 
   def convert(implicit e: ValPrimaryContext): Expr[G] =

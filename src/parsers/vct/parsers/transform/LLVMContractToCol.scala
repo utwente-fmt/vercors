@@ -91,6 +91,8 @@ case class LLVMContractToCol[G](
           contract,
           "kernel_dim is only supported for CUDA and OpenCL kernels.",
         )
+      case ValContractClause14(_, _, _) =>
+        fail(contract, "exits is only supported for C, C++ and CUDA.")
     }
 
   def convert(implicit decreases: ValDecreasesContext): DecreasesClause[G] =
@@ -508,6 +510,8 @@ case class LLVMContractToCol[G](
       case ValPrimaryContext1("\\current_thread") => CurrentThreadId()
       case ValPrimaryContext2("\\ltid") => LocalThreadId()
       case ValPrimaryContext3("\\gtid") => GlobalThreadId()
+      case ValPrimaryContext4(_) =>
+        fail(e, "\\exit_status is only supported for C, C++ and CUDA.")
     }
 
   def convert(implicit e: ValExprPairContext): (Expr[G], Expr[G]) =

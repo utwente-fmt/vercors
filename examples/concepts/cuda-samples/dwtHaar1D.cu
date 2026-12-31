@@ -355,6 +355,7 @@ bool sdkCompareL2fe(/*@unique<4>*/ float *reference, /*@unique<5>*/ float *data,
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 1;
 void runTest(int argc, char **argv)
 {
     bool bResult = false; // flag for final validation of the results
@@ -580,6 +581,7 @@ void runTest(int argc, char **argv)
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 1;
 int main(int argc, char **argv)
 {
     // run test

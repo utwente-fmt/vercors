@@ -55,6 +55,7 @@
 
 // This command gets the lane ID within the current warp
 //   asm("mov.u32 %0, %%laneid;" : "=r"(laneid));
+//@ requires thread >= 0;
 //@ ensures \result == thread % 32;
 unsigned int laneID(int thread);
 
@@ -98,6 +99,7 @@ void sequence_cpu(/*@unique<2>*/ int *h_ptr, int length)
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 1;
 int main(int argc, char **argv)
 {
     printf("CUDA inline PTX assembler sample\n");

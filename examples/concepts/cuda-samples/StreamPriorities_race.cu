@@ -173,6 +173,7 @@ void launch_part(/*@ device @*/ /*@unique<1>*/ int *dst, /*@ device @*/ /*@uniqu
   requires (\forall int k; 0 <= k && k < 67108864; {:d_src_hi[k]:} == k);
   ensures (\forall int k; 0 <= k && k < 67108864; {:d_dst_hi[k]:} == k);
 @*/
+//@ exits \exit_status == 1;
 void run_kernels(/*@ device @*/ /*@unique<1>*/ int *d_dst_low, /*@ device @*/ /*@unique<2>*/ int *d_src_low, /*@ device @*/ /*@unique<1>*/ int *d_dst_hi, /*@ device @*/ /*@unique<2>*/ int *d_src_hi, cudaStream_t st_low, cudaStream_t st_hi)
 {
     // create some events
@@ -241,6 +242,7 @@ void run_kernels(/*@ device @*/ /*@unique<1>*/ int *d_dst_low, /*@ device @*/ /*
   context (\forall* int k; 0 <= k && k < 67108864; Perm({:h_src_hi[k]:}, 1\2));
   requires (\forall int k; 0 <= k && k < 67108864; {:h_src_hi[k]:} == k);
 @*/
+//@ exits \exit_status == 1;
 void check_results(/*@ device @*/ /*@unique<1>*/ int *d_dst_low, /*@ device @*/ /*@unique<1>*/ int *d_dst_hi, /*@unique<4>*/ int *h_dst_low, /*@unique<4>*/ int *h_dst_hi, /*@unique<3>*/ int *h_src_low, /*@unique<3>*/ int *h_src_hi)
 {
     size_t size;
@@ -256,6 +258,7 @@ void check_results(/*@ device @*/ /*@unique<1>*/ int *d_dst_low, /*@ device @*/ 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
 //@ requires cuda_assume_launch_succeeds();
+//@ exits \exit_status == 0 || \exit_status == 1 || \exit_status == 2;
 int main(int argc, char **argv)
 {
     cudaDeviceProp device_prop;

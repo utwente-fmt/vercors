@@ -131,6 +131,7 @@ __global__ void incKernel(/*@unique<1>*/ int *g_out, /*@unique<2>*/ int *g_in, i
   ensures other_buffers(true, uploaded, cuda_event(cycleDone_cur), h_in_cur, h_out_cur, d_in_cur, d_out_cur);
   ensures current_buffers(true, stream_next, h_in_next, h_out_next, d_in_next, d_out_next);
 @*/
+//@ exits \exit_status == 1;
 void cycle(/*@unique<3>*/ int *h_in_cur, /*@unique<5>*/ int *h_out_cur, /*@ device @*/ /*@unique<2>*/ int *d_in_cur, /*@ device @*/ /*@unique<1>*/ int *d_out_cur, cudaStream_t stream_cur, cudaEvent_t cycleDone_cur, /*@unique<3>*/ int *h_in_next, /*@unique<5>*/ int *h_out_next, /*@ device @*/ /*@unique<2>*/ int *d_in_next, /*@ device @*/ /*@unique<1>*/ int *d_out_next, cudaStream_t stream_next, cudaEvent_t cycleDone_next, /*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h_data_sink, int N, int inner_reps, bool uploaded, bool used, bool input)
 {
     //@ unfold current_buffers(uploaded, stream_cur, h_in_cur, h_out_cur, d_in_cur, d_out_cur);

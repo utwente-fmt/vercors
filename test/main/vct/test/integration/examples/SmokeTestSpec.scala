@@ -253,6 +253,7 @@ void g(int* a) {}
 #include <cuda_runtime.h>
 #include <stdlib.h>
 
+//@ exits \exit_status == 1;
 void f() {
   int *s = (int*) malloc(4 * sizeof(int));
   if (s == NULL) exit(1);
@@ -266,6 +267,7 @@ void f() {
 #include <cuda_runtime.h>
 #include <stdlib.h>
 
+//@ exits \exit_status == 1;
 void f() {
   int *s = (int*) malloc(4 * sizeof(int));
   if (s == NULL) exit(1);

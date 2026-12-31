@@ -555,6 +555,29 @@ case class SignalsFailed(failure: ContractFailure, node: AbstractMethod[_])
   override def inlineDescWithSource(node: String, failure: String): String =
     s"Signals clause of `$node` may not hold, since $failure."
 }
+case class ExitsFailed(
+    failure: ContractFailure,
+    node: AbstractMethod[_],
+    call: Option[Node[_]],
+) extends CallableFailure with WithContractFailure {
+  override def baseCode: String = "exitsFailed"
+  override def descInContext: String =
+    "The exits clause may not hold when the program stops here, since"
+  override def inlineDescWithSource(node: String, failure: String): String =
+    s"Exits clause of `$node` may not hold, since $failure."
+  override def originsWithMessages: Seq[(Origin, String)] =
+    call match {
+      case None => super.originsWithMessages
+      case Some(call) =>
+        Seq(
+          (
+            call.o,
+            "This call may stop the program, and then the exits clause of the function around it may not hold, since ...",
+          ),
+          (failure.node.o, "... " + failure.descCompletion + errUrl),
+        )
+    }
+}
 case class ExceptionNotInSignals(node: AbstractMethod[_])
     extends CallableFailure with NodeVerificationFailure {
   override def code: String = "extraExc"

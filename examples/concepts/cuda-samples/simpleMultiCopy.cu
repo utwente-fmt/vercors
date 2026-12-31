@@ -104,6 +104,7 @@ __global__ void incKernel(/*@unique<1>*/ int *g_out, /*@unique<2>*/ int *g_in, i
   ensures (\forall* int k; 0 <= k && k < N; Perm({:\stream_view(cuda_event(cycleDone), d_in)[k]:}, write));
   ensures (\forall* int k; 0 <= k && k < N; Perm({:\stream_view(cuda_event(cycleDone), d_out)[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void cycles(/*@unique<3>*/ int *h_in, /*@unique<5>*/ int *h_out, /*@ device @*/ /*@unique<2>*/ int *d_in, /*@ device @*/ /*@unique<1>*/ int *d_out, /*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h_data_sink, cudaStream_t stream, cudaEvent_t cycleDone, int N, int nreps, int inner_reps)
 {
     int memsize = N * sizeof(int);
@@ -182,6 +183,7 @@ void cycles(/*@unique<3>*/ int *h_in, /*@unique<5>*/ int *h_out, /*@ device @*/ 
   context h_data_sink != NULL && \pointer_length(h_data_sink) == N && \pointer_block_offset(h_data_sink) == 0;
   context (\forall* int k; 0 <= k && k < N; Perm({:h_data_sink[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 float processWithStreams(/*@unique<3>*/ int *h_in, /*@unique<5>*/ int *h_out, /*@ device @*/ /*@unique<2>*/ int *d_in, /*@ device @*/ /*@unique<1>*/ int *d_out, /*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h_data_sink, int N, int nreps, int inner_reps)
 {
     cudaStream_t stream;

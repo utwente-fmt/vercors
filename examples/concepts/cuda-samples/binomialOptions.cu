@@ -196,6 +196,7 @@ typedef struct
   context (\forall* int k; 0 <= k && k < 1024; Perm({:d_OptionData[k].S:}, write) ** Perm({:d_OptionData[k].X:}, write) ** Perm({:d_OptionData[k].vDt:}, write) ** Perm({:d_OptionData[k].puByDf:}, write) ** Perm({:d_OptionData[k].pdByDf:}, write));
   context (\forall* int k; 0 <= k && k < 1024; Perm({:d_CallValue[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void binomialOptionsGPU(/*@unique<3>*/ real *callValue, TOptionData *optionData, int optN)
 {
     __TOptionData h_OptionData[MAX_OPTIONS];
@@ -253,6 +254,7 @@ void binomialOptionsCPU(/*@unique<3>*/ real &callResult, TOptionData optionData)
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     printf("[%s] - Starting...\n", argv[0]);

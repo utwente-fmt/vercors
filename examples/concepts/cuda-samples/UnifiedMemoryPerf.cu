@@ -124,6 +124,7 @@ void copyMatrix(/*@unique<3>*/ float *dstMatrix, /*@unique<4>*/ float *srcMatrix
   context observedData != NULL && \pointer_length(observedData) == N();
   context (\forall* int k; 0 <= k && k < N(); Perm({:observedData[k]:}, 1\2));
 @*/
+//@ exits \exit_status == 1;
 void verifyMatrixData(/*@unique<6>*/ float *expectedData, /*@unique<5>*/ float *observedData, unsigned int matrixDim)
 {
     unsigned int i, j, numErrors = 0;
@@ -295,6 +296,7 @@ __global__ void matrixMultiplyKernel(/*@unique<1>*/ float *C, /*@unique<2>*/ flo
   context result != NULL && \pointer_length(result) == N();
   context (\forall* int k; 0 <= k && k < N(); Perm({:result[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void computeProduct(unsigned int matrixDim, /*@unique<6>*/ float *result, /*@ device @*/ /*@unique<1>*/ float *C, /*@ device @*/ /*@unique<2>*/ float *A, /*@ device @*/ /*@unique<2>*/ float *B)
 {
     size_t size = matrixDim * matrixDim * sizeof(float);
@@ -326,6 +328,7 @@ void computeProduct(unsigned int matrixDim, /*@unique<6>*/ float *result, /*@ de
   context dptrC != NULL && \pointer_length(dptrC) == N();
   context (\forall* int k; 0 <= k && k < N(); Perm({:dptrC[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void computeExpectedResults(unsigned int matrixDim, /*@unique<4>*/ float *randValuesX, /*@unique<4>*/ float *randValuesY,
                             /*@unique<6>*/ float *randValuesVerifyXmulY, /*@unique<6>*/ float *randValuesVerifyYmulX,
                             /*@ device @*/ /*@unique<2>*/ float *dptrA, /*@ device @*/ /*@unique<2>*/ float *dptrB, /*@ device @*/ /*@unique<1>*/ float *dptrC)
@@ -383,6 +386,7 @@ void computeExpectedResults(unsigned int matrixDim, /*@unique<4>*/ float *randVa
   context overallTimes != NULL && \pointer_length(overallTimes) == numLoops;
   context (\forall* int k; 0 <= k && k < numLoops; Perm({:overallTimes[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void runLoops(unsigned int matrixDim, unsigned int numLoops, bool isAsync, bool copyRequired, cudaStream_t streamToRunOn,
               /*@ device @*/ /*@unique<2>*/ float *dptrA,
               /*@ device @*/ /*@unique<2>*/ float *dptrB,
@@ -553,6 +557,7 @@ void runLoops(unsigned int matrixDim, unsigned int numLoops, bool isAsync, bool 
   context overallTimes != NULL && \pointer_length(overallTimes) == numLoops;
   context (\forall* int k; 0 <= k && k < numLoops; Perm({:overallTimes[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void runMatrixMultiplyKernelPageable(unsigned int matrixDim,
                              int          allocType,
                              unsigned int numLoops,
@@ -694,6 +699,7 @@ void runMatrixMultiplyKernelPageable(unsigned int matrixDim,
   context overallTimes != NULL && \pointer_length(overallTimes) == numLoops;
   context (\forall* int k; 0 <= k && k < numLoops; Perm({:overallTimes[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void runMatrixMultiplyKernelPagelocked(unsigned int matrixDim,
                              int          allocType,
                              unsigned int numLoops,
@@ -810,6 +816,7 @@ void runMatrixMultiplyKernelPagelocked(unsigned int matrixDim,
 //@ requires cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     // set device

@@ -101,6 +101,7 @@ void ConstantInit(/*@unique<4>*/ float *data, int size, float val)
   context (\forall* int k; 0 <= k && k < 1638400; Perm({:d_A[k]:}, 1\2));
   context (\forall* int k; 0 <= k && k < 1638400; Perm({:d_B[k]:}, 1\2));
 @*/
+//@ exits \exit_status == 1;
 void runKernels(/*@ device @*/ /*@unique<1>*/ float *d_C, /*@ device @*/ /*@unique<2>*/ float *d_A, /*@ device @*/ /*@unique<3>*/ float *d_B, cudaStream_t stream, int nIter)
 {
     // Setup execution parameters
@@ -164,6 +165,7 @@ void runKernels(/*@ device @*/ /*@unique<1>*/ float *d_C, /*@ device @*/ /*@uniq
   context (\forall* int k; 0 <= k && k < size; Perm({:h_C[k]:}, write));
   context (\forall* int k; 0 <= k && k < size; Perm({:d_C[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void copyResult(/*@unique<4>*/ float *h_C, /*@ device @*/ /*@unique<1>*/ float *d_C, unsigned int size, cudaStream_t stream)
 {
     checkCudaErrors(cudaMemcpyAsync(h_C, d_C, size * sizeof(float), cudaMemcpyDeviceToHost, stream));
@@ -207,6 +209,7 @@ bool checkResult(/*@unique<4>*/ float *h_C, float valB)
  * Run matrix multiplication using CUDA
  */
 //@ requires cuda_assume_launch_succeeds();
+//@ exits \exit_status == 1;
 int main()
 {
     // Allocate host memory for matrices A and B

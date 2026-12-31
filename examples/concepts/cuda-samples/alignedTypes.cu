@@ -252,6 +252,7 @@ int testCPU(/*@unique<4>*/ TData *h_odata, /*@unique<3>*/ TData *h_idata, int nu
 #define NUM_ITERATIONS 32
 
 template <class TData>
+//@ exits \exit_status == 1;
 //@ requires memory_size >= 256 && memory_size <= 50000000;
 int runTest(int packedElementSize, int memory_size)
 {
@@ -316,6 +317,7 @@ int runTest(int packedElementSize, int memory_size)
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     int nTotalFailures = 0;

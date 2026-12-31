@@ -253,6 +253,7 @@ void computeTransposeGold(/*@unique<3>*/ float *gold, /*@unique<3>*/ float *idat
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     int devID = findCudaDevice(argc, (const char **)argv);

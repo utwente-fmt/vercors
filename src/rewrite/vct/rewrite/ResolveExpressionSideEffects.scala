@@ -502,6 +502,52 @@ case class ResolveExpressionSideEffects[Pre <: Generation]()
     Local[Post](v.ref)(SideEffectOrigin)
   }
 
+  /** Expressions that are already evaluated, in a target that also occurs in
+    * the value
+    */
+  private val evaluated: ScopedStack[(Expr[Pre], Local[Post])] = ScopedStack()
+
+  private def hasEffect(e: Expr[Pre]): Boolean =
+    e.exists {
+      case _: PreAssignExpression[Pre] | _: PostAssignExpression[Pre] |
+          _: With[Pre] | _: Then[Pre] |
+          _: MethodInvocation[Pre] | _: ProcedureInvocation[Pre] |
+          _: ConstructorInvocation[Pre] | _: NewObject[Pre] =>
+        true
+    }
+
+  /** Whether these come from one expression in the program */
+  private def sameOccurrence(left: Expr[Pre], right: Expr[Pre]): Boolean =
+    (left.o eq right.o) && left == right
+
+  /** For `a[i++] += 1` the parsers give `a[i++] = a[i++] + 1`, in which i++ is
+    * one expression of the program, so it is evaluated once.
+    */
+  private def shareEffects[T](target: Expr[Pre], value: Expr[Pre])(
+      f: => T
+  ): T = {
+    val parts =
+      target match {
+        case Deref(obj, _) => Seq(obj)
+        case SilverDeref(obj, _) => Seq(obj)
+        case ArraySubscript(arr, index) => Seq(arr, index)
+        case PointerSubscript(ptr, index) => Seq(ptr, index)
+        case DerefPointer(ptr) => Seq(ptr)
+        case _ => Nil
+      }
+    parts.filter(hasEffect).filter(part =>
+      value.exists { case e: Expr[Pre] if sameOccurrence(e, part) => true }
+    ).foldLeft(() => f) { case (inner, part) =>
+      () => {
+        val v = stored(inlined(part), part.t)
+        flushExtractedExpressions()
+        val flat: Variable[Post] = v.ref.decl
+        variables.succeedOnly(flat.asInstanceOf[Variable[Pre]], flat)
+        evaluated.having((part, v)) { inner() }
+      }
+    }()
+  }
+
   def assignTarget(target: Expr[Pre]): Expr[Post] = {
     val result =
       target match {
@@ -537,6 +583,11 @@ case class ResolveExpressionSideEffects[Pre <: Generation]()
 
   def dispatchImpure(e: Expr[Pre]): Local[Post] =
     e match {
+      case e if evaluated.exists { case (part, _) =>
+            sameOccurrence(e, part)
+          } =>
+        evaluated.find { case (part, _) => sameOccurrence(e, part) }.get._2
+
       case Local(Ref(v)) =>
         // We do not take the successor here: ReInliner will do that.
         val postV = (v: Variable[Pre]).asInstanceOf[Variable[Post]]
@@ -596,15 +647,20 @@ case class ResolveExpressionSideEffects[Pre <: Generation]()
       case ass @ PreAssignExpression(oldTarget, oldValue) =>
         // target and value could be inline, if it were not for the fact that we need value to return it (since value
         // may have a more specific type than the target type)
-        val target = assignTarget(oldTarget)
-        val value = notInlined(oldValue)
-        effect(Assign(target, value)(ass.blame)(e.o))
-        stored(value, oldValue.t)
+        shareEffects(oldTarget, oldValue) {
+          val target = assignTarget(oldTarget)
+          val value = notInlined(oldValue)
+          effect(Assign(target, value)(ass.blame)(e.o))
+          stored(value, oldValue.t)
+        }
       case ass @ PostAssignExpression(oldTarget, value) =>
-        val cachedTarget = stored(inlined(oldTarget), oldTarget.t)
-        val target = assignTarget(oldTarget)
-        effect(Assign(target, inlined(value))(ass.blame)(e.o))
-        stored(cachedTarget, oldTarget.t)
+        // The target is also evaluated for its old value
+        shareEffects(oldTarget, oldTarget) {
+          val cachedTarget = stored(inlined(oldTarget), oldTarget.t)
+          val target = assignTarget(oldTarget)
+          effect(Assign(target, inlined(value))(ass.blame)(e.o))
+          stored(cachedTarget, oldTarget.t)
+        }
       case With(pre, value) =>
         effect(dispatch(pre))
         dispatchImpure(value)

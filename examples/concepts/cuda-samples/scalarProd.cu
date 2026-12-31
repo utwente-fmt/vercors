@@ -232,6 +232,7 @@ void scalarProdCPU(/*@unique<6>*/ float *h_C, /*@unique<4>*/ float *h_A, /*@uniq
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     /*@unique<4>*/ float *h_A;

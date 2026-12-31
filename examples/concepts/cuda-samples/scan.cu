@@ -280,6 +280,7 @@ __global__ void uniformUpdate(/*@unique<2>*/ uint *d_Data, /*@unique<1>*/ uint *
   ensures d_Buf != NULL && \pointer_length(d_Buf) == 65536 && \pointer_block_offset(d_Buf) == 0 && \pointer_block_length(d_Buf) == 65536;
   ensures (\forall* int k; 0 <= k && k < 65536; Perm({:d_Buf[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void initScan(void)
 {
     checkCudaErrors(cudaMalloc((void **)&d_Buf, (MAX_BATCH_ELEMENTS / (4 * THREADBLOCK_SIZE)) * sizeof(uint)));
@@ -290,6 +291,7 @@ void initScan(void)
   requires d_Buf != NULL && \pointer_length(d_Buf) == 65536 && \pointer_block_offset(d_Buf) == 0 && \pointer_block_length(d_Buf) == 65536;
   requires (\forall* int k; 0 <= k && k < 65536; Perm({:d_Buf[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void closeScan(void) 
 {
     /*@ device @*/ /*@unique<1>*/ uint *d_Buffer = d_Buf;
@@ -333,6 +335,7 @@ uint iDivUp(uint dividend, uint divisor)
   context d_Src != NULL && \pointer_length(d_Src) == 6815744;
   context (\forall* int k; 0 <= k && k < 6815744; Perm({:d_Src[k]:}, 1\2));
 @*/
+//@ exits \exit_status == 1;
 size_t scanExclusiveShort(/*@ device @*/ /*@unique<2>*/ uint *d_Dst, /*@ device @*/ /*@unique<3>*/ uint *d_Src, uint batchSize, uint arrayLength)
 {
     // Check power-of-two factorization
@@ -366,6 +369,7 @@ size_t scanExclusiveShort(/*@ device @*/ /*@unique<2>*/ uint *d_Dst, /*@ device 
   context d_Buf != NULL && \pointer_length(d_Buf) == 65536;
   context (\forall* int k; 0 <= k && k < 65536; Perm({:d_Buf[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 size_t scanExclusiveLarge(/*@ device @*/ /*@unique<2>*/ uint *d_Dst, /*@ device @*/ /*@unique<3>*/ uint *d_Src, uint batchSize, uint arrayLength)
 {
     // Check power-of-two factorization
@@ -433,6 +437,7 @@ void scanExclusiveHost(/*@unique<5>*/ uint *dst, /*@unique<4>*/ uint *src, uint 
 //@ context Perm(d_Buf, write);
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     const uint N = 13 * 1048576 / 2;

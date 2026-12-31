@@ -440,6 +440,8 @@ case object LangCPPToCol {
           ).blame(error)
         case SignalsFailed(failure, node) =>
           PanicBlame("Kernel lambdas cannot throw exceptions").blame(error)
+        case ExitsFailed(failure, node, _) =>
+          PanicBlame("Kernel lambdas cannot stop the program").blame(error)
         case ExceptionNotInSignals(node) =>
           PanicBlame("Kernel lambdas cannot throw exceptions").blame(error)
       }
@@ -848,7 +850,8 @@ case object LangCPPToCol {
           PanicBlame(
             "This kernel class constructor should always be able to terminate."
           ).blame(error)
-        case SignalsFailed(_, _) | ExceptionNotInSignals(_) =>
+        case SignalsFailed(_, _) | ExitsFailed(_, _, _) |
+            ExceptionNotInSignals(_) =>
           PanicBlame(
             "This kernel class constructor contains no signals clause."
           ).blame(error)

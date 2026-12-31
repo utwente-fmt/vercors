@@ -56,6 +56,7 @@ object EncodeChoreography extends RewriterBuilder {
       error match {
         case failure: ContractedFailure => blame.blame(failure)
         case SignalsFailed(failure, node) => SignalsAlwaysEmpty.blame(error)
+        case ExitsFailed(failure, node, _) => SignalsAlwaysEmpty.blame(error)
         case ExceptionNotInSignals(node) => SignalsAlwaysEmpty.blame(error)
       }
   }

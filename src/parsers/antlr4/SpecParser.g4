@@ -53,6 +53,7 @@ valContractClause
  | 'lock_invariant' langExpr ';'
  | valDecreases ';'
  | 'kernel_dim' langConstInt ';'
+ | 'exits' langExpr ';'
  ;
 
 valDecreases
@@ -261,6 +262,7 @@ valPrimaryContext
  | '\\current_thread'
  | '\\ltid'
  | '\\gtid'
+ | '\\exit_status'
  ;
 
 valExpr
@@ -343,7 +345,7 @@ valKeywordNonExpr: (
  | VAL_AXIOM | VAL_MODEL | VAL_ADT | VAL_PROVER_TYPE | VAL_PROVER_FUNCTION
  // Contract clause keywords
  | VAL_MODIFIES | VAL_ACCESSIBLE | VAL_REQUIRES | VAL_ENSURES | VAL_CONTEXT_EVERYWHERE | VAL_CONTEXT
- | VAL_LOOP_INVARIANT | VAL_KERNEL_INVARIANT | VAL_KERNEL_DIM | VAL_LOCK_INVARIANT | VAL_SIGNALS | VAL_DECREASES
+ | VAL_LOOP_INVARIANT | VAL_KERNEL_INVARIANT | VAL_KERNEL_DIM | VAL_LOCK_INVARIANT | VAL_SIGNALS | VAL_DECREASES | VAL_EXITS
  // Statement keywords
  | VAL_APPLY | VAL_FOLD | VAL_UNFOLD | VAL_OPEN | VAL_CLOSE | VAL_ASSUME | VAL_INHALE
  | VAL_EXHALE | VAL_LABEL | VAL_REFUTE | VAL_WITNESS | VAL_GHOST | VAL_SEND | VAL_RECV

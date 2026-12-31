@@ -166,6 +166,7 @@ void initInputData(/*@unique<10>*/ float *a, /*@unique<11>*/ float *b, const uns
   ensures (\forall int k; 0 <= k && k < 512; 0 <= {:g_left_count[k]:});
   ensures (\forall int k; 0 <= k && k < 512; {:g_left_count[k]:} < 512);
 @*/
+//@ exits \exit_status == 1;
 void computeEigenvaluesSmallMatrix(/*@ device @*/ /*@unique<1>*/ float *g_a, /*@ device @*/ /*@unique<2>*/ float *g_b, /*@ device @*/ /*@unique<3>*/ float *g_left, /*@ device @*/ /*@unique<4>*/ float *g_right, /*@ device @*/ /*@unique<5>*/ unsigned int *g_left_count, /*@ device @*/ /*@unique<6>*/ unsigned int *g_right_count,
                                    const unsigned int mat_size,
                                    const float        lg,
@@ -217,6 +218,7 @@ void computeEigenvaluesSmallMatrix(/*@ device @*/ /*@unique<1>*/ float *g_a, /*@
   context g_right_count != NULL && \pointer_length(g_right_count) == 512;
   context (\forall* int k; 0 <= k && k < 512; Perm({:g_right_count[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void initResultSmallMatrix(/*@ device @*/ /*@unique<3>*/ float *g_left, /*@ device @*/ /*@unique<4>*/ float *g_right, /*@ device @*/ /*@unique<5>*/ unsigned int *g_left_count, /*@ device @*/ /*@unique<6>*/ unsigned int *g_right_count, const unsigned int mat_size)
 {
     unsigned int mat_size_f  = sizeof(float) * mat_size;
@@ -268,6 +270,7 @@ void initResultSmallMatrix(/*@ device @*/ /*@unique<3>*/ float *g_left, /*@ devi
   requires (\forall int k; 0 <= k && k < 512; 0 <= {:g_left_count[k]:});
   requires (\forall int k; 0 <= k && k < 512; {:g_left_count[k]:} < 512);
 @*/
+//@ exits \exit_status == 1;
 void processResultSmallMatrix(/*@unique<10>*/ float *a, /*@unique<11>*/ float *b, /*@ device @*/ /*@unique<3>*/ float *g_left, /*@ device @*/ /*@unique<5>*/ unsigned int *g_left_count, const unsigned int mat_size)
 {
     const unsigned int mat_size_f  = sizeof(float) * mat_size;
@@ -317,6 +320,7 @@ void processResultSmallMatrix(/*@unique<10>*/ float *a, /*@unique<11>*/ float *b
 }
 
 //@ requires cuda_assume_launch_succeeds();
+//@ exits \exit_status == 1;
 void runTest()
 {
     unsigned int mat_size = 512;

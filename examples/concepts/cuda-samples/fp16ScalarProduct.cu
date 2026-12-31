@@ -103,6 +103,7 @@ void generateInput(/*@unique<4>*/ half2 *a, size_t size)
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 1;
 int main(int argc, char *argv[])
 {
     srand(5347);

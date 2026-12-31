@@ -9,6 +9,7 @@ class BitVectorSpec extends VercorsSpec {
 
   vercors should verify using silicon flag "--target" flag "x86_64-linux-unknown" in "bit operation on an unsigned and a negative number, and exit" c
     """#include <stdlib.h>
+//@ exits \exit_status == 1;
 void f() {
   int *s = (int*) malloc(4 * sizeof(int));
   if (s == NULL) exit(EXIT_FAILURE);
@@ -22,6 +23,7 @@ void f() {
 
   vercors should fail withCode "assertFailed:false" using silicon flag "--target" flag "x86_64-linux-unknown" in "bit operation on an unsigned and a negative number, wrong value" c
     """#include <stdlib.h>
+//@ exits \exit_status == 1;
 void f() {
   int *s = (int*) malloc(4 * sizeof(int));
   if (s == NULL) exit(EXIT_FAILURE);

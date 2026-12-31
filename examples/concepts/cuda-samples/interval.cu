@@ -97,6 +97,7 @@ __global__ void test_interval_newton(/*@unique<1>*/ interval_gpu *buffer, /*@uni
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char *argv[])
 {
     printf("[%s]  starting ...\n\n", sSDKsample);

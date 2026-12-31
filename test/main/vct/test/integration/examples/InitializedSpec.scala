@@ -144,6 +144,7 @@ __global__ void inc(/*@unique<1>*/ int *a, /*@unique<2>*/ int *b, int n) {
 
 // Stops the program when a call failed
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) {
   if (status != cudaSuccess) exit(1);
 }
@@ -151,6 +152,7 @@ void check(cudaError_t status) {
 /*@
   requires blocks > 0 && blocks <= 65535;
 @*/
+//@ exits \exit_status == 1;
 void run(int blocks) {
   int n = 32 * blocks;
   /*@unique<3>*/ int *in;
@@ -179,6 +181,7 @@ void run(int blocks) {
   assert(out[n - 1] == n);
 }
 
+//@ exits \exit_status == 1;
 int main() {
   run(4);
   return 0;
@@ -208,6 +211,7 @@ __global__ void inc(/*@unique<1>*/ int *a, /*@unique<2>*/ int *b, int n) {
 
 // Stops the program when a call failed
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) {
   if (status != cudaSuccess) exit(1);
 }
@@ -215,6 +219,7 @@ void check(cudaError_t status) {
 /*@
   requires blocks > 0 && blocks <= 65535;
 @*/
+//@ exits \exit_status == 1;
 void run(int blocks) {
   int n = 32 * blocks;
   /*@unique<3>*/ int *in;
@@ -242,6 +247,7 @@ void run(int blocks) {
   cudaFreeHost(out);
 }
 
+//@ exits \exit_status == 1;
 int main() {
   run(4);
   return 0;
@@ -415,6 +421,7 @@ __global__ void inc(/*@unique<1>*/ int *a, /*@unique<2>*/ int *b, int n) {
 
 // Stops the program when a call failed
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) {
   if (status != cudaSuccess) exit(1);
 }
@@ -422,6 +429,7 @@ void check(cudaError_t status) {
 /*@
   requires blocks > 0 && blocks <= 65535;
 @*/
+//@ exits \exit_status == 1;
 void run(int blocks) {
   int n = 32 * blocks;
   /*@unique<3>*/ int *in;
@@ -450,6 +458,7 @@ void run(int blocks) {
   assert(out[n - 1] == n);
 }
 
+//@ exits \exit_status == 1;
 int main() {
   run(4);
   return 0;

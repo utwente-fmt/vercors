@@ -418,6 +418,7 @@ int verify(/*@unique<1>*/ int *testData, const int len)
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
 //@ requires cuda_assume_launch_succeeds();
+//@ exits \exit_status == 0 || \exit_status == 1 || \exit_status == 2;
 int main(int argc, char **argv)
 {
     // set device

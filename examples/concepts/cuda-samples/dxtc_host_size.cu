@@ -97,6 +97,7 @@ void computePermutations(/*@unique<4>*/ uint *permutations);
   context (\forall* int k; 0 <= k && k < 16256; Perm({:h_result[k].x:}, write));
   context (\forall* int k; 0 <= k && k < 16256; Perm({:h_result[k].y:}, write));
 @*/
+//@ exits \exit_status == 1;
 void compressImage(/*@unique<5>*/ uint *data, /*@unique<7>*/ uint2 *h_result, uint w, uint h)
 {
     // Allocate input image.

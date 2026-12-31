@@ -238,6 +238,7 @@ void ConstantInit(float *data, int size, float val)
   context (\forall* int i; 0 <= i && i < WB() * WA(); Perm({:d_B[i]:}, write));
   context (\forall* int i; 0 <= i && i < WB() * HA(); Perm({:d_C[i]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void runKernels(/*@ device @*/ /*@unique<1>*/ float *d_C, /*@ device @*/ /*@unique<2>*/ float *d_A, /*@ device @*/ /*@unique<3>*/ float *d_B, cudaStream_t stream, int block_size, const dim3 &dimsA, const dim3 &dimsB)
 {
     // Setup execution parameters
@@ -318,6 +319,8 @@ void runKernels(/*@ device @*/ /*@unique<1>*/ float *d_C, /*@ device @*/ /*@uniq
 //@ context Perm(dimsB.x, 1\2) ** Perm(dimsB.y, 1\2) ** Perm(dimsB.z, 1\2);
 //@ requires cuda_assume_launch_succeeds();
 //@ requires dimsA.x == WA() && dimsA.y == HA() && dimsB.x == WB() && dimsB.y == WA();
+//@ ensures \result == 0 || \result == 1;
+//@ exits \exit_status == 1;
 int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, const dim3 &dimsB)
 {
     // Allocate host memory for matrices A and B
@@ -443,6 +446,7 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
 //@ requires cuda_assume_launch_succeeds();
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char **argv)
 {
     printf("[Matrix Multiply Using CUDA] - Starting...\n");

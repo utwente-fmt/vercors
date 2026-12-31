@@ -287,6 +287,7 @@ int checkResultsVoteAnyKernel3(bool *hinfo, int size)
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
 // main reads the global variable sSDKsample
 //@ requires Perm(sSDKsample, 1\2);
+//@ exits \exit_status == 1;
 int main(int argc, char **argv)
 {
     /*@unique<4>*/ unsigned int *h_input, *h_result;

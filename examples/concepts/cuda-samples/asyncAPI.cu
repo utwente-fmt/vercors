@@ -100,6 +100,7 @@ bool correct_output(/*@unique<2>*/ int *data, const int n, const int x)
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
 // The GPU accepts the copies and the kernel
 //@ requires cuda_assume_copies_succeed() && cuda_assume_launch_succeeds() && cuda_assume_streams_succeed();
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char *argv[])
 {
     int            devID;

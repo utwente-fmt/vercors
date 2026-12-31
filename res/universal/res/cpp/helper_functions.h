@@ -27,7 +27,9 @@ bool getCmdLineArgumentString(const int argc, const char **argv, const char *str
 // Timers (helper_timer.h) measure time, which is not modelled: the timer is
 // an opaque handle and its value is unknown.
 #define StopWatchInterface int
+//@ context timer != NULL ** \pointer_length(timer) >= 1 ** Perm(timer[0], write);
 void sdkCreateTimer(StopWatchInterface **timer);
+//@ context timer != NULL ** \pointer_length(timer) >= 1 ** Perm(timer[0], write);
 void sdkDeleteTimer(StopWatchInterface **timer);
 void sdkResetTimer(StopWatchInterface **timer);
 void sdkStartTimer(StopWatchInterface **timer);

@@ -25,6 +25,7 @@ __global__ void add(/*@unique<1>*/ int *total, /*@unique<2>*/ int *buf, int n) {
 
 // Stops the program when a call failed
 //@ ensures status == 0;
+//@ exits \exit_status == 1;
 void check(cudaError_t status) {
   if (status != cudaSuccess) exit(1);
 }
@@ -44,6 +45,7 @@ void check(cudaError_t status) {
   ensures (\forall int j; 0 <= j && j < n; {:\stream_view(copy, next)[j]:} == 1);
   ensures (\forall int j; first <= j && j < first + n; {:\stream_view(copy, input)[j]:} == 1);
 @*/
+//@ exits \exit_status == 1;
 void start_upload(/*@ device @*/ /*@unique<2>*/ int *next, /*@unique<3>*/ int *input, int first, int n, cudaStream_t copy) {
   check(cudaMemcpyAsync(next, input + first, n * sizeof(int), cudaMemcpyHostToDevice, copy));
   // Element j of the array is element j - first of the chunk
@@ -60,6 +62,7 @@ void start_upload(/*@ device @*/ /*@unique<2>*/ int *next, /*@unique<3>*/ int *i
   context (\forall* int j; 0 <= j && j < 128; Perm({:result[j]:}, write));
   ensures (\forall int j; 0 <= j && j < 128; {:result[j]:} == chunks);
 @*/
+//@ exits \exit_status == 1;
 void sum_chunks(/*@unique<3>*/ int *input, /*@unique<4>*/ int *result, int chunks) {
   /*@unique<1>*/ int *total;
   /*@unique<2>*/ int *current;

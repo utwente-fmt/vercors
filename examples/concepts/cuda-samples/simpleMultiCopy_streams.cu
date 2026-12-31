@@ -139,6 +139,7 @@ void cycle(/*@unique<3>*/ int *h_in_cur, /*@unique<5>*/ int *h_out_cur, /*@ devi
   context (\forall* int k; 0 <= k && k < 4194304; Perm({:h_data_source[k]:}, write));
   context (\forall* int k; 0 <= k && k < 4194304; Perm({:h_data_sink[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 float processWithStreams(/*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h_data_sink, int N, int nreps, int inner_reps)
 {
     /*@unique<3>*/ int *h_in[STREAM_COUNT];

@@ -364,6 +364,7 @@ void reduceInPlace(int size, int threads, int blocks, /*@ device @*/ /*@unique<2
   context (\forall* int k; 0 <= k && k < 1048576; Perm({:d_idata[k]:}, write));
   context (\forall* int k; 0 <= k && k < 64; Perm({:d_odata[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 float benchmarkReduce(int                 n,
                       int                 numThreads,
                       int                 numBlocks,
@@ -453,6 +454,7 @@ float reduceCPU(/*@unique<3>*/ float *data, int size)
 ////////////////////////////////////////////////////////////////////////////////
 // The main function which runs the reduction test.
 ////////////////////////////////////////////////////////////////////////////////
+//@ exits \exit_status == 1;
 bool runTest()
 {
     int  size              = 1 << 20; // number of elements to reduce

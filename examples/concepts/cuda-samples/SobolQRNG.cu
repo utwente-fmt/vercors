@@ -239,6 +239,7 @@ __global__ void sobolGPU_kernel(unsigned n_vectors, unsigned n_dimensions, /*@un
   context (\forall* int k; 0 <= k && k < 10000000; Perm({:d_output[k]:}, write));
   requires (\forall int k; 0 <= k && k < 3200; 0 <= {:d_directions[k]:} && d_directions[k] < 4294967296);
 @*/
+//@ exits \exit_status == 1;
 extern "C" void sobolGPU(int n_vectors, int n_dimensions, /*@ device @*/ /*@unique<1>*/ unsigned int *d_directions, /*@ device @*/ /*@unique<2>*/ float *d_output)
 {
     const int threadsperblock = 64;
@@ -348,6 +349,7 @@ void sobolCPU(int n_vectors, int n_dimensions, /*@unique<3>*/ unsigned int *dire
 
 //@ requires argc >= 1 && argv != NULL && \pointer_length(argv) == argc;
 //@ requires (\forall* int i; 0 <= i && i < argc; Perm(argv[i], 1\2));
+//@ exits \exit_status == 0 || \exit_status == 1;
 int main(int argc, char *argv[])
 {
     // We will generate n_vectors vectors of n_dimensions numbers

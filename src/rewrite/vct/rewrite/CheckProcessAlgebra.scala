@@ -28,7 +28,7 @@ case class CheckProcessAlgebra[Pre <: Generation]()
           PanicBlame(
             "Generated methods for models do not have context_everywhere clauses."
           ).blame(ctx)
-        case _: SignalsFailed | _: ExceptionNotInSignals =>
+        case _: SignalsFailed | _: ExitsFailed | _: ExceptionNotInSignals =>
           PanicBlame("Generated methods for models do not throw exceptions.")
             .blame(error)
         case _: TerminationMeasureFailed =>

@@ -86,6 +86,7 @@ VAL_KERNEL_INVARIANT: 'kernel_invariant';
 VAL_KERNEL_DIM: 'kernel_dim';
 VAL_LOCK_INVARIANT: 'lock_invariant';
 VAL_SIGNALS: 'signals';
+VAL_EXITS: 'exits';
 VAL_DECREASES: 'decreases';
 
 VAL_APPLY: 'apply';
@@ -176,6 +177,7 @@ MCMP: '\\mcmp';
 MREP: '\\mrep';
 RESULT: '\\result';
 LTID: '\\ltid';
+EXIT_STATUS: '\\exit_status';
 GTID: '\\gtid';
 VAL_INDEX: '\\nd_index';
 VAL_LENGTH: '\\nd_length';

@@ -547,6 +547,8 @@ case class SilverTransformation(
         // Resolve side effects including method invocations, for encodetrythrowsignals.
         ResolveExpressionSideChecks,
         ResolveExpressionSideEffects,
+        // A clause for exit is a signals clause for a number
+        EncodeExit,
         EncodeTryThrowSignals,
         MonomorphizeClass,
         // No more classes

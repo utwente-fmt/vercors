@@ -124,6 +124,25 @@ case class FloatToRat[Pre <: Generation]() extends Rewriter[Pre] {
     )
   }
 
+  /** A cast to an integer removes the fraction, so it rounds towards zero.
+    * (to_int of the solver rounds down: -1.5 becomes -2.)
+    */
+  private lazy val truncate: Function[Post] = {
+    implicit val o: Origin = CastFuncOrigin("to_int")
+    val x = new Variable[Post](TRational())(o.where(name = "x"))
+    globalDeclarations.declare(function[Post](
+      blame = AbstractApplicable,
+      contractBlame = TrueSatisfiable,
+      returnType = TInt(),
+      args = Seq(x),
+      body = Some(Select(
+        Local[Post](x.ref) >= z,
+        SmtlibToInt(Local[Post](x.ref)),
+        -SmtlibToInt(-Local[Post](x.ref)),
+      )),
+    ))
+  }
+
   override def dispatch(expr: Expr[Pre]): Expr[Post] =
     expr match {
       case CastFloat(e, t) if e.t == t => dispatch(e)
@@ -134,7 +153,9 @@ case class FloatToRat[Pre <: Generation]() extends Rewriter[Pre] {
         implicit val o: Origin = c.o
         dispatch(e) /:/ const(1)
       case c @ CastFloat(WithExactType(e, _: TFloat[Pre]), t: TInt[Pre]) =>
-        SmtlibToInt[Post](dispatch(e))(CastFuncOrigin("to_int"))
+        FunctionInvocation[Post](truncate.ref, Seq(dispatch(e)), Nil, Nil, Nil)(
+          TrueSatisfiable
+        )(c.o)
       case CastFloat(_, _) => ???
       case f @ FloatValue(num, _) =>
         implicit val o: Origin = f.o

@@ -6,7 +6,9 @@
 #define clock_t long
 
 namespace std {
+  //@ requires arg == NULL;
   time_t time(time_t* arg);
 }
+//@ requires arg == NULL;
 time_t time(time_t* arg);
 #endif

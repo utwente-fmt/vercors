@@ -32,8 +32,12 @@ namespace std {
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
 
-// The program stops, so nothing after a call to exit is executed.
-//@ ensures false;
+// The program stops, so exit does not return. A function that calls exit, or another
+// function that may exit, needs an exits clause: what holds when the program stops.
+/*@
+  ensures false;
+  exits \exit_status == status;
+@*/
 void exit(int status);
 
 #endif

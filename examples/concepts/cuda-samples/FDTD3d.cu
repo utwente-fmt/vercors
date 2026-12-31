@@ -84,6 +84,7 @@ FiniteDifferencesKernel(/*@unique<1>*/ float *output, /*@unique<1>*/ const float
   context (\forall* int k; 0 <= k && k < 5; Perm({:coeff[k]:}, 1\2));
   context (\forall* int k; 0 <= k && k < 5; Perm({:stencil[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 bool fdtdGPU(/*@unique<3>*/ float *output, /*@unique<4>*/ float *input, /*@unique<5>*/ float *coeff, const int dimx, const int dimy, const int dimz, const int radius, const int timesteps, const int argc, const char **argv)
 {
     const int    outerDimx    = dimx + 2 * radius;

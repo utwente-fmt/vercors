@@ -63,6 +63,8 @@ case object EncodeExtract extends RewriterBuilder {
           PanicBlame("Extracted method has no context contract").blame(error)
         case error: SignalsFailed =>
           PanicBlame("Extracted method cannot throw?").blame(error)
+        case error: ExitsFailed =>
+          PanicBlame("Extracted method has no exits clause").blame(error)
         case error: ExceptionNotInSignals =>
           PanicBlame("Extracted method cannot throw?").blame(error)
       }

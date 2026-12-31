@@ -231,6 +231,13 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
             sources,
             inv: ProcedureInvocation[Pre],
           ) =>
+        inv.ref.decl.contract.signals.headOption.foreach { clause =>
+          throw StreamUnsupportedContract(
+            work,
+            clause,
+            "work of a stream cannot stop the program.",
+          )
+        }
         val said = ownership.topOption.map(_.annotations(work))
           .getOrElse(Map.empty)
         val fromHost = ownership.topOption.map(_.givenByHost(work))

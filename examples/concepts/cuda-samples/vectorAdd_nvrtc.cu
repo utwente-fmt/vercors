@@ -108,6 +108,7 @@ void initVectors(/*@unique<4>*/ float *h_A, /*@unique<5>*/ float *h_B, int numEl
   context h_C != NULL && \pointer_length(h_C) == 50000;
   context (\forall* int k; 0 <= k && k < 50000; Perm({:h_C[k]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void checkResult(/*@unique<4>*/ float *h_A, /*@unique<5>*/ float *h_B, /*@unique<6>*/ float *h_C, int numElements)
 {
     // Verify that the result vector is correct
@@ -128,6 +129,7 @@ void checkResult(/*@unique<4>*/ float *h_A, /*@unique<5>*/ float *h_B, /*@unique
 /**
  * Host main routine
  */
+//@ exits \exit_status == 1;
 int main(int argc, char **argv)
 {
     // Print the vector length to be used, and compute its size

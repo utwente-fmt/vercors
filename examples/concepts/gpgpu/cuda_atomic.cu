@@ -133,7 +133,8 @@ __global__ void sum_kernel(int* in, int len, /*@unique<1>*/ int* out) {
     }
 }
 
-/*@ ensures \pointer(\result, N, write);
+/*@ requires N >= 0;
+    ensures \pointer(\result, N, write);
     ensures \pointer_block_offset(\result) == 0;
     ensures \pointer_length(\result) == N; @*/
 int *vercorsCudaMallocInt(int N);

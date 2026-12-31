@@ -1172,6 +1172,7 @@ __global__ void k(int* count) {
 __global__ void k(int* a) { a[threadIdx.x] = 1; }
 
 //@ requires cuda_assume_launch_succeeds();
+//@ exits \exit_status == 1;
 int main() {
   int h[32];
   int* d;
@@ -1200,6 +1201,7 @@ int main() {
 @*/
 __global__ void k(int* a) { a[threadIdx.x] = 1; }
 
+//@ exits \exit_status == 1;
 int main() {
   int h[32];
   int* d;
@@ -1226,6 +1228,7 @@ int main() {
 @*/
 __global__ void k(int* a) { a[threadIdx.x] = 1; }
 
+//@ exits \exit_status == 1;
 int main() {
   int h[32];
   int* d;
@@ -1254,6 +1257,7 @@ int main() {
 __global__ void k(int* a) { a[threadIdx.x] = 1; }
 
 //@ requires cuda_assume_alloc_succeeds();
+//@ exits \exit_status == 1;
 int main() {
   int h[32];
   int* d;
@@ -1281,6 +1285,7 @@ int main() {
 @*/
 __global__ void k(int* a) { a[threadIdx.x] = 1; }
 
+//@ exits \exit_status == 1;
 int main() {
   int h[32];
   int* d;
@@ -1307,6 +1312,7 @@ int main() {
 @*/
 __global__ void k(int* a) { a[threadIdx.x] = 1; }
 
+//@ exits \exit_status == 1;
 int main() {
   int h[32];
   int* d;
@@ -1335,6 +1341,7 @@ int main() {
 __global__ void k(int* a) { a[threadIdx.x] = 1; }
 
 //@ requires cuda_assume_launch_succeeds() && cuda_assume_copies_succeed();
+//@ exits \exit_status == 1;
 int main() {
   int h[32];
   int* d;
@@ -1565,6 +1572,7 @@ __global__ void k(int* a) {
   a[blockIdx.x * blockDim.x + threadIdx.x] = 1;
 }
 //@ requires cuda_assume_launch_succeeds();
+//@ exits \exit_status == 1;
 int main() {
   int* d;
   checkCudaErrors(cudaMalloc(&d, 4096 * sizeof(int)));
@@ -4344,6 +4352,7 @@ __global__ void k(int* a) {
 #include <stdlib.h>
 struct S { int x; int y; };
 
+//@ exits \exit_status == 1;
 void f() {
   S *s = (S*) malloc(4 * sizeof(S));
   int *q = (int*) malloc(4 * sizeof(int));
@@ -4362,6 +4371,7 @@ void f() {
 #include <stdlib.h>
 struct S { int x; int y; };
 
+//@ exits \exit_status == 1;
 void f() {
   S *s = (S*) malloc(1 * sizeof(S));
   if (s == NULL) exit(1);
@@ -4377,6 +4387,7 @@ void f() {
 #include <stdlib.h>
 struct S { int x; int y; };
 
+//@ exits \exit_status == 1;
 void f() {
   int *q = (int*) (S*) malloc(1 * sizeof(S));
   if (q == NULL) exit(1);
@@ -4789,6 +4800,7 @@ int main() {
 struct Work { int id; int a[8]; };
 //@ context w != NULL ** Perm(w->id, write);
 void fill(Work *w) { w->id = 1; }
+//@ exits \exit_status == 1;
 int main() {
   /*@unique<1>*/ int *d;
   if (cudaMalloc((void **)&d, 8 * sizeof(int)) != cudaSuccess) return 1;
@@ -4884,6 +4896,7 @@ void start(/*@ device @*/ /*@unique<1>*/ int *d, cudaStream_t stream, bool c) {
   requires stream > 0;
   requires (\forall* int i; 0 <= i && i < 8; Perm({:d[i]:}, write));
 @*/
+//@ exits \exit_status == 1;
 void start(/*@ device @*/ /*@unique<1>*/ int *d, cudaStream_t stream, bool c) {
   /*@
     loop_invariant i == 0;
@@ -4896,6 +4909,50 @@ void start(/*@ device @*/ /*@unique<1>*/ int *d, cudaStream_t stream, bool c) {
     if (cudaStreamSynchronize(stream) != cudaSuccess) exit(1);
     break;
   }
+}
+"""
+
+  vercors should error withCode "unsupportedExit" in "A kernel cannot have an exits clause" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+/*@ kernel_dim 1; requires Perm(p[\gtid], write); exits true; @*/
+__global__ void k(int *p) { exit(1); }
+"""
+
+  vercors should verify using silicon in "A CUDA call that fails stops the program with status 1" cuda
+"""
+#include <cuda_runtime.h>
+#include <helper_cuda.h>
+#include <stdlib.h>
+//@ ensures \result == 0;
+//@ exits \exit_status == 1;
+int main() {
+  int *h = (int*) malloc(100 * sizeof(int));
+  if (h == NULL) exit(EXIT_FAILURE);
+  int *d;
+  checkCudaErrors(cudaMalloc(&d, 100 * sizeof(int)));
+  checkCudaErrors(cudaMemset(d, 0, 100 * sizeof(int)));
+  checkCudaErrors(cudaMemcpy(h, d, 100 * sizeof(int), cudaMemcpyDeviceToHost));
+  return 0;
+}
+"""
+
+  vercors should fail withCode "exitsFailed:false" using silicon in "A CUDA call that fails does not stop the program with status 0" cuda
+"""
+#include <cuda_runtime.h>
+#include <helper_cuda.h>
+#include <stdlib.h>
+//@ ensures \result == 0;
+//@ exits \exit_status == 0;
+int main() {
+  int *h = (int*) malloc(100 * sizeof(int));
+  if (h == NULL) exit(EXIT_FAILURE);
+  int *d;
+  checkCudaErrors(cudaMalloc(&d, 100 * sizeof(int)));
+  checkCudaErrors(cudaMemset(d, 0, 100 * sizeof(int)));
+  checkCudaErrors(cudaMemcpy(h, d, 100 * sizeof(int), cudaMemcpyDeviceToHost));
+  return 0;
 }
 """
 }
