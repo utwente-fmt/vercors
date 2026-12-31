@@ -9,7 +9,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | In scope, not verified yet | 4 |
 | Out of scope | 122 |
 
-"Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. To verify one of them, run for example `examples/concepts/cuda-samples/verify.sh vectorAdd`, which uses the right flags. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
+"Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. To verify one of them, run for example `examples/concepts/cuda-samples/verify.sh vectorAdd`, which uses the right flags. To compare one with the original of NVIDIA in a diff tool, run `examples/concepts/cuda-samples/compare.py vectorAdd`, or with `--code` to leave out the annotations. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
 ## Verified (42)
 

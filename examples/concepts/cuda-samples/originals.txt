@@ -1,0 +1,90 @@
+# Which files of NVIDIA/cuda-samples belong to our files, for compare.py.
+# our file: directory in cuda-samples: original files, in the order of our file
+BlackScholes.cu: cpp/5_Domain_Specific/BlackScholes: BlackScholes_kernel.cuh BlackScholes_gold.cpp BlackScholes.cu
+BlackScholes_kernel.cu: cpp/5_Domain_Specific/BlackScholes: BlackScholes_kernel.cuh
+FDTD3d.cu: cpp/5_Domain_Specific/FDTD3d: inc/FDTD3dGPU.h src/FDTD3dGPU.cu
+FDTD3d_kernel.cu: cpp/5_Domain_Specific/FDTD3d: inc/FDTD3dGPU.h inc/FDTD3dGPUKernel.cuh
+LargeKernelParameter.cu: cpp/6_Performance/LargeKernelParameter: LargeKernelParameter.cu
+SobolQRNG.cu: cpp/5_Domain_Specific/SobolQRNG: sobol.h sobol_gpu.cu sobol_gold.cpp sobol.cpp
+SobolQRNG_directions.cu: cpp/5_Domain_Specific/SobolQRNG: sobol.h sobol_primitives.h sobol_gold.cpp
+SobolQRNG_kernel.cu: cpp/5_Domain_Specific/SobolQRNG: sobol.h sobol_gpu.cu
+StreamPriorities.cu: cpp/3_CUDA_Features/StreamPriorities: StreamPriorities.cu
+StreamPriorities_race.cu: cpp/3_CUDA_Features/StreamPriorities: StreamPriorities.cu
+UnifiedMemoryPerf.cu: cpp/6_Performance/UnifiedMemoryPerf: commonKernels.cu matrixMultiplyPerf.cu
+alignedTypes.cu: cpp/6_Performance/alignedTypes: alignedTypes.cu
+alignedTypes_kernel.cu: cpp/6_Performance/alignedTypes: alignedTypes.cu
+asyncAPI.cu: cpp/0_Introduction/asyncAPI: asyncAPI.cu
+binomialOptions.cu: cpp/5_Domain_Specific/binomialOptions: realtype.h binomialOptions_common.h binomialOptions_kernel.cu binomialOptions.cpp binomialOptions_gold.cpp
+clock.cu: cpp/0_Introduction/clock: clock.cu
+convolutionSeparable.cu: cpp/2_Concepts_and_Techniques/convolutionSeparable: convolutionSeparable_common.h convolutionSeparable.cu convolutionSeparable_gold.cpp main.cpp
+cudaCompressibleMemory.cu: cpp/3_CUDA_Features/cudaCompressibleMemory: saxpy.cu
+dwtHaar1D.cu: cpp/5_Domain_Specific/dwtHaar1D: dwtHaar1D_kernel.cuh dwtHaar1D.cu
+dwtHaar1D_kernels.cu: cpp/5_Domain_Specific/dwtHaar1D: dwtHaar1D_kernel.cuh
+dxtc_colorSums.cu: cpp/5_Domain_Specific/dxtc: CudaMath.h
+dxtc_colorSums_race.cu: cpp/5_Domain_Specific/dxtc: CudaMath.h
+dxtc_errors.cu: cpp/5_Domain_Specific/dxtc: dxtc.cu
+dxtc_host.cu: cpp/5_Domain_Specific/dxtc: dxtc.cu
+dxtc_host_size.cu: cpp/5_Domain_Specific/dxtc: dxtc.cu
+dxtc_load.cu: cpp/5_Domain_Specific/dxtc: CudaMath.h dxtc.cu
+eigenvalues_host.cu: cpp/2_Concepts_and_Techniques/eigenvalues: structs.h bisect_large.cu bisect_small.cu main.cu
+fastWalshTransform.cu: cpp/5_Domain_Specific/fastWalshTransform: fastWalshTransform_kernel.cuh fastWalshTransform_gold.cpp fastWalshTransform.cu
+fastWalshTransform_global.cu: cpp/5_Domain_Specific/fastWalshTransform: fastWalshTransform_kernel.cuh
+fastWalshTransform_shared.cu: cpp/5_Domain_Specific/fastWalshTransform: fastWalshTransform_kernel.cuh
+fp16ScalarProduct.cu: cpp/0_Introduction/fp16ScalarProduct: fp16ScalarProduct.cu
+fp16ScalarProduct_intrinsics.cu: cpp/0_Introduction/fp16ScalarProduct: fp16ScalarProduct.cu
+fp16ScalarProduct_native.cu: cpp/0_Introduction/fp16ScalarProduct: fp16ScalarProduct.cu
+globalToShmemAsyncCopy.cu: cpp/3_CUDA_Features/globalToShmemAsyncCopy: globalToShmemAsyncCopy.cu
+globalToShmem_fixed.cu: cpp/3_CUDA_Features/globalToShmemAsyncCopy: globalToShmemAsyncCopy.cu
+globalToShmem_index.cu: cpp/3_CUDA_Features/globalToShmemAsyncCopy: globalToShmemAsyncCopy.cu
+globalToShmem_pipeline.cu: cpp/3_CUDA_Features/globalToShmemAsyncCopy: globalToShmemAsyncCopy.cu
+globalToShmem_pipeline_four.cu: cpp/3_CUDA_Features/globalToShmemAsyncCopy: globalToShmemAsyncCopy.cu
+globalToShmem_pipeline_original.cu: cpp/3_CUDA_Features/globalToShmemAsyncCopy: globalToShmemAsyncCopy.cu
+histogram.cu: cpp/2_Concepts_and_Techniques/histogram: histogram_common.h histogram64.cu histogram256.cu histogram_gold.cpp main.cpp
+inlinePTX.cu: cpp/2_Concepts_and_Techniques/inlinePTX: inlinePTX.cu
+interval.cu: cpp/2_Concepts_and_Techniques/interval: interval.h interval.cu
+interval_kernel.cu: cpp/2_Concepts_and_Techniques/interval: interval.h cuda_interval.h
+matrixMul.cu: cpp/0_Introduction/matrixMul: matrixMul.cu
+mergeHistogram_kernels.cu: cpp/2_Concepts_and_Techniques/histogram: histogram_common.h histogram64.cu histogram256.cu
+quasirandomGenerator.cu: cpp/5_Domain_Specific/quasirandomGenerator: quasirandomGenerator_common.h quasirandomGenerator_kernel.cu quasirandomGenerator.cpp quasirandomGenerator_gold.cpp
+saxpy_kernels.cu: cpp/3_CUDA_Features/cudaCompressibleMemory: saxpy.cu
+scalarProd.cu: cpp/2_Concepts_and_Techniques/scalarProd: scalarProd_kernel.cuh scalarProd_cpu.cpp scalarProd.cu
+scan.cu: cpp/2_Concepts_and_Techniques/scan: scan_common.h scan.cu scan_gold.cpp main.cpp
+scan_kernels.cu: cpp/2_Concepts_and_Techniques/scan: scan_common.h scan.cu
+sharedCtx.cu: cpp/10_Safety/sharedCtx: sharedCtx.cu
+simpleAssert.cu: cpp/0_Introduction/simpleAssert: simpleAssert.cu
+simpleAtomicIntrinsics.cu: cpp/0_Introduction/simpleAtomicIntrinsics: simpleAtomicIntrinsics.cu
+simpleAttributes.cu: cpp/0_Introduction/simpleAttributes: simpleAttributes.cu
+simpleAttributes_race.cu: cpp/0_Introduction/simpleAttributes: simpleAttributes.cu
+simpleCallback.cu: cpp/0_Introduction/simpleCallback: simpleCallback.cu
+simpleDrvRuntime.cu: cpp/0_Introduction/simpleDrvRuntime: vectorAdd_kernel.cu simpleDrvRuntime.cpp
+simpleMPI.cu: cpp/0_Introduction/simpleMPI: simpleMPI.h simpleMPI.cu
+simpleMultiCopy.cu: cpp/0_Introduction/simpleMultiCopy: simpleMultiCopy.cu
+simpleMultiCopy_cycle.cu: cpp/0_Introduction/simpleMultiCopy: simpleMultiCopy.cu
+simpleMultiCopy_cycle_race.cu: cpp/0_Introduction/simpleMultiCopy: simpleMultiCopy.cu
+simpleMultiCopy_race.cu: cpp/0_Introduction/simpleMultiCopy: simpleMultiCopy.cu
+simpleMultiCopy_streams.cu: cpp/0_Introduction/simpleMultiCopy: simpleMultiCopy.cu
+simplePrintf.cu: cpp/0_Introduction/simplePrintf: simplePrintf.cu
+simpleStreams.cu: cpp/0_Introduction/simpleStreams: simpleStreams.cu
+simpleStreams_multi.cu: cpp/0_Introduction/simpleStreams: simpleStreams.cu
+simpleVoteIntrinsics.cu: cpp/0_Introduction/simpleVoteIntrinsics: simpleVoteIntrinsics.cu
+simpleVote_kernel.cuh: cpp/0_Introduction/simpleVoteIntrinsics: simpleVote_kernel.cuh
+simpleZeroCopy.cu: cpp/0_Introduction/simpleZeroCopy: simpleZeroCopy.cu
+sortingNetworks.cu: cpp/2_Concepts_and_Techniques/sortingNetworks: sortingNetworks_common.h bitonicSort.cu main.cpp sortingNetworks_validate.cpp
+sortingNetworks_bitonicMergeGlobal.cu: cpp/2_Concepts_and_Techniques/sortingNetworks: sortingNetworks_common.h sortingNetworks_common.cuh bitonicSort.cu
+sortingNetworks_bitonicMergeShared.cu: cpp/2_Concepts_and_Techniques/sortingNetworks: sortingNetworks_common.h sortingNetworks_common.cuh bitonicSort.cu
+sortingNetworks_bitonicSortShared.cu: cpp/2_Concepts_and_Techniques/sortingNetworks: sortingNetworks_common.h sortingNetworks_common.cuh bitonicSort.cu
+sortingNetworks_bitonicSortShared1.cu: cpp/2_Concepts_and_Techniques/sortingNetworks: sortingNetworks_common.h sortingNetworks_common.cuh bitonicSort.cu
+sortingNetworks_oddEvenMergeGlobal.cu: cpp/2_Concepts_and_Techniques/sortingNetworks: sortingNetworks_common.h sortingNetworks_common.cuh oddEvenMergeSort.cu
+sortingNetworks_oddEvenMergeSortShared.cu: cpp/2_Concepts_and_Techniques/sortingNetworks: sortingNetworks_common.h sortingNetworks_common.cuh oddEvenMergeSort.cu
+streamOrderedAllocation.cu: cpp/2_Concepts_and_Techniques/streamOrderedAllocation: streamOrderedAllocation.cu
+systemWideAtomics.cu: cpp/0_Introduction/systemWideAtomics: systemWideAtomics.cu
+threadFenceReduction_inplace.cu: cpp/2_Concepts_and_Techniques/threadFenceReduction: threadFenceReduction_kernel.cuh
+threadFenceReduction_multipass.cu: cpp/2_Concepts_and_Techniques/threadFenceReduction: threadFenceReduction_kernel.cuh threadFenceReduction.cu
+threadFenceReduction_shared.cu: cpp/2_Concepts_and_Techniques/threadFenceReduction: threadFenceReduction_kernel.cuh
+transpose.cu: cpp/6_Performance/transpose: transpose.cu
+transpose_diagonal.cu: cpp/6_Performance/transpose: transpose.cu
+transpose_kernels.cu: cpp/6_Performance/transpose: transpose.cu
+vectorAdd.cu: cpp/0_Introduction/vectorAdd: vectorAdd.cu
+vectorAddDrv.cu: cpp/0_Introduction/vectorAddDrv: vectorAdd_kernel.cu vectorAddDrv.cpp
+vectorAdd_kernel.cu: cpp/0_Introduction/vectorAddDrv: vectorAdd_kernel.cu
+vectorAdd_nvrtc.cu: cpp/0_Introduction/vectorAdd_nvrtc: vectorAdd_kernel.cu vectorAdd.cpp
