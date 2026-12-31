@@ -1074,7 +1074,7 @@ int main() { int x = 5; int r = twice(&x, 4); return r - 10; }
 /*@
   requires p != NULL ** Perm(*p, write);
   ensures Perm(*p, write) ** *p == \old(*p) + 1;
-  exits Perm(*p, write) ** *p == \old(*p) + 1 && \exit_status == n;
+  exits Perm(*p, write) ** *p == \old(*p) + 1 ** \exit_status == n;
 @*/
 int next(int *p, int n) {
   *p = *p + 1;
@@ -1084,7 +1084,7 @@ int next(int *p, int n) {
 /*@
   requires p != NULL ** Perm(*p, write);
   ensures Perm(*p, write) ** \result == 2 * \old(*p) + 3;
-  exits Perm(*p, write) ** \exit_status == 3 && *p == \old(*p) + 2;
+  exits Perm(*p, write) ** \exit_status == 3 ** *p == \old(*p) + 2;
 @*/
 int twice(int *p) { return next(p, 0) + next(p, 3); }
 """
@@ -1095,7 +1095,7 @@ int twice(int *p) { return next(p, 0) + next(p, 3); }
 /*@
   requires p != NULL ** Perm(*p, write);
   ensures Perm(*p, write) ** *p == \old(*p) + 1;
-  exits Perm(*p, write) ** *p == \old(*p) && \exit_status == n;
+  exits Perm(*p, write) ** *p == \old(*p) ** \exit_status == n;
 @*/
 int next(int *p, int n) {
   *p = *p + 1;
@@ -1105,7 +1105,7 @@ int next(int *p, int n) {
 /*@
   requires p != NULL ** Perm(*p, write);
   ensures Perm(*p, write) ** \result == 2 * \old(*p) + 3;
-  exits Perm(*p, write) ** \exit_status == 3 && *p == \old(*p) + 2;
+  exits Perm(*p, write) ** \exit_status == 3 ** *p == \old(*p) + 2;
 @*/
 int twice(int *p) { return next(p, 0) + next(p, 3); }
 """
@@ -1204,5 +1204,68 @@ void f() {
   a[i++] += 1;
   //@ assert i == 2;
 }
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "malloc of zero elements does not imply false" c
+"""
+#include <stdlib.h>
+void f() { int *p = (int*) malloc(0 * sizeof(int)); if (p != NULL) { /*@ assert false; @*/ } }
+"""
+
+  vercors should verify using silicon in "malloc of possibly zero elements" c
+"""
+#include <stdlib.h>
+//@ requires n >= 0;
+void f(int n) {
+  int *p = (int*) malloc(n * sizeof(int));
+  if (p != NULL) {
+    //@ assert \pointer_length(p) == n;
+    if (n > 3) p[3] = 1;
+    free(p);
+  }
+}
+"""
+
+  vercors should fail withCode "ptrBlock" using silicon in "malloc with the size of a smaller integer type" c
+"""
+#include <stdlib.h>
+void f() { long long *p = (long long*) malloc(16 * sizeof(int)); if (p != NULL) { p[10] = 1; } }
+"""
+
+  vercors should error withCode "unsupportedCast" in "Cast of a pointer to int to a pointer to long long" c
+"""
+#include <stdlib.h>
+void f() { int *q = (int*) malloc(16 * sizeof(int)); if (q != NULL) { long long *p = (long long*) q; p[10] = 1; } }
+"""
+
+  vercors should error withCode "unsupportedCast" in "Cast of a pointer to float to a pointer to double" c
+"""
+#include <stdlib.h>
+void f() { float *q = (float*) malloc(16 * sizeof(float)); if (q != NULL) { double *p = (double*) q; p[10] = 1; } }
+"""
+
+  vercors should fail withCode "ptrBlock" using silicon in "Cast of a pointer to int to a pointer to long long by way of void" c
+"""
+#include <stdlib.h>
+void f() { int *q = (int*) malloc(16 * sizeof(int)); if (q != NULL) { void *v = (void*) q; long long *p = (long long*) v; p[10] = 1; } }
+"""
+
+  vercors should verify using silicon in "Cast of a pointer to void and back" c
+"""
+#include <stdlib.h>
+void f() {
+  int *q = (int*) malloc(16 * sizeof(int));
+  if (q != NULL) {
+    void *v = (void*) q;
+    int *p = (int*) v;
+    p[10] = 1;
+    //@ assert q[10] == 1;
+  }
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "int and long long may have different sizes" c
+"""
+void f() { /*@ assert sizeof(int) == sizeof(long long); @*/ }
 """
 }

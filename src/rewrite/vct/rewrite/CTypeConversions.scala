@@ -138,6 +138,85 @@ case class CTypeConversions[Pre <: Generation](
       case other => other
     }
 
+  /** Whether this is unsigned in CUDA because threadIdx.x or the like is in it.
+    * Those have a signed type here: they always fit in an int, and kernels
+    * store them in one, which would otherwise be a conversion that is not
+    * allowed.
+    */
+  private def isCudaIndex(e: Expr[Pre]): Boolean =
+    e match {
+      case _: GpuThreadIdx[Pre] | _: GpuBlockIdx[Pre] | _: GpuBlockDim[Pre] |
+          _: GpuGridDim[Pre] =>
+        true
+      case AmbiguousPlus(l, r) => isCudaIndex(l) || isCudaIndex(r)
+      case AmbiguousMinus(l, r) => isCudaIndex(l) || isCudaIndex(r)
+      case AmbiguousMult(l, r) => isCudaIndex(l) || isCudaIndex(r)
+      case AmbiguousDiv(l, r) => isCudaIndex(l) || isCudaIndex(r)
+      case AmbiguousMod(l, r) => isCudaIndex(l) || isCudaIndex(r)
+      case AmbiguousTruncDiv(l, r) => isCudaIndex(l) || isCudaIndex(r)
+      case AmbiguousTruncMod(l, r) => isCudaIndex(l) || isCudaIndex(r)
+      case UMinus(arg) => isCudaIndex(arg)
+      case Select(_, l, r) => isCudaIndex(l) || isCudaIndex(r)
+      case _ => false
+    }
+
+  /** Whether this is an index or size of CUDA, or made of those and constants
+    * such that it cannot be negative.
+    */
+  private def isNonNegative(e: Expr[Pre]): Boolean =
+    e match {
+      case _: GpuThreadIdx[Pre] | _: GpuBlockIdx[Pre] | _: GpuBlockDim[Pre] |
+          _: GpuGridDim[Pre] =>
+        true
+      case AmbiguousPlus(l, r) => isNonNegative(l) && isNonNegative(r)
+      case AmbiguousMult(l, r) => isNonNegative(l) && isNonNegative(r)
+      case AmbiguousDiv(l, r) => isNonNegative(l) && isNonNegative(r)
+      case AmbiguousMod(l, r) => isNonNegative(l) && isNonNegative(r)
+      case AmbiguousTruncDiv(l, r) => isNonNegative(l) && isNonNegative(r)
+      case AmbiguousTruncMod(l, r) => isNonNegative(l) && isNonNegative(r)
+      case _ => getConstant(e).exists(_ >= 0)
+    }
+
+  /** The conversions for operators whose result depends on whether the operands
+    * are signed: comparisons, division and remainder. A negative int that is
+    * compared with threadIdx.x becomes a large number.
+    */
+  private def applySignedPromotions[T](
+      l: Expr[Pre],
+      r: Expr[Pre],
+      cons: (Expr[Pre], Expr[Pre]) => T,
+  ): T = {
+    def isInt(e: Expr[Pre]): Boolean =
+      stripQualifiers(e.t) match {
+        case t: TCInt[Pre] => t.signed && t.storedBits == TypeSize.Exact(32)
+        case _ => false
+      }
+    def unsigned(e: Expr[Pre]): Expr[Pre] = {
+      val t = TCInt[Pre]()(e.o)
+      t.storedBits = TypeSize.Exact(32)
+      t.signed = false
+      Cast(e, TypeValue(t)(e.o))(e.o)
+    }
+    if (
+      inPure.isEmpty && !unsetTarget && isInt(l) && isInt(r) &&
+      (isCudaIndex(l) || isCudaIndex(r)) &&
+      !(isNonNegative(l) && isNonNegative(r))
+    ) {
+      // What cannot be negative keeps its value
+      cons(
+        if (isNonNegative(l))
+          l
+        else
+          unsigned(l),
+        if (isNonNegative(r))
+          r
+        else
+          unsigned(r),
+      )
+    } else
+      applyTwoWayPromotions(l, r, cons)
+  }
+
   private def applyTwoWayPromotions[T](
       l: Expr[Pre],
       r: Expr[Pre],
@@ -316,19 +395,25 @@ case class CTypeConversions[Pre <: Generation](
           AmbiguousMult(_, _)(op.o),
         )
       case op @ AmbiguousDiv(l, r) if op.isCIntOp =>
-        applyTwoWayPromotions(
+        applySignedPromotions(
           preCoerce(l),
           preCoerce(r),
           AmbiguousDiv(_, _)(op.blame)(op.o),
         )
       case op @ AmbiguousMod(l, r) if op.isCIntOp =>
-        applyTwoWayPromotions(
+        applySignedPromotions(
           preCoerce(l),
           preCoerce(r),
           AmbiguousMod(_, _)(op.blame)(op.o),
         )
+      case op @ AmbiguousTruncDiv(l, r) if op.isCIntOp =>
+        applySignedPromotions(
+          preCoerce(l),
+          preCoerce(r),
+          AmbiguousTruncDiv(_, _)(op.blame)(op.o),
+        )
       case op @ AmbiguousTruncMod(l, r) if op.isCIntOp =>
-        applyTwoWayPromotions(
+        applySignedPromotions(
           preCoerce(l),
           preCoerce(r),
           AmbiguousTruncMod(_, _)(op.blame)(op.o),
@@ -346,37 +431,37 @@ case class CTypeConversions[Pre <: Generation](
           AmbiguousMinus(_, _)(op.blame)(op.o),
         ))
       case op @ AmbiguousLess(l, r, size) if op.isCIntOp =>
-        applyTwoWayPromotions(
+        applySignedPromotions(
           preCoerce(l),
           preCoerce(r),
           AmbiguousLess(_, _, size)(op.o),
         )
       case op @ AmbiguousGreater(l, r, size) if op.isCIntOp =>
-        applyTwoWayPromotions(
+        applySignedPromotions(
           preCoerce(l),
           preCoerce(r),
           AmbiguousGreater(_, _, size)(op.o),
         )
       case op @ AmbiguousLessEq(l, r, size) if op.isCIntOp =>
-        applyTwoWayPromotions(
+        applySignedPromotions(
           preCoerce(l),
           preCoerce(r),
           AmbiguousLessEq(_, _, size)(op.o),
         )
       case op @ AmbiguousGreaterEq(l, r, size) if op.isCIntOp =>
-        applyTwoWayPromotions(
+        applySignedPromotions(
           preCoerce(l),
           preCoerce(r),
           AmbiguousGreaterEq(_, _, size)(op.o),
         )
       case op @ AmbiguousEq(l, r, vt, size) if op.isCIntOp =>
-        applyTwoWayPromotions(
+        applySignedPromotions(
           preCoerce(l),
           preCoerce(r),
           AmbiguousEq(_, _, vt, size)(op.o),
         )
       case op @ AmbiguousNeq(l, r, vt, size) if op.isCIntOp =>
-        applyTwoWayPromotions(
+        applySignedPromotions(
           preCoerce(l),
           preCoerce(r),
           AmbiguousNeq(_, _, vt, size)(op.o),

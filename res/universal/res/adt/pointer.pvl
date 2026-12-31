@@ -25,10 +25,11 @@ adt `pointer` {
   pure int ptr_address(`pointer` p, int stride);
   pure `pointer` full_inv(int a, `block` b);
 
-  // the block offset is valid wrt the length of the block
+  // the block offset is valid wrt the length of the block. A pointer may be at the
+  // end of its block: malloc(0) may give a pointer to a block of length 0.
   axiom (∀ `pointer` p;
     {:pointer_offset(p):} >= 0 &&
-      {:pointer_offset(p):} < `block`.block_length(pointer_block(p)));
+      {:pointer_offset(p):} <= `block`.block_length(pointer_block(p)));
 
   axiom (∀ ref r; ptr_deref({:pointer_inv(r):}) == r);
 
@@ -53,7 +54,8 @@ pure ref ptr_deref(`pointer` p) =
 
 decreases;
 requires 0 <= `pointer`.pointer_offset(p) + offset;
-requires `pointer`.pointer_offset(p) + offset < `block`.block_length(`pointer`.pointer_block(p));
+// Adding 0 is always possible, also at the end of a block
+requires offset == 0 || `pointer`.pointer_offset(p) + offset < `block`.block_length(`pointer`.pointer_block(p));
 // Assumed here for performance reasons
 ensures offset == 0 ==> \result == p;
 ensures `pointer`.pointer_offset(\result) == `pointer`.pointer_offset(p) + offset;

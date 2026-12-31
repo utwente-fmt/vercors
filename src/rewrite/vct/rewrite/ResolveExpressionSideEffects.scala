@@ -499,7 +499,8 @@ case class ResolveExpressionSideEffects[Pre <: Generation]()
   def stored(e: Expr[Post], t: Type[Pre]): Local[Post] = {
     val v = new Variable[Post](dispatch(t))(SideEffectOrigin)
     currentlyExtracted(v) = (currentConditions.toSeq, e)
-    Local[Post](v.ref)(SideEffectOrigin)
+    // Errors about this value are shown at the expression
+    Local[Post](v.ref)(e.o)
   }
 
   /** Expressions that are already evaluated, in a target that also occurs in

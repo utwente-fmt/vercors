@@ -284,6 +284,14 @@ case object LangCPPToCol {
       )
   }
 
+  case class PointerElementSizes(c: Expr[_]) extends UserError {
+    override def code: String = "unsupportedCast"
+    override def text: String =
+      c.o.messageInContext(
+        "Casting between pointers to numbers of different sizes is not supported"
+      )
+  }
+
   case class CPPUnsupportedCast(c: Expr[_]) extends UserError {
     override def code: String = "unsupportedCast"
     override def text: String =
@@ -6976,7 +6984,18 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     }
 
   private def sameType(a: Type[Pre], b: Type[Pre]): Boolean =
-    withoutUnique(a) == withoutUnique(b)
+    withoutUnique(a) == withoutUnique(b) && numberSize(a) == numberSize(b)
+
+  /** The size of the numbers that a type is, points to or has as elements. All
+    * integer types are equal otherwise: int and long long too.
+    */
+  private def numberSize(t: Type[Pre]): Option[TypeSize] =
+    withoutUnique(t) match {
+      case int: TCInt[Pre] => Some(int.storedBits)
+      case float: FloatType[Pre] => Some(float.bits)
+      case CPPTArray(_, element) => numberSize(element)
+      case other => other.asPointer.flatMap(p => numberSize(p.element))
+    }
 
   private def isInt(t: Type[Pre]): Boolean =
     CPP.unwrappedType(t) match {
@@ -7013,7 +7032,31 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       case (_: Null[Pre], _: TPointer[Pre]) => rw.dispatch(c.expr)
       // The literal 0 is a null pointer
       case (CIntegerValue(v, _), _: TPointer[Pre]) if v == 0 => Null[Post]()
+      // threadIdx.x and the like are unsigned, so this is not the same type
+      case (e, _) if isInt(target) && e.collectFirst {
+            case acc: CPPClassMethodOrFieldAccess[Pre]
+                if acc.ref.exists(_.isInstanceOf[RefCudaVecDim[Pre]]) =>
+              acc
+          }.isDefined && isInt(number(e.t)) =>
+        Cast(rw.dispatch(e), TypeValue(rw.dispatch(target)))
+      // All types of integers are equal, also when their sizes or signs differ
+      case (e, target: TCInt[Pre]) if (number(e.t) match {
+            case t: TCInt[Pre] =>
+              t.signed != target.signed || t.storedBits != target.storedBits
+            case _ => false
+          }) =>
+        Cast(rw.dispatch(e), TypeValue(rw.dispatch(target)))
       case (e, _) if sameType(e.t, c.castType) => rw.dispatch(e)
+      // The memory would count twice: as ints and as long longs
+      case (e, TPointer(tElement, _))
+          if CPP.unwrappedType(e.t).asPointer.exists(p =>
+            isFloat(withoutUnique(p.element)) ==
+              isFloat(withoutUnique(tElement)) &&
+              numberSize(p.element).isDefined &&
+              numberSize(tElement).isDefined &&
+              numberSize(p.element) != numberSize(tElement)
+          ) =>
+        throw PointerElementSizes(c)
       case (e, _) if isInt(number(e.t)) && isInt(target) =>
         Cast(rw.dispatch(e), TypeValue(rw.dispatch(target)))
       case (e, _)

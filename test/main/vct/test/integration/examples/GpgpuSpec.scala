@@ -4923,17 +4923,19 @@ __global__ void k(int *p) { exit(1); }
   vercors should verify using silicon in "A CUDA call that fails stops the program with status 1" cuda
 """
 #include <cuda_runtime.h>
-#include <helper_cuda.h>
 #include <stdlib.h>
+//@ ensures status == 0;
+//@ exits \exit_status == 1;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 //@ ensures \result == 0;
 //@ exits \exit_status == 1;
 int main() {
   int *h = (int*) malloc(100 * sizeof(int));
   if (h == NULL) exit(EXIT_FAILURE);
   int *d;
-  checkCudaErrors(cudaMalloc(&d, 100 * sizeof(int)));
-  checkCudaErrors(cudaMemset(d, 0, 100 * sizeof(int)));
-  checkCudaErrors(cudaMemcpy(h, d, 100 * sizeof(int), cudaMemcpyDeviceToHost));
+  check(cudaMalloc((void**) &d, 100 * sizeof(int)));
+  check(cudaMemset(d, 0, 100 * sizeof(int)));
+  check(cudaMemcpy(h, d, 100 * sizeof(int), cudaMemcpyDeviceToHost));
   return 0;
 }
 """
@@ -4941,18 +4943,34 @@ int main() {
   vercors should fail withCode "exitsFailed:false" using silicon in "A CUDA call that fails does not stop the program with status 0" cuda
 """
 #include <cuda_runtime.h>
-#include <helper_cuda.h>
 #include <stdlib.h>
+//@ ensures status == 0;
+//@ exits \exit_status == 1;
+void check(cudaError_t status) { if (status != cudaSuccess) exit(1); }
 //@ ensures \result == 0;
 //@ exits \exit_status == 0;
 int main() {
   int *h = (int*) malloc(100 * sizeof(int));
   if (h == NULL) exit(EXIT_FAILURE);
   int *d;
-  checkCudaErrors(cudaMalloc(&d, 100 * sizeof(int)));
-  checkCudaErrors(cudaMemset(d, 0, 100 * sizeof(int)));
-  checkCudaErrors(cudaMemcpy(h, d, 100 * sizeof(int), cudaMemcpyDeviceToHost));
+  check(cudaMalloc((void**) &d, 100 * sizeof(int)));
+  check(cudaMemset(d, 0, 100 * sizeof(int)));
+  check(cudaMemcpy(h, d, 100 * sizeof(int), cudaMemcpyDeviceToHost));
   return 0;
 }
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon flags("--check-integer-bounds", "--target", "x86_64-linux-unknown") in "A negative int compared with threadIdx.x becomes a large number" cuda
+"""
+#include <cuda_runtime.h>
+//@ extract_body kernel_dim 1;
+__global__ void k() { int x = -1; bool b = x < threadIdx.x; /*@ assert b; @*/ }
+"""
+
+  vercors should verify using silicon flags("--check-integer-bounds", "--target", "x86_64-linux-unknown") in "A negative int compared with threadIdx.x as an int" cuda
+"""
+#include <cuda_runtime.h>
+//@ extract_body kernel_dim 1;
+__global__ void k() { int x = -1; bool b = x < (int) threadIdx.x; /*@ assert b; @*/ }
 """
 }

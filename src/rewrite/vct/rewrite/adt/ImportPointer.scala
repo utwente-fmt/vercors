@@ -161,18 +161,40 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
   private val pointerCreationMethods
       : SuccessionMap[TNonNullPointer[Pre], Procedure[Post]] = SuccessionMap()
 
+  /** The type that a pointer in a cast points to. All integers have the same
+    * type here, and all floats are rationals, so their size is needed to tell
+    * int and long long apart. When memory of one is cast to the other (maybe by
+    * way of void*) the result is an unrelated pointer.
+    */
+  private case class CastType(t: Type[Pre], size: Option[Expr[Pre]])
+
+  private def castType(t: Type[Pre], size: Expr[Pre]): CastType =
+    t match {
+      case _: IntType[Pre] | _: FloatType[Pre] | TRational() =>
+        CastType(t, Some(size))
+      case _ => CastType(t, None)
+    }
+
   private val asTypeFunctions
-      : SuccessionMap[(Type[Pre], Type[Pre]), Function[Post]] = SuccessionMap()
+      : SuccessionMap[(CastType, CastType), Function[Post]] = SuccessionMap()
   private val toAdtFunctions
       : mutable.Map[(AxiomaticDataType[Pre], Seq[Type[Pre]]), Function[Post]] =
     mutable.Map()
   private val context: ScopedStack[Context] = ScopedStack()
-  private var casts: Set[Type[Pre]] = Set.empty
+  private var casts: Set[CastType] = Set.empty
   private val inMakeAsType: ScopedStack[Unit] = ScopedStack()
-  private val fromCastHelperFunctions
-      : SuccessionMap[Type[Pre], Function[Post]] = SuccessionMap()
-  private val toCastHelperFunctions: SuccessionMap[Type[Pre], Function[Post]] =
+  private val fromCastHelperFunctions: SuccessionMap[CastType, Function[Post]] =
     SuccessionMap()
+  private val toCastHelperFunctions: SuccessionMap[CastType, Function[Post]] =
+    SuccessionMap()
+
+  private def differentSize(
+      pointer: Type[Pre],
+      fromSize: Expr[Pre],
+      toSize: Expr[Pre],
+  ): Boolean =
+    pointer.asPointer
+      .exists(p => castType(p.element, fromSize) != castType(p.element, toSize))
 
   private def makeFromCastHelperFunction(t: Type[Pre]): Function[Post] = {
     implicit val o: Origin = AsTypeOrigin
@@ -214,14 +236,14 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
   ): Function[Post] = {
     implicit val o: Origin = AsTypeOrigin
       .where(name = "as_" + to.toString + "_from_" + from.toString)
-    if (inMakeAsType.isEmpty && !asTypeFunctions.contains((to, from))) {
+    if (
+      inMakeAsType.isEmpty && !asTypeFunctions.contains(
+        (castType(to, toSize), castType(from, fromSize))
+      )
+    ) {
       inMakeAsType.having(()) {
-        asTypeFunctions((to, from)) = makeAsTypeFunction(
-          to,
-          from,
-          toSize,
-          fromSize,
-        )
+        asTypeFunctions((castType(to, toSize), castType(from, fromSize))) =
+          makeAsTypeFunction(to, from, toSize, fromSize)
       }
     }
     val value =
@@ -235,12 +257,16 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
         ensures = UnitAccountedPredicate(
           result === functionInvocation[Post](
             TrueSatisfiable,
-            fromCastHelperFunctions
-              .getOrElseUpdate(to, makeFromCastHelperFunction(to)).ref,
+            fromCastHelperFunctions.getOrElseUpdate(
+              castType(to, toSize),
+              makeFromCastHelperFunction(to),
+            ).ref,
             Seq(functionInvocation[Post](
               TrueSatisfiable,
-              toCastHelperFunctions
-                .getOrElseUpdate(from, makeToCastHelperFunction(from)).ref,
+              toCastHelperFunctions.getOrElseUpdate(
+                castType(from, fromSize),
+                makeToCastHelperFunction(from),
+              ).ref,
               Seq(value.get),
             )),
           ) && adtFunctionInvocation[Post](
@@ -706,8 +732,12 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
   override def postCoerce(program: Program[Pre]): Program[Post] = {
     casts =
       program.flatCollect {
-        case PointerCast(from, to, _, _) if from.t != to =>
-          Seq(from.t.asPointer.get.element, to.asPointer.get.element)
+        case PointerCast(from, to, fromSize, toSize)
+            if from.t != to || differentSize(from.t, fromSize, toSize) =>
+          Seq(
+            castType(from.t.asPointer.get.element, fromSize),
+            castType(to.asPointer.get.element, toSize),
+          )
       }.toSet
     transfersViews = program.exists { case _: StreamTransfer[Pre] => true }
     views =
@@ -748,11 +778,12 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
                       InlinePattern(functionInvocation[Post](
                         TrueSatisfiable,
                         toCastHelperFunctions
-                          .getOrElseUpdate(t, makeToCastHelperFunction(t)).ref,
+                          .getOrElseUpdate(t, makeToCastHelperFunction(t.t))
+                          .ref,
                         Seq(functionInvocation[Post](
                           TrueSatisfiable,
                           fromCastHelperFunctions
-                            .getOrElseUpdate(t, makeFromCastHelperFunction(t))
+                            .getOrElseUpdate(t, makeFromCastHelperFunction(t.t))
                             .ref,
                           Seq(p),
                         )),
@@ -765,12 +796,12 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
                       InlinePattern(functionInvocation[Post](
                         TrueSatisfiable,
                         fromCastHelperFunctions
-                          .getOrElseUpdate(t, makeFromCastHelperFunction(t))
+                          .getOrElseUpdate(t, makeFromCastHelperFunction(t.t))
                           .ref,
                         Seq(functionInvocation[Post](
                           TrueSatisfiable,
                           toCastHelperFunctions
-                            .getOrElseUpdate(t, makeToCastHelperFunction(t))
+                            .getOrElseUpdate(t, makeToCastHelperFunction(t.t))
                             .ref,
                           Seq(p),
                         )),
@@ -1103,10 +1134,12 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
       case PointerCast(value, targetType, fromSize, toSize) =>
         val newValue = dispatch(value)
         (targetType, value.t) match {
-          case (a, b) if a == b => newValue
+          case (a, b) if a == b && !differentSize(b, fromSize, toSize) =>
+            newValue
           case (target: PointerType[Pre], value: PointerType[Pre])
               if target.unique != value.unique &&
-                target.element == value.element =>
+                target.element == value.element &&
+                !differentSize(value, fromSize, toSize) =>
             // Should not occur
             ???
           case (TPointer(innerType, _), TPointer(original, _)) =>
@@ -1273,7 +1306,7 @@ case class ImportPointer[Pre <: Generation](importer: ImportADTImporter)
     functionInvocation[Post](
       PanicBlame("as_type requires nothing"),
       asTypeFunctions.getOrElseUpdate(
-        (fromType, toType),
+        (castType(fromType, fromSize), castType(toType, toSize)),
         makeAsTypeFunction(fromType, toType, fromSize, toSize),
       ).ref,
       Seq(expr),

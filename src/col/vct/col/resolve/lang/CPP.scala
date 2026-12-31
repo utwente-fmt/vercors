@@ -201,6 +201,12 @@ case object CPP {
         // The sizes of the usual 64-bit Linux target (LP64), as nvcc uses;
         // needed for bitwise operations
         val longs = t.count(_.isInstanceOf[CPPLong[_]])
+        // As in C.INT_TYPE_TO_RANK
+        cint.rank =
+          if (t.exists(_.isInstanceOf[CPPShort[_]]))
+            2
+          else
+            3 + longs
         cint.storedBits = TypeSize.Exact(
           if (t.exists(_.isInstanceOf[CPPShort[_]]))
             16

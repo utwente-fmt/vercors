@@ -68,6 +68,7 @@ void check(cudaError_t status) {
 
   // h and g are on the host, and a and b on the device; h[i] == i
   private val setup = """
+//@ exits \exit_status == 1;
 int main() {
   int *h;
   int *g;
@@ -2098,6 +2099,38 @@ int main() {
   assert(h[5].pos == 7);
   assert(h[5].id == 7);
   cudaFree(d);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "preFailed:ptrBlock" using silicon in "A kernel that needs more memory than is allocated" cuda
+"""
+#include <cuda_runtime.h>
+#include <stdlib.h>
+/*@
+  extract_body
+  kernel_dim 1;
+  context_everywhere p != NULL && \pointer_length(p) >= blockDim.x * gridDim.x;
+  context Perm({:p[\gtid]:}, write);
+@*/
+__global__ void k(int *p) { p[blockIdx.x * blockDim.x + threadIdx.x] = 7; }
+//@ requires cuda_assume_alloc_succeeds() && cuda_assume_launch_succeeds();
+int main() {
+  int *d;
+  if (cudaMalloc((void**)&d, 63 * sizeof(int)) != cudaSuccess) return 1;
+  k<<<2, 32>>>(d);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "cudaMalloc of zero elements does not imply false" cuda
+"""
+#include <cuda_runtime.h>
+//@ requires cuda_assume_alloc_succeeds();
+int main() {
+  int *d;
+  cudaMalloc((void**)&d, 0 * sizeof(int));
+  //@ assert false;
   return 0;
 }
 """

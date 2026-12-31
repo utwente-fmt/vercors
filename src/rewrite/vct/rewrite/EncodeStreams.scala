@@ -350,12 +350,19 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
       case PointerLocation(p) => p
     }
 
+  /** The first time that a location of the precondition is used, it may be
+    * outside of the memory: then the precondition of the work does not hold.
+    */
+  private def inCall: Blame[PointerSubscriptError] =
+    currentCall.topOption match {
+      case Some(call: ProcedureInvocation[Pre]) => ReadForStream(call)
+      case _ => PanicBlame("The permission is there.")
+    }
+
   /** The value at a location, as a trigger. */
   private def value(
       loc: Location[Post],
-      blame: Blame[PointerSubscriptError] = PanicBlame(
-        "The permission is there."
-      ),
+      blame: Blame[PointerSubscriptError] = inCall,
   )(implicit o: Origin): Expr[Post] =
     pointer(loc) match {
       case PointerAdd(p, i) => PointerSubscript[Post](p, i)(blame)
@@ -369,9 +376,9 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
   )(implicit o: Origin): Location[Post] =
     PointerLocation[Post](value(loc) match {
       case sub @ PointerSubscript(p, i) =>
-        PointerAdd[Post](p, i)(PanicBlame("The permission is there."))
+        PointerAdd[Post](p, i)(PointerSubscriptToAddBlame(inCall))
       case DerefPointer(p) => p
-    })(PanicBlame("The permission is there."))
+    })(inCall)
 
   private def held(loc: Location[Post])(implicit o: Origin): Expr[Post] =
     CurPerm[Post](location(loc))
@@ -858,18 +865,15 @@ case class EncodeStreams[Pre <: Generation]() extends Rewriter[Pre] {
           case add @ PointerAdd(inner, i) =>
             PointerAdd[Post](base(inner), toView.dispatch(i))(add.blame)
           case AddrOf(at @ PointerSubscript(inner, i)) =>
-            PointerAdd[Post](base(inner), toView.dispatch(i))(PanicBlame(
-              "The permission is there."
-            ))
+            PointerAdd[Post](base(inner), toView.dispatch(i))(
+              PointerSubscriptToAddBlame(inCall)
+            )
           case AddrOf(DerefPointer(inner)) => base(inner)
           case other => sub.dispatch(other)
         }
       need.copy(
         guards = need.guards.map(toView.dispatch),
-        loc =
-          PointerLocation[Post](base(pointer(need.loc)))(PanicBlame(
-            "The permission is there."
-          )),
+        loc = PointerLocation[Post](base(pointer(need.loc)))(inCall),
         amount = toView.dispatch(need.amount),
       )
     }

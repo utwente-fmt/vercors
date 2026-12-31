@@ -311,8 +311,21 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
   ] = SuccessionMap()
   private val cCurrentDefinitionParamSubstitutions
       : ScopedStack[Map[CParam[Pre], CParam[Pre]]] = ScopedStack()
-  private val sizeOfFunctions: SuccessionMap[Type[Pre], Function[Post]] =
+  // All integer types are equal, so their ranks are in the key too: int and long
+  // long may have different sizes, int and unsigned int have the same size
+  private val sizeOfFunctions
+      : SuccessionMap[(Type[Pre], Option[Int]), Function[Post]] =
     SuccessionMap()
+
+  private def sizeOfKey(t: Type[Pre]): (Type[Pre], Option[Int]) = {
+    def rank(t: Type[Pre]): Option[Int] =
+      getBaseType(t) match {
+        case int: TCInt[Pre] => Some(int.rank)
+        case CTArray(_, inner) => rank(inner)
+        case _ => None
+      }
+    (t, rank(t))
+  }
 
   private val cKernelSuccessor
       : SuccessionMap[CFunctionDefinition[Pre], GpuKernel[Post]] =
@@ -470,7 +483,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             functionInvocation(
               TrueSatisfiable,
               sizeOfFunctions.getOrElseUpdate(
-                t, {
+                sizeOfKey(t), {
                   rw.globalDeclarations
                     .declare(withResult((result: Result[Post]) =>
                       function[Post](
@@ -495,7 +508,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             functionInvocation(
               TrueSatisfiable,
               sizeOfFunctions.getOrElseUpdate(
-                t, {
+                sizeOfKey(t), {
                   rw.globalDeclarations
                     .declare(withResult((result: Result[Post]) =>
                       function[Post](
@@ -554,8 +567,28 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     } else { cmp.rewriteDefault() }
   }
 
+  private def isMalloc(e: Expr[Pre]): Boolean =
+    e match {
+      case CInvocation(CLocal("__vercors_malloc"), _, _, _, _) => true
+      case _ => false
+    }
+
   def cast(c: CCast[Pre]): Expr[Post] =
     c match {
+      // The memory would count twice: as ints and as long longs
+      case CCast(e, t)
+          if !isMalloc(e) &&
+            (for {
+              from <- getBaseType(e.t).asPointer
+              to <- getBaseType(t).asPointer
+            } yield (getBaseType(from.element), getBaseType(to.element)))
+              .exists {
+                case (from: TCInt[Pre], to: TCInt[Pre]) => from.rank != to.rank
+                case (from: FloatType[Pre], to: FloatType[Pre]) =>
+                  from.bits != to.bits
+                case _ => false
+              } =>
+        throw LangCPPToCol.PointerElementSizes(c)
       case CCast(e, t) if castIsId(e.t, t) => rw.dispatch(c.expr)
       case CCast(e, t) if isInt(e.t) && isInt(t) =>
         Cast(rw.dispatch(e), TypeValue(rw.dispatch(t))(c.o))(c.o)
