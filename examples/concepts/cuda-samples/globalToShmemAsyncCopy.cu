@@ -39,7 +39,9 @@
  *
  * Changes:
  * - The sizes are the default ones, and the choice of the kernel on the command line is left out.
- * - The loop with 100 launches, with the measurement of its time, is a function with a contract.
+ * - The loop with 100 launches, with the measurement of its time, is a function with a contract,
+ *   and so are copying the result to the host and checking it. This also makes it faster to verify,
+ *   since each wait for the stream in main is about all arrays that main has.
  *
  * Verified: memory safety and race freedom of the host, with its non-blocking stream. The sample
  * does not check whether the launches succeed, so that is assumed.
@@ -153,6 +155,54 @@ void runKernels(/*@ device @*/ /*@unique<1>*/ float *d_C, /*@ device @*/ /*@uniq
     checkCudaErrors(cudaEventDestroy(stop));
 }
 
+// Copies the result from the device to the host, and waits for it
+/*@
+  requires size == 1638400 && stream > 0;
+  context cuda_stream(stream);
+  context h_C != NULL && \pointer_length(h_C) == size;
+  context d_C != NULL && \pointer_length(d_C) == size;
+  context (\forall* int k; 0 <= k && k < size; Perm({:h_C[k]:}, write));
+  context (\forall* int k; 0 <= k && k < size; Perm({:d_C[k]:}, write));
+@*/
+void copyResult(/*@unique<4>*/ float *h_C, /*@ device @*/ /*@unique<1>*/ float *d_C, unsigned int size, cudaStream_t stream)
+{
+    checkCudaErrors(cudaMemcpyAsync(h_C, d_C, size * sizeof(float), cudaMemcpyDeviceToHost, stream));
+    checkCudaErrors(cudaStreamSynchronize(stream));
+}
+
+// Compares the result with the expected value
+/*@
+  context h_C != NULL && \pointer_length(h_C) == 1638400;
+  context (\forall* int k; 0 <= k && k < 1638400; Perm({:h_C[k]:}, write));
+@*/
+bool checkResult(/*@unique<4>*/ float *h_C, float valB)
+{
+    bool correct = true;
+
+    // test relative error by the formula
+    // |<x, y>_cpu - <x,y>_gpu|/<|x|, |y|>  < eps
+    double eps = 1.e-6; // machine zero
+
+    /*@
+      loop_invariant 0 <= i && i <= 1638400;
+      loop_invariant h_C != NULL && \pointer_length(h_C) == 1638400;
+      loop_invariant (\forall* int k; 0 <= k && k < 1638400; Perm({:h_C[k]:}, write));
+    @*/
+    for (int i = 0; i < 1280 * 1280; i++) {
+        double abs_err    = fabs(h_C[i] - (1280 * valB));
+        double dot_length = 1280;
+        double abs_val    = fabs(h_C[i]);
+        double rel_err    = abs_err / abs_val / dot_length;
+
+        if (rel_err > eps) {
+            printf("Error! Matrix[%05d]=%.8f, ref=%.8f error term is > %E\n", i, h_C[i], 1280 * valB, eps);
+            correct = false;
+        }
+    }
+
+    return correct;
+}
+
 /**
  * Run matrix multiplication using CUDA
  */
@@ -209,32 +259,10 @@ int main()
     runKernels(d_C, d_A, d_B, stream, nIter);
 
     // Copy result from device to host
-    checkCudaErrors(cudaMemcpyAsync(h_C, d_C, size_C * sizeof(float), cudaMemcpyDeviceToHost, stream));
-    checkCudaErrors(cudaStreamSynchronize(stream));
+    copyResult(h_C, d_C, size_C, stream);
 
     printf("Checking computed result for correctness: ");
-    bool correct = true;
-
-    // test relative error by the formula
-    // |<x, y>_cpu - <x,y>_gpu|/<|x|, |y|>  < eps
-    double eps = 1.e-6; // machine zero
-
-    /*@
-      loop_invariant 0 <= i && i <= 1638400;
-      loop_invariant h_C != NULL && \pointer_length(h_C) == 1638400;
-      loop_invariant (\forall* int k; 0 <= k && k < 1638400; Perm({:h_C[k]:}, write));
-    @*/
-    for (int i = 0; i < 1280 * 1280; i++) {
-        double abs_err    = fabs(h_C[i] - (1280 * valB));
-        double dot_length = 1280;
-        double abs_val    = fabs(h_C[i]);
-        double rel_err    = abs_err / abs_val / dot_length;
-
-        if (rel_err > eps) {
-            printf("Error! Matrix[%05d]=%.8f, ref=%.8f error term is > %E\n", i, h_C[i], 1280 * valB, eps);
-            correct = false;
-        }
-    }
+    bool correct = checkResult(h_C, valB);
 
     printf("%s\n", correct ? "Result = PASS" : "Result = FAIL");
 
