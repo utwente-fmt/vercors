@@ -46,7 +46,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | asyncAPI | whole program |
 | clock | whole program; the CUB reduction is a function with a contract |
 | inlinePTX | whole program; the assembly is a function with a contract |
-| matrixMul | whole program without its time measurement, for the default sizes |
+| matrixMul | whole program, for the default sizes |
 | simpleAssert | whole program; the assertion of the sample fails on purpose, and VerCors reports that |
 | simpleAtomicIntrinsics | the kernels with intrinsics: the atomic ones verify, and VerCors reports the data races of the others |
 | simpleMPI | the GPU part, without MPI |

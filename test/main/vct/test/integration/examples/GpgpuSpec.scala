@@ -2933,7 +2933,7 @@ int main() {
   // The NULL check after checkCudaErrors(cudaMallocHost(...)) is dead
   // The launches of matrixMul are checked against the limits of compute
   // capability 8.6
-  vercors should verify using silicon flags("--no-dead-code-check", "--cuda-compute-capability", "8.6", "--backend-option", "--moreJoins=1") example "concepts/cuda-samples/matrixMul.cu"
+  vercors should verify using silicon flags("--no-infer-heap-context-into-frame", "--no-dead-code-check", "--cuda-compute-capability", "8.6", "--backend-option", "--moreJoins=1") example "concepts/cuda-samples/matrixMul.cu"
 
   // Pinned host memory, with the size in a variable
   vercors should verify using silicon in "cudaMallocHost with the size in a variable" cuda

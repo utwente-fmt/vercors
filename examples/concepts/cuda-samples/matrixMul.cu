@@ -34,9 +34,7 @@
  * VerCors annotations.
  *
  * Changed:
- * - The time is not measured: the two events for that are left out, and the
- *   host waits for the stream instead of for the last event. (With them,
- *   verification takes too long.)
+ * - The launches with the measurement of their time are in a function with a contract, runKernels.
  * - The sizes are concrete: the default sizes of the sample. A size given on
  *   the command line is assumed to be the default.
  *
@@ -49,7 +47,7 @@
  * &h_C, ...)) can never be true, since checkCudaErrors stops the program
  * when the allocation fails. The test runs with --no-dead-code-check for it.
  *
- * Also use --backend-option --moreJoins=1, which halves the time.
+ * Also use --no-infer-heap-context-into-frame and --backend-option --moreJoins=1, which save time.
  */
 
 /**
@@ -224,6 +222,94 @@ void ConstantInit(float *data, int size, float val)
     }
 }
 
+// Runs the kernel a number of times, and measures the time
+/*@
+  requires cuda_assume_launch_succeeds();
+  requires block_size == 16 || block_size == 32;
+  requires stream > 0;
+  context cuda_stream(stream);
+  context Perm(dimsA.x, 1\4) ** Perm(dimsA.y, 1\4) ** Perm(dimsA.z, 1\4);
+  context Perm(dimsB.x, 1\4) ** Perm(dimsB.y, 1\4) ** Perm(dimsB.z, 1\4);
+  requires dimsA.x == WA() && dimsA.y == HA() && dimsB.x == WB() && dimsB.y == WA();
+  context d_A != NULL && \pointer_length(d_A) == WA() * HA();
+  context d_B != NULL && \pointer_length(d_B) == WB() * WA();
+  context d_C != NULL && \pointer_length(d_C) == WB() * HA();
+  context (\forall* int i; 0 <= i && i < WA() * HA(); Perm({:d_A[i]:}, write));
+  context (\forall* int i; 0 <= i && i < WB() * WA(); Perm({:d_B[i]:}, write));
+  context (\forall* int i; 0 <= i && i < WB() * HA(); Perm({:d_C[i]:}, write));
+@*/
+void runKernels(/*@ device @*/ /*@unique<1>*/ float *d_C, /*@ device @*/ /*@unique<2>*/ float *d_A, /*@ device @*/ /*@unique<3>*/ float *d_B, cudaStream_t stream, int block_size, const dim3 &dimsA, const dim3 &dimsB)
+{
+    // Setup execution parameters
+    dim3 threads(block_size, block_size);
+    dim3 grid(dimsB.x / threads.x, dimsA.y / threads.y);
+
+    // Allocate CUDA events that we'll use for timing
+    cudaEvent_t start, stop;
+    checkCudaErrors(cudaEventCreate(&start));
+    checkCudaErrors(cudaEventCreate(&stop));
+
+    // Record the start event
+    checkCudaErrors(cudaEventRecord(start, stream));
+
+    // Execute the kernel
+    int nIter = 300;
+
+    /*@
+      loop_invariant 0 <= j && j <= nIter;
+      loop_invariant cuda_stream(stream);
+      loop_invariant block_size == 16 || block_size == 32;
+      loop_invariant Perm(threads.x, write) ** Perm(threads.y, write) ** Perm(threads.z, write);
+      loop_invariant Perm(grid.x, write) ** Perm(grid.y, write) ** Perm(grid.z, write);
+      loop_invariant Perm(dimsA.x, 1\8) ** Perm(dimsA.y, 1\8) ** Perm(dimsA.z, 1\8);
+      loop_invariant Perm(dimsB.x, 1\8) ** Perm(dimsB.y, 1\8) ** Perm(dimsB.z, 1\8);
+      loop_invariant threads.x == block_size && threads.y == block_size && threads.z == 1;
+      loop_invariant grid.x == WB() / block_size && grid.y == HA() / block_size && grid.z == 1;
+      loop_invariant dimsA.x == WA() && dimsB.x == WB();
+      loop_invariant d_A != NULL && \pointer_length(d_A) == WA() * HA();
+      loop_invariant d_B != NULL && \pointer_length(d_B) == WB() * WA();
+      loop_invariant d_C != NULL && \pointer_length(d_C) == WB() * HA();
+      loop_invariant j == 0 ==> (\forall* int i; 0 <= i && i < WA() * HA(); Perm(d_A[i], write));
+      loop_invariant j > 0 ==> (\forall* int i; 0 <= i && i < WA() * HA(); Perm(\stream_view(stream, d_A)[i], write));
+      loop_invariant j == 0 ==> (\forall* int i; 0 <= i && i < WB() * WA(); Perm(d_B[i], write));
+      loop_invariant j > 0 ==> (\forall* int i; 0 <= i && i < WB() * WA(); Perm(\stream_view(stream, d_B)[i], write));
+      loop_invariant j == 0 ==> (\forall* int i; 0 <= i && i < WB() * HA(); Perm(d_C[i], write));
+      loop_invariant j > 0 ==> (\forall* int i; 0 <= i && i < WB() * HA(); Perm(\stream_view(stream, d_C)[i], write));
+    @*/
+    for (int j = 0; j < nIter; j++) {
+        if (block_size == 16) {
+            MatrixMulCUDA<16><<<grid, threads, 0, stream>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
+        }
+        else {
+            MatrixMulCUDA<32><<<grid, threads, 0, stream>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
+        }
+    }
+
+    // Record the stop event
+    checkCudaErrors(cudaEventRecord(stop, stream));
+
+    // Wait for the stop event to complete
+    checkCudaErrors(cudaEventSynchronize(stop));
+
+    float msecTotal = 0.0f;
+    checkCudaErrors(cudaEventElapsedTime(&msecTotal, start, stop));
+
+    // Compute and print the performance
+    float  msecPerMatrixMul = msecTotal / nIter;
+    double flopsPerMatrixMul =
+        2.0 * static_cast<double>(dimsA.x) * static_cast<double>(dimsA.y) * static_cast<double>(dimsB.x);
+    double gigaFlops = (flopsPerMatrixMul * 1.0e-9f) / (msecPerMatrixMul / 1000.0f);
+    printf("Performance= %.2f GFlop/s, Time= %.3f msec, Size= %.0f Ops,"
+           " WorkgroupSize= %u threads/block\n",
+           gigaFlops,
+           msecPerMatrixMul,
+           flopsPerMatrixMul,
+           threads.x * threads.y);
+
+    checkCudaErrors(cudaEventDestroy(start));
+    checkCudaErrors(cudaEventDestroy(stop));
+}
+
 /**
  * Run a simple test of matrix multiplication using CUDA
  */
@@ -269,8 +355,6 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
     checkCudaErrors(cudaMalloc(reinterpret_cast<void **>(&d_A), mem_size_A));
     checkCudaErrors(cudaMalloc(reinterpret_cast<void **>(&d_B), mem_size_B));
     checkCudaErrors(cudaMalloc(reinterpret_cast<void **>(&d_C), mem_size_C));
-    // Allocate CUDA events that we'll use for timing
-
 
     // copy host memory to device
     checkCudaErrors(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
@@ -294,60 +378,10 @@ int MatrixMultiply(int argc, char **argv, int block_size, const dim3 &dimsA, con
 
     printf("done\n");
 
-    // Record the start event
     checkCudaErrors(cudaStreamSynchronize(stream));
 
     // Execute the kernel
-    int nIter = 300;
-
-    /*@
-      loop_invariant 0 <= j && j <= nIter;
-      loop_invariant Perm(stream, write) ** cuda_stream(stream);
-      loop_invariant block_size == 16 || block_size == 32;
-      loop_invariant Perm(threads.x, write) ** Perm(threads.y, write) ** Perm(threads.z, write);
-      loop_invariant Perm(grid.x, write) ** Perm(grid.y, write) ** Perm(grid.z, write);
-      loop_invariant Perm(dimsA.x, 1\4) ** Perm(dimsA.y, 1\4) ** Perm(dimsA.z, 1\4);
-      loop_invariant Perm(dimsB.x, 1\4) ** Perm(dimsB.y, 1\4) ** Perm(dimsB.z, 1\4);
-      loop_invariant threads.x == block_size && threads.y == block_size && threads.z == 1;
-      loop_invariant grid.x == WB() / block_size && grid.y == HA() / block_size && grid.z == 1;
-      loop_invariant dimsA.x == WA() && dimsB.x == WB();
-      loop_invariant d_A != NULL && \pointer_length(d_A) == WA() * HA();
-      loop_invariant d_B != NULL && \pointer_length(d_B) == WB() * WA();
-      loop_invariant d_C != NULL && \pointer_length(d_C) == WB() * HA();
-      loop_invariant j == 0 ==> (\forall* int i; 0 <= i && i < WA() * HA(); Perm(d_A[i], write));
-      loop_invariant j > 0 ==> (\forall* int i; 0 <= i && i < WA() * HA(); Perm(\stream_view(stream, d_A)[i], write));
-      loop_invariant j == 0 ==> (\forall* int i; 0 <= i && i < WB() * WA(); Perm(d_B[i], write));
-      loop_invariant j > 0 ==> (\forall* int i; 0 <= i && i < WB() * WA(); Perm(\stream_view(stream, d_B)[i], write));
-      loop_invariant j == 0 ==> (\forall* int i; 0 <= i && i < WB() * HA(); Perm(d_C[i], write));
-      loop_invariant j > 0 ==> (\forall* int i; 0 <= i && i < WB() * HA(); Perm(\stream_view(stream, d_C)[i], write));
-    @*/
-    for (int j = 0; j < nIter; j++) {
-        if (block_size == 16) {
-            MatrixMulCUDA<16><<<grid, threads, 0, stream>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
-        }
-        else {
-            MatrixMulCUDA<32><<<grid, threads, 0, stream>>>(d_C, d_A, d_B, dimsA.x, dimsB.x);
-        }
-    }
-
-    // Record the stop event
-
-    // Wait for the stop event to complete
-    checkCudaErrors(cudaStreamSynchronize(stream));
-
-    float msecTotal = 0.0f;
-
-    // Compute and print the performance
-    float  msecPerMatrixMul = msecTotal / nIter;
-    double flopsPerMatrixMul =
-        2.0 * static_cast<double>(dimsA.x) * static_cast<double>(dimsA.y) * static_cast<double>(dimsB.x);
-    double gigaFlops = (flopsPerMatrixMul * 1.0e-9f) / (msecPerMatrixMul / 1000.0f);
-    printf("Performance= %.2f GFlop/s, Time= %.3f msec, Size= %.0f Ops,"
-           " WorkgroupSize= %u threads/block\n",
-           gigaFlops,
-           msecPerMatrixMul,
-           flopsPerMatrixMul,
-           threads.x * threads.y);
+    runKernels(d_C, d_A, d_B, stream, block_size, dimsA, dimsB);
 
     // Copy result from device to host
     checkCudaErrors(cudaMemcpyAsync(h_C, d_C, mem_size_C, cudaMemcpyDeviceToHost, stream));
