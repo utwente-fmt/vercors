@@ -33,8 +33,11 @@
 /* From NVIDIA/cuda-samples, cpp/0_Introduction/simpleMultiCopy/simpleMultiCopy.cu, with
  * VerCors annotations: the kernel, and the loop of processWithStreams(1) with SIMULATE_IO.
  * With one stream, current_stream and next_stream are both 0, so the arrays of streams,
- * events and buffers have one element, and are ordinary variables here. The events that
- * measure time are left out. Calls are assumed to succeed.
+ * events and buffers have one element, and are ordinary variables here. The loop
+ * is in a function with a contract, cycles, for any number of repetitions above 0 (the sample
+ * has 10). Calls are assumed to succeed.
+ *
+ * Use --no-dead-code-check and --backend-option --moreJoins=1, which save time.
  *
  * In this version, the host waits for the last cycle before it uses the buffers. VerCors
  * accepts it: it is memory safe and has no races, for any size of the form 512 * blocks.
@@ -73,33 +76,39 @@ __global__ void incKernel(/*@unique<1>*/ int *g_out, /*@unique<2>*/ int *g_in, i
     }
 }
 
+// The loop of processWithStreams
 /*@
-  requires N > 0 && N % 512 == 0 && N <= 536870912;
-  requires inner_reps == 5;
+  requires nreps > 0;
   requires cuda_assume_launch_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+  context N > 0 && N % 512 == 0 && N <= 536870912 && inner_reps == 5;
   context h_in != NULL && \pointer_length(h_in) == N && \pointer_block_offset(h_in) == 0;
-  context (\forall* int k; 0 <= k && k < N; Perm({:h_in[k]:}, write));
   context h_out != NULL && \pointer_length(h_out) == N && \pointer_block_offset(h_out) == 0;
-  context (\forall* int k; 0 <= k && k < N; Perm({:h_out[k]:}, write));
   context d_in != NULL && \pointer_length(d_in) == N && \pointer_block_offset(d_in) == 0;
-  context (\forall* int k; 0 <= k && k < N; Perm({:d_in[k]:}, write));
   context d_out != NULL && \pointer_length(d_out) == N && \pointer_block_offset(d_out) == 0;
-  context (\forall* int k; 0 <= k && k < N; Perm({:d_out[k]:}, write));
   context h_data_source != NULL && \pointer_length(h_data_source) == N && \pointer_block_offset(h_data_source) == 0;
-  context (\forall* int k; 0 <= k && k < N; Perm({:h_data_source[k]:}, write));
   context h_data_sink != NULL && \pointer_length(h_data_sink) == N && \pointer_block_offset(h_data_sink) == 0;
+  context (\forall* int k; 0 <= k && k < N; Perm({:h_data_source[k]:}, write));
   context (\forall* int k; 0 <= k && k < N; Perm({:h_data_sink[k]:}, write));
+  context cuda_stream(stream);
+  context Perm(cuda_event_record(cycleDone)[0], write);
+  context cuda_record_stream(cuda_event(cycleDone)) == stream && cuda_record_event(cuda_event(cycleDone)) == cycleDone;
+  requires (\forall* int k; 0 <= k && k < N; Perm({:h_in[k]:}, 1\2));
+  requires (\forall* int k; 0 <= k && k < N; Perm({:h_in[k]:}, 1\2));
+  requires (\forall* int k; 0 <= k && k < N; Perm({:h_out[k]:}, write));
+  requires (\forall* int k; 0 <= k && k < N; Perm({:d_in[k]:}, write));
+  requires (\forall* int k; 0 <= k && k < N; Perm({:d_out[k]:}, write));
+  // after the first iteration, the event holds the buffers (a copy only reads h_in, so the host keeps a half)
+  ensures (\forall* int k; 0 <= k && k < N; Perm({:h_in[k]:}, 1\2));
+  ensures (\forall* int k; 0 <= k && k < N; Perm({:\stream_view(cuda_event(cycleDone), h_in)[k]:}, 1\2));
+  ensures (\forall* int k; 0 <= k && k < N; Perm({:\stream_view(cuda_event(cycleDone), h_out)[k]:}, write));
+  ensures (\forall* int k; 0 <= k && k < N; Perm({:\stream_view(cuda_event(cycleDone), d_in)[k]:}, write));
+  ensures (\forall* int k; 0 <= k && k < N; Perm({:\stream_view(cuda_event(cycleDone), d_out)[k]:}, write));
 @*/
-void processWithStreams(/*@unique<3>*/ int *h_in, /*@unique<5>*/ int *h_out, /*@ device @*/ /*@unique<2>*/ int *d_in, /*@ device @*/ /*@unique<1>*/ int *d_out, /*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h_data_sink, int N, int nreps, int inner_reps)
+void cycles(/*@unique<3>*/ int *h_in, /*@unique<5>*/ int *h_out, /*@ device @*/ /*@unique<2>*/ int *d_in, /*@ device @*/ /*@unique<1>*/ int *d_out, /*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h_data_sink, cudaStream_t stream, cudaEvent_t cycleDone, int N, int nreps, int inner_reps)
 {
     int memsize = N * sizeof(int);
     dim3 block(512);
     dim3 grid(N / 512);
-    cudaStream_t stream;
-    checkCudaErrors(cudaStreamCreate(&stream));
-    cudaEvent_t cycleDone;
-    checkCudaErrors(cudaEventCreate(&cycleDone));
-    cudaEventRecord(cycleDone, stream);
 
     /*@
       loop_invariant 0 <= i;
@@ -115,7 +124,7 @@ void processWithStreams(/*@unique<3>*/ int *h_in, /*@unique<5>*/ int *h_out, /*@
       loop_invariant (\forall* int k; 0 <= k && k < N; Perm({:h_data_sink[k]:}, write));
       loop_invariant Perm(block, write) ** block.x == 512 ** block.y == 1 ** block.z == 1;
       loop_invariant Perm(grid, write) ** grid.x == N / 512 ** grid.y == 1 ** grid.z == 1;
-      loop_invariant Perm(stream, write) ** cuda_stream(stream) ** Perm(cycleDone, write);
+      loop_invariant cuda_stream(stream);
       loop_invariant Perm(cuda_event_record(cycleDone)[0], write);
       loop_invariant cuda_record_stream(cuda_event(cycleDone)) == stream && cuda_record_event(cuda_event(cycleDone)) == cycleDone;
       // after the first iteration, the event holds the buffers
@@ -154,6 +163,47 @@ void processWithStreams(/*@unique<3>*/ int *h_in, /*@unique<5>*/ int *h_out, /*@
 
         checkCudaErrors(cudaEventRecord(cycleDone, stream));
     }
+}
+
+/*@
+  requires N > 0 && N % 512 == 0 && N <= 536870912;
+  requires inner_reps == 5 && nreps > 0;
+  requires cuda_assume_launch_succeeds() && cuda_assume_copies_succeed() && cuda_assume_streams_succeed();
+  context h_in != NULL && \pointer_length(h_in) == N && \pointer_block_offset(h_in) == 0;
+  context (\forall* int k; 0 <= k && k < N; Perm({:h_in[k]:}, write));
+  context h_out != NULL && \pointer_length(h_out) == N && \pointer_block_offset(h_out) == 0;
+  context (\forall* int k; 0 <= k && k < N; Perm({:h_out[k]:}, write));
+  context d_in != NULL && \pointer_length(d_in) == N && \pointer_block_offset(d_in) == 0;
+  context (\forall* int k; 0 <= k && k < N; Perm({:d_in[k]:}, write));
+  context d_out != NULL && \pointer_length(d_out) == N && \pointer_block_offset(d_out) == 0;
+  context (\forall* int k; 0 <= k && k < N; Perm({:d_out[k]:}, write));
+  context h_data_source != NULL && \pointer_length(h_data_source) == N && \pointer_block_offset(h_data_source) == 0;
+  context (\forall* int k; 0 <= k && k < N; Perm({:h_data_source[k]:}, write));
+  context h_data_sink != NULL && \pointer_length(h_data_sink) == N && \pointer_block_offset(h_data_sink) == 0;
+  context (\forall* int k; 0 <= k && k < N; Perm({:h_data_sink[k]:}, write));
+@*/
+float processWithStreams(/*@unique<3>*/ int *h_in, /*@unique<5>*/ int *h_out, /*@ device @*/ /*@unique<2>*/ int *d_in, /*@ device @*/ /*@unique<1>*/ int *d_out, /*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h_data_sink, int N, int nreps, int inner_reps)
+{
+    cudaStream_t stream;
+    checkCudaErrors(cudaStreamCreate(&stream));
+    cudaEvent_t cycleDone;
+    checkCudaErrors(cudaEventCreate(&cycleDone));
+    cudaEventRecord(cycleDone, stream);
+    cudaEvent_t start, stop;
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
+
+    float time;
+
+    cudaEventRecord(start, 0);
+
+    cycles(h_in, h_out, d_in, d_out, h_data_source, h_data_sink, stream, cycleDone, N, nreps, inner_reps);
+
+    cudaEventRecord(stop, 0);
 
     cudaDeviceSynchronize();
+
+    cudaEventElapsedTime(&time, start, stop);
+
+    return time;
 }
