@@ -11,6 +11,10 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 
 "Verified" means memory safety and freedom of data races, and more where the table says so. The files in this directory have the annotations, and list what was changed. To verify one of them, run for example `examples/concepts/cuda-samples/verify.sh vectorAdd`, which uses the right flags. To compare one with the original of NVIDIA in a diff tool, run `examples/concepts/cuda-samples/compare.py vectorAdd`, or with `--code` to leave out the annotations. The reasons for the samples that are not verified come from reading the code, and for some of them from trying it.
 
+The samples stop with `exit` when a CUDA call fails. A function that may stop the program says so in its contract, for example `//@ exits \exit_status == 1;`, and so do the functions that call it. The `ensures` clauses only hold when a function returns.
+
+The contract of the kernel of dxtc is an assumption: the kernel is verified in parts (`dxtc_load.cu`, `dxtc_colorSums.cu`, `dxtc_errors.cu`), and the contract in `dxtc_host.cu` for the whole kernel is not checked against these.
+
 ## Verified (42)
 
 | Sample | What |
