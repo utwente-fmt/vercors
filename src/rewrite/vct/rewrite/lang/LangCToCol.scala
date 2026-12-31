@@ -275,6 +275,14 @@ case object LangCToCol {
       }
   }
 
+  private case class LocalArrayInUse(
+      decl: CLocalDeclaration[_],
+      blame: Blame[ArraySizeError],
+  ) extends Blame[PointerFreeError] {
+    override def blame(error: PointerFreeError): Unit =
+      blame.blame(LocalArrayMayBeInUse(decl))
+  }
+
   private case class ArrayMallocFailed(inv: CInvocation[_])
       extends Blame[ArraySizeError] {
     override def blame(error: ArraySizeError): Unit =
@@ -1897,6 +1905,70 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         }
       case _ => throw WrongCType(decl)
     }
+  }
+
+  /** The local arrays that a statement of a block declares. */
+  private def arraysIn(stat: Statement[Pre]): Seq[CLocalDeclaration[Pre]] =
+    stat match {
+      case CDeclarationStatement(decl) =>
+        decl.decl.specs match {
+          case Seq(CSpecificationType(cta: CTArray[Pre]))
+              if !isConstArray(cta) =>
+            Seq(decl)
+          case _ => Nil
+        }
+      // int a[2], b[2];
+      case Block(stats) if stats.forall {
+            case CDeclarationStatement(_) => true
+            case _ => false
+          } =>
+        stats.flatMap(arraysIn)
+      case _ => Nil
+    }
+
+  def declaresArray(block: Block[Pre]): Boolean =
+    arraysIn(block).isEmpty && block.statements.exists(arraysIn(_).nonEmpty)
+
+  /** A local array is gone at the end of its block, also through a return or
+    * break. So all permission to it must be back then, and is given up, as when
+    * it is freed.
+    */
+  def blockWithArrays(block: Block[Pre]): Statement[Post] = {
+    def rewrite(stats: Seq[Statement[Pre]]): Seq[Statement[Post]] =
+      stats match {
+        case Nil => Nil
+        case stat +: rest =>
+          val arrays = arraysIn(stat)
+          if (arrays.isEmpty)
+            rw.dispatch(stat) +: rewrite(rest)
+          else {
+            val declaration = rw.dispatch(stat)
+            val release =
+              Block[Post](arrays.map { decl =>
+                val v = cNameSuccessor(RefCLocalDeclaration(decl, 0))
+                implicit val o: Origin = decl.o
+                val sizeBlame =
+                  decl.decl.specs.collectFirst {
+                    case CSpecificationType(cta: CTArray[Pre]) => cta.blame
+                  }.get
+                Eval(FreePointer[Post](v.get)(LocalArrayInUse(decl, sizeBlame)))
+              })(stat.o)
+            val body = rewrite(rest)
+            val jumps = rest.exists(_.exists {
+              case _: Return[Pre] | _: CGoto[Pre] |
+                  _: Break[Pre] | _: Continue[Pre] =>
+                true
+            })
+            declaration +:
+              (if (jumps)
+                 Seq(TryCatchFinally[Post](Block(body)(block.o), release, Nil)(
+                   block.o
+                 ))
+               else
+                 body :+ release)
+          }
+      }
+    Block(rewrite(block.statements))(block.o)
   }
 
   def rewriteStructDeclaration(

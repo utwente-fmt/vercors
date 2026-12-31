@@ -946,5 +946,68 @@ int foo(bool a) {
 }
   """
 
-}
 
+  // A local array is gone at the end of its block
+  vercors should verify using silicon in "local arrays with jumps out of their block" c """
+#include <stdbool.h>
+//@ ensures c ==> \result == 3;
+int ret(bool c) {
+  int x[4];
+  x[0] = 3;
+  if (c) { return x[0]; }
+  int y[2] = {1, 2}, z[2][3];
+  z[0][0] = y[1];
+  return y[0];
+}
+//@ requires n > 0;
+//@ ensures \result == 5;
+int loop(int n) {
+  int r = 5;
+  //@ loop_invariant 0 <= i && i <= n && r == 5;
+  for (int i = 0; i < n; i++) {
+    int t[3];
+    t[1] = 5;
+    if (i == 7) { r = t[1]; break; }
+    if (i == 5) { continue; }
+    r = t[1];
+  }
+  return r;
+}
+//@ requires n > 0;
+void sized(int n) {
+  int x[n];
+  //@ loop_invariant 0 <= i && i <= n;
+  //@ loop_invariant (\forall* int j; 0 <= j && j < n; Perm({:x[j]:}, write));
+  for (int i = 0; i < n; i++) { x[i] = i; }
+}
+"""
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "a local array that is used after its block" c """
+void f() {
+  int *p;
+  {
+    int x[8];
+    p = x;
+  }
+  p[0] = 1;
+}
+"""
+
+  vercors should fail withCode "postFailed:perm" using silicon in "a function that returns its local array" c """
+//@ ensures \result != NULL ** \pointer_length(\result) == 8 ** Perm(\result[0], write);
+int *f() {
+  int x[8];
+  return x;
+}
+"""
+
+  vercors should fail withCode "localArrayInUse" using silicon in "a local array whose permission does not come back" c """
+//@ requires n > 0 && n < 8;
+//@ requires x != NULL ** \pointer_length(x) == 8 ** (\forall* int j; 0 <= j && j < 8; Perm({:x[j]:}, write));
+void take(int n, int *x);
+void g(int n) {
+  int x[8];
+  if (n > 0 && n < 8) take(n, x);
+}
+"""
+}

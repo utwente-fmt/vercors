@@ -325,6 +325,8 @@ case class LangSpecificToCol[Pre <: Generation](
       case JavaLocalDeclarationStatement(locals: JavaLocalDeclaration[Pre]) =>
         java.initLocal(locals)
 
+      case block: Block[Pre] if c.declaresArray(block) =>
+        c.blockWithArrays(block)
       case CDeclarationStatement(decl) => c.rewriteLocal(decl)
       case CPPDeclarationStatement(decl) => cpp.rewriteLocalDecl(decl)
       case scope: CPPLifetimeScope[Pre] => cpp.rewriteLifetimeScope(scope)

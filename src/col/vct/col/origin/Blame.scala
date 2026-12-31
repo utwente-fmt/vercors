@@ -1221,6 +1221,14 @@ case class ArraySize(node: Expr[_])
   override def inlineDescWithSource(source: String): String =
     s"Size of `$source` may be negative."
 }
+case class LocalArrayMayBeInUse(node: Node[_])
+    extends ArraySizeError with NodeVerificationFailure {
+  override def code: String = "localArrayInUse"
+  override def descInContext: String =
+    "This array is gone at the end of its block, but there may be insufficient permission to it then. It may still be in use, or a loop invariant or contract does not give its permission back."
+  override def inlineDescWithSource(source: String): String =
+    s"There may be insufficient permission to `$source` at the end of its block."
+}
 case class ArrayBounds(node: Node[_])
     extends ArrayLocationError with NodeVerificationFailure {
   override def code: String = "arrayBounds"
