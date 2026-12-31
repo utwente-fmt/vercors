@@ -1073,7 +1073,7 @@ int main() { int x = 5; int r = twice(&x, 4); return r - 10; }
 #include <stdlib.h>
 /*@
   requires p != NULL ** Perm(*p, write);
-  ensures Perm(*p, write) ** *p == \old(*p) + 1;
+  ensures Perm(*p, write) ** *p == \old(*p) + 1 ** \result == *p;
   exits Perm(*p, write) ** *p == \old(*p) + 1 ** \exit_status == n;
 @*/
 int next(int *p, int n) {
@@ -1094,7 +1094,7 @@ int twice(int *p) { return next(p, 0) + next(p, 3); }
 #include <stdlib.h>
 /*@
   requires p != NULL ** Perm(*p, write);
-  ensures Perm(*p, write) ** *p == \old(*p) + 1;
+  ensures Perm(*p, write) ** *p == \old(*p) + 1 ** \result == *p;
   exits Perm(*p, write) ** *p == \old(*p) ** \exit_status == n;
 @*/
 int next(int *p, int n) {

@@ -2103,7 +2103,7 @@ int main() {
 }
 """
 
-  vercors should fail withCode "preFailed:ptrBlock" using silicon in "A kernel that needs more memory than is allocated" cuda
+  vercors should fail withCode "preFailed:false, ptrBlock" using silicon in "A kernel that needs more memory than is allocated" cuda
 """
 #include <cuda_runtime.h>
 #include <stdlib.h>
@@ -2125,6 +2125,7 @@ int main() {
 
   vercors should fail withCode "assertFailed:false" using silicon in "cudaMalloc of zero elements does not imply false" cuda
 """
+// vercors-only: the wrong claim is in a specification
 #include <cuda_runtime.h>
 //@ requires cuda_assume_alloc_succeeds();
 int main() {

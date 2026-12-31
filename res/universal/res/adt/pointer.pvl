@@ -54,8 +54,9 @@ pure ref ptr_deref(`pointer` p) =
 
 decreases;
 requires 0 <= `pointer`.pointer_offset(p) + offset;
-// Adding 0 is always possible, also at the end of a block
-requires offset == 0 || `pointer`.pointer_offset(p) + offset < `block`.block_length(`pointer`.pointer_block(p));
+// A pointer to the end of a block is allowed, as in C; it has no permission.
+// Not with an extra case for offset == 0: that makes proofs much slower.
+requires `pointer`.pointer_offset(p) + offset <= `block`.block_length(`pointer`.pointer_block(p));
 // Assumed here for performance reasons
 ensures offset == 0 ==> \result == p;
 ensures `pointer`.pointer_offset(\result) == `pointer`.pointer_offset(p) + offset;
