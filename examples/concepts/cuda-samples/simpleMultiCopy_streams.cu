@@ -139,7 +139,7 @@ void cycle(/*@unique<3>*/ int *h_in_cur, /*@unique<5>*/ int *h_out_cur, /*@ devi
   context (\forall* int k; 0 <= k && k < 4194304; Perm({:h_data_source[k]:}, write));
   context (\forall* int k; 0 <= k && k < 4194304; Perm({:h_data_sink[k]:}, write));
 @*/
-void processWithStreams(/*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h_data_sink, int N, int nreps, int inner_reps)
+float processWithStreams(/*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h_data_sink, int N, int nreps, int inner_reps)
 {
     /*@unique<3>*/ int *h_in[STREAM_COUNT];
     /*@unique<5>*/ int *h_out[STREAM_COUNT];
@@ -202,9 +202,18 @@ void processWithStreams(/*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h
         //@ fold other_buffers(false, s != 0, cuda_event(cycleDone[s]), h_in[s], h_out[s], d_in[s], d_out[s]);
     }
 
+    cudaEvent_t start, stop;
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
+
     int current_stream = 0;
+
+    float time;
+
     //@ unfold other_buffers(false, false, cuda_event(cycleDone[0]), h_in[0], h_out[0], d_in[0], d_out[0]);
     //@ fold current_buffers(false, stream[0], h_in[0], h_out[0], d_in[0], d_out[0]);
+
+    cudaEventRecord(start, 0);
 
     /*@
       loop_invariant 0 <= i && current_stream == i % 4 && 0 <= current_stream && current_stream < 4;
@@ -267,4 +276,12 @@ void processWithStreams(/*@unique<7>*/ int *h_data_source, /*@unique<8>*/ int *h
 
         current_stream = next_stream;
     }
+
+    cudaEventRecord(stop, 0);
+
+    cudaDeviceSynchronize();
+
+    cudaEventElapsedTime(&time, start, stop);
+
+    return time;
 }
