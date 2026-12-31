@@ -40,7 +40,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | scalarProd | whole program |
 | simpleAttributes | whole program, with atomic operations where the sample has a data race on purpose, which VerCors reports (`simpleAttributes_race.cu`) |
 | StreamPriorities | whole program, also that the copies are right, after one synchronisation is added. Without it, VerCors rejects the program (`StreamPriorities_race.cu`): the kernels may start before their input is on the GPU |
-| simpleCallback | whole program, also that the result is right: a stream copies, runs a kernel, copies back, and calls a function on the host; without the struct and the worker thread |
+| simpleCallback | whole program, also that the result is right: a stream copies, runs a kernel, copies back, and calls a function on the host; with local variables instead of a struct, and a function call instead of the worker thread |
 | simpleMultiCopy | the main loop with one stream, and with an array of four streams (`simpleMultiCopy_streams.cu`, `simpleMultiCopy_cycle.cu`), with its optional input and output. VerCors rejects the order of the sample (`simpleMultiCopy_race.cu`, `simpleMultiCopy_cycle_race.cu`): the host uses buffers before it waits for the GPU. A repaired version verifies |
 | sharedCtx | the function that runs a kernel on a non-blocking stream, without freeing memory on its error path: there, a copy may still use it |
 | asyncAPI | whole program |

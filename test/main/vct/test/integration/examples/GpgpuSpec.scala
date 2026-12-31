@@ -4710,4 +4710,98 @@ int nullPointer() {
   return p[0];
 }
 """
+
+  vercors should verify using silicon flag "--no-dead-code-check" in "a local struct for a function, in a program with streams" cuda
+    """#include <cuda_runtime.h>
+struct Work { int id; int done; };
+//@ context w != NULL ** Perm(w->id, 1\2) ** Perm(w->done, write);
+//@ ensures w->done == 1;
+void fill(Work *w) { w->done = 1; }
+int main() {
+  Work w;
+  w.id = 42;
+  w.done = 0;
+  cudaStream_t stream;
+  if (cudaStreamCreate(&stream) != cudaSuccess) return 1;
+  fill(&w);
+  //@ assert w.done == 1;
+  if (cudaStreamSynchronize(stream) != cudaSuccess) return 1;
+  cudaStreamDestroy(stream);
+  return 0;
+}
+"""
+
+  vercors should error withCode "streamUnsupportedContract" in "a struct with a pointer for a host function on a stream" cuda
+    """// vercors-only: a limit of VerCors
+#include <cuda_runtime.h>
+#include <stdlib.h>
+struct Work { int id; int *h; bool success; };
+/*@
+  context w != NULL;
+  context Perm(w->id, 1\2) ** Perm(w->h, 1\2) ** Perm(w->success, write);
+  context w->h != NULL && \pointer_length(w->h) == 100;
+  context (\forall* int i; 0 <= i && i < 100; Perm({:w->h[i]:}, 1\2));
+  ensures w->success;
+  decreases;
+@*/
+void CUDART_CB post(Work *w) { w->success = true; }
+int main() {
+  Work w;
+  w.id = 42;
+  w.success = false;
+  if (cudaMallocHost((void **)&w.h, 100 * sizeof(int)) != cudaSuccess) return 1;
+  cudaStream_t stream;
+  if (cudaStreamCreate(&stream) != cudaSuccess) return 1;
+  if (cudaLaunchHostFunc(stream, (cudaHostFn_t)post, &w) != cudaSuccess) return 1;
+  if (cudaStreamSynchronize(stream) != cudaSuccess) return 1;
+  //@ assert w.success;
+  cudaStreamDestroy(stream);
+  cudaFreeHost(w.h);
+  return 0;
+}
+"""
+
+  vercors should fail withCode "streamUsesLocal" using silicon flag "--no-dead-code-check" in "a stream that uses an array in a struct after its scope" cuda
+    """#include <cuda_runtime.h>
+struct Work { int id; int a[8]; };
+//@ context w != NULL ** Perm(w->id, write);
+void fill(Work *w) { w->id = 1; }
+int main() {
+  /*@unique<1>*/ int *d;
+  if (cudaMalloc((void **)&d, 8 * sizeof(int)) != cudaSuccess) return 1;
+  cudaStream_t stream;
+  if (cudaStreamCreate(&stream) != cudaSuccess) return 1;
+  {
+    Work w;
+    w.id = 1;
+    if (cudaMemcpyAsync(d, w.a, 8 * sizeof(int), cudaMemcpyHostToDevice, stream) != cudaSuccess) return 1;
+    //SYNC
+  }
+  if (cudaStreamSynchronize(stream) != cudaSuccess) return 1;
+  return 0;
+}
+"""
+
+  vercors should verify using silicon flag "--no-dead-code-check" in "a stream that uses an array in a struct within its scope" cuda
+    """// vercors-only: helper_cuda.h
+#include <cuda_runtime.h>
+#include <helper_cuda.h>
+struct Work { int id; int a[8]; };
+//@ context w != NULL ** Perm(w->id, write);
+void fill(Work *w) { w->id = 1; }
+int main() {
+  /*@unique<1>*/ int *d;
+  if (cudaMalloc((void **)&d, 8 * sizeof(int)) != cudaSuccess) return 1;
+  cudaStream_t stream;
+  if (cudaStreamCreate(&stream) != cudaSuccess) return 1;
+  {
+    Work w;
+    fill(&w);
+    checkCudaErrors(cudaMemcpyAsync(d, w.a, 8 * sizeof(int), cudaMemcpyHostToDevice, stream));
+    checkCudaErrors(cudaStreamSynchronize(stream));
+  }
+  if (cudaStreamSynchronize(stream) != cudaSuccess) return 1;
+  return 0;
+}
+"""
 }

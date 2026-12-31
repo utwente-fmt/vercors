@@ -5990,10 +5990,21 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           case CPPSpecificationType(_: CPPTArray[Pre]) => true
           case _ => false
         }
+        // The local, or a field of it
+        def isPart(e: Expr[Pre]): Boolean =
+          e match {
+            case l: CPPLocal[Pre] => l.ref.contains(ref)
+            case CPPClassMethodOrFieldAccess(obj, _) => isPart(obj)
+            case _ => false
+          }
         def pointsTo(e: Expr[Pre]): Boolean =
           stripCasts(e) match {
             case l: CPPLocal[Pre] => isArray && l.ref.contains(ref)
-            case AddrOf(l: CPPLocal[Pre]) => l.ref.contains(ref)
+            // An array in a struct
+            case field: CPPClassMethodOrFieldAccess[Pre] =>
+              isPart(field) &&
+              CPP.unwrappedType(field.t).asPointer.isDefined
+            case AddrOf(part) if isPart(part) => true
             case AddrOf(AmbiguousSubscript(p, _)) => pointsTo(p)
             case AmbiguousPlus(a, b) => pointsTo(a) || pointsTo(b)
             case AmbiguousMinus(a, _) => pointsTo(a)
@@ -6038,27 +6049,55 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             case Some((decl, call, callBlame)) =>
               implicit val o: Origin = LangCPPToCol.cudaRuntimeBranch(decl.o)
               val declaration = rw.dispatch(stat)
-              val v = cppNameSuccessor(RefCPPLocalDeclaration(decl, 0))
+              val ref = RefCPPLocalDeclaration(decl, 0)
               val panic = PanicBlame("The local is allocated.")
+              def array(p: Expr[Post]): Expr[Post] = {
+                val i = new Variable[Post](TInt())(o.where(name = "i"))
+                def at = AmbiguousSubscript[Post](p, i.get)(panic)
+                Starall[Post](
+                  Seq(i),
+                  Nil,
+                  (const[Post](0) <= i.get &&
+                    i.get < PointerLength[Post](p)(panic)) ==> Perm[Post](
+                    AmbiguousLocation(InlinePattern[Post](at)),
+                    WritePerm(),
+                  ),
+                )(panic)
+              }
+              // All fields of a struct
+              def fields(obj: Expr[Post], t: Type[Pre]): Expr[Post] =
+                CPP.unwrappedType(t) match {
+                  case CPPTClass(Ref(cls)) =>
+                    foldStar(
+                      CPP.classDefinition(cls).toSeq.flatMap(_.members)
+                        .map { field =>
+                          fields(
+                            Deref[Post](obj, cppClassFieldSuccessor.ref(field))(
+                              panic
+                            ),
+                            CPP.typeOrReturnTypeFromDeclarator(
+                              field.specs,
+                              field.declarator,
+                            ),
+                          )
+                        }
+                    )
+                  case _: CPPTArray[Pre] => array(obj)
+                  case _ => Perm[Post](AmbiguousLocation(obj), WritePerm())
+                }
               val perm: Expr[Post] =
-                v.t match {
-                  case _: PointerType[Post] if decl.decl.specs.exists {
-                        case CPPSpecificationType(_: CPPTArray[Pre]) => true
-                        case _ => false
-                      } =>
-                    val i = new Variable[Post](TInt())(o.where(name = "i"))
-                    def at = AmbiguousSubscript[Post](v.get, i.get)(panic)
-                    Starall[Post](
-                      Seq(i),
-                      Nil,
-                      (const[Post](0) <= i.get &&
-                        i.get < PointerLength[Post](v.get)(panic)) ==>
-                        Perm[Post](
-                          AmbiguousLocation(InlinePattern[Post](at)),
-                          WritePerm(),
-                        ),
-                    )(panic)
-                  case _ => Perm[Post](AmbiguousLocation(v.get), WritePerm())
+                decl.decl.specs.collectFirst { case CPPSpecificationType(t) =>
+                  CPP.unwrappedType(t)
+                } match {
+                  case Some(t: CPPTClass[Pre]) =>
+                    fields(cppLocalHeapNameSuccessor(ref).get(panic), t)
+                  case Some(_: CPPTArray[Pre]) =>
+                    array(cppNameSuccessor(ref).get)
+                  case _ =>
+                    Perm[Post](
+                      AmbiguousLocation(cppNameSuccessor(ref).get),
+                      WritePerm(),
+                    )
                 }
               Seq(
                 declaration,
