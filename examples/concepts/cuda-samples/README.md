@@ -23,7 +23,7 @@ The C++ samples of [NVIDIA/cuda-samples](https://github.com/NVIDIA/cuda-samples)
 | LargeKernelParameter | the whole program; the structs with arrays are kernel parameters |
 | UnifiedMemoryPerf | the kernel, and the host for the four kinds of memory with explicit copies |
 | interval | main part: the host with the default kernel (`interval_kernel.cu`), without the comparison with the CPU |
-| SobolQRNG | main part: 100000 vectors and 100 dimensions, on a GPU with at most 25 multiprocessors; the direction numbers have only a contract |
+| SobolQRNG | main part: 100000 vectors and 100 dimensions, on a GPU with at most 25 multiprocessors; the function that computes the direction numbers has its own file (`SobolQRNG_directions.cu`) |
 | dwtHaar1D | main part: the decomposition of a signal of 4096 values, in two steps; reading and writing files is left out |
 | alignedTypes | main part: three of the twelve types, each with its own memory; the byte-wise filling and comparison have only a contract |
 | scan | main part: the whole program for one short and one large array length; the kernels have arrays of `uint` instead of `uint4` (`scan_kernels.cu` has the original types) |

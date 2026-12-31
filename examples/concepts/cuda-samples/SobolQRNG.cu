@@ -71,7 +71,7 @@
  * - malloc and free instead of new and delete, checks instead of exceptions, and printf instead of
  *   std::cout. (The sample frees arrays from new[] with delete, which should be delete[].)
  * - initSobolDirectionVectors, which computes the direction numbers from a table, has a contract
- *   but no body.
+ *   but no body here. It is verified in SobolQRNG_directions.cu.
  * - The reference on the CPU computes the pointer v from the index of the dimension, because
  *   VerCors does not allow a pointer to the end of an array.
  * - The host checks that the norm of the reference is not 0 before it divides by it.
@@ -297,7 +297,7 @@ extern "C" void sobolGPU(int n_vectors, int n_dimensions, /*@ device @*/ /*@uniq
     sobolGPU_kernel<<<dimGrid, dimBlock>>>(n_vectors, n_dimensions, d_directions, d_output);
 }
 
-// Create the direction numbers, based on the primitive polynomials. Contract only.
+// Create the direction numbers, based on the primitive polynomials. Only the contract: see SobolQRNG_directions.cu.
 /*@
   requires n_dimensions == 100;
   context directions != NULL && \pointer_length(directions) == 3200;
