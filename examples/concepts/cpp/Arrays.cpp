@@ -20,9 +20,8 @@ void writeToArray(int a[], int size) {
 	a[2] = 5;
 }
 
-//@ ensures \pointer(\result, 2, read);
-//@ ensures \result[0] == 10 && \result[1] == 6;
-int* createLocalArray() {
+//@ ensures \result == 16;
+int useLocalArrays() {
   int a[] = {4,5,6};
   //@ assert \pointer(a, 3, read) ** a[0] == 4 ** a[1] == 5 ** a[2] == 6;
   int b[2] = {7,a[2]};
@@ -31,5 +30,6 @@ int* createLocalArray() {
   //@ assert \pointer(c, 3, write);
   c[1] = 10;
   b[0] = c[1];
-  return b;
+  // The arrays are gone at the end of their block, so they cannot be returned
+  return b[0] + b[1];
 }

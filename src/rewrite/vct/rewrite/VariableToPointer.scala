@@ -8,6 +8,7 @@ import vct.col.rewrite.{Generation, Rewriter, RewriterBuilder, Rewritten}
 import vct.col.util.AstBuildHelpers._
 import vct.col.util.SuccessionMap
 import vct.result.VerificationError.UserError
+import vct.rewrite.util.InlineArrays
 
 import scala.collection.mutable
 
@@ -47,6 +48,36 @@ case object VariableToPointer extends RewriterBuilder {
       )
   }
 
+  private case class LocalMayBeInUse(v: Declaration[_]) extends UserError {
+    override def code: String = "localInUse"
+
+    override def text: String =
+      v.o.messageInContext(
+        "This variable is gone at the end of its block, but there may be insufficient permission to it then. Its address is taken, so it may still be in use, or a contract does not give its permission back"
+      )
+  }
+
+  private case class LocalInUseBlame(v: Declaration[_])
+      extends Blame[ExhaleFailed] {
+    override def blame(error: ExhaleFailed): Unit = throw LocalMayBeInUse(v)
+  }
+
+  /** Says that the memory is of a local of a block, and what to blame when it
+    * may still be in use at the end of the block. For an array, this is in the
+    * origin of its allocation. Other locals only have it for another blame.
+    */
+  case class MemoryOfBlock(blame: Blame[ExhaleFailed]) extends OriginContent
+
+  private case class FreeBlame(blame: Blame[ExhaleFailed], v: Expr[_])
+      extends Blame[PointerFreeError] {
+    override def blame(error: PointerFreeError): Unit =
+      blame.blame(
+        ExhaleFailed(InsufficientPermissionToExhale(v), Exhale(v)(blame)(v.o))
+      )
+  }
+
+  private object ReleaseBlame extends PanicBlame("The local is allocated.")
+
   // A local has no blame of its own, so this is reported as a user error
   private case class AddressedVariableBlame(v: Expr[_])
       extends Blame[PointerDerefError] {
@@ -81,6 +112,153 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
     SuccessionMap()
   val noTransform: ScopedStack[scala.collection.Set[Variable[Pre]]] =
     ScopedStack()
+
+  // The structs that another pointer may point to, by their address or by an
+  // array in them
+  private val addressedStructs: mutable.Set[LocalHeapVariable[Pre]] = mutable
+    .Set()
+
+  /** What a jump may leave */
+  private sealed trait Enclosing
+  private case class LoopBody() extends Enclosing
+  private case class SwitchBody() extends Enclosing
+
+  /** A block, with how to give up the memory of its locals. The locals are
+    * added in the order of the program, so a jump only gives up what is
+    * declared before it.
+    */
+  private case class Locals(
+      vars: Set[Variable[Pre]],
+      labels: Set[LabelDecl[Pre]],
+      releases: mutable.ArrayBuffer[() => Statement[Post]] = mutable
+        .ArrayBuffer(),
+  ) extends Enclosing {
+    def release: Seq[Statement[Post]] = releases.toSeq.reverse.map(_())
+  }
+
+  private val enclosing: ScopedStack[Enclosing] = ScopedStack()
+  private val returnType: ScopedStack[Type[Pre]] = ScopedStack()
+
+  private def blameOf(v: Declaration[Pre]): Blame[ExhaleFailed] =
+    v.o.find[MemoryOfBlock].map(_.blame).getOrElse(LocalInUseBlame(v))
+
+  /** Write permission to all memory of a struct */
+  private def structPerm(obj: Expr[Post], t: Type[Pre])(
+      implicit o: Origin
+  ): Expr[Post] =
+    foldStar(t.asByValueClass.get.cls.decl.decls.collect {
+      case f: InstanceField[Pre]
+          if !f.flags.exists(_.isInstanceOf[Final[Pre]]) =>
+        val field = Deref[Post](obj, anySucc(f))(ReleaseBlame)
+        if (f.t.asByValueClass.isDefined)
+          structPerm(field, f.t)
+        else {
+          val perm = Perm[Post](FieldLocation(obj, anySucc(f)), WritePerm())
+          InlineArrays.size(f).map(size =>
+            perm &* InlineArrays.elements(field, size, WritePerm[Post]())
+          ).getOrElse(perm)
+        }
+    })
+
+  private def releaseVariable(
+      v: Declaration[Pre],
+      t: Type[Pre],
+      pointer: () => Expr[Post],
+  ): () => Statement[Post] =
+    () => {
+      implicit val o: Origin = v.o
+      Exhale[Post](
+        if (t.asByValueClass.isDefined)
+          structPerm(DerefPointer(pointer())(ReleaseBlame), t)
+        else
+          Perm(PointerLocation(pointer())(ReleaseBlame), WritePerm())
+      )(blameOf(v))
+    }
+
+  private def releaseArray(
+      v: Variable[Pre],
+      blame: Blame[ExhaleFailed],
+  ): () => Statement[Post] =
+    () => {
+      implicit val o: Origin = v.o
+      Eval(FreePointer[Post](dispatch(v.get))(FreeBlame(blame, v.get)))
+    }
+
+  private def isJump(stat: Statement[Pre]): Boolean =
+    stat match {
+      case Block(stats) => stats.lastOption.exists(isJump)
+      case Scope(_, body) => isJump(body)
+      case _: Return[Pre] | _: Break[Pre] | _: Continue[Pre] | _: Goto[Pre] =>
+        true
+      case _ => false
+    }
+
+  /** A local whose address is taken, and a local array, are gone at the end of
+    * their block. So all permission to them must be back then, and is given up:
+    * at the end of the block and at each jump out of it.
+    */
+  private def withLocals(locals: Locals, stat: Statement[Pre])(
+      body: => Statement[Post]
+  ): Statement[Post] =
+    enclosing.having(locals) {
+      val newBody = body
+      if (locals.releases.isEmpty || isJump(stat))
+        newBody
+      else
+        Block(newBody +: locals.release)(stat.o)
+    }
+
+  private def localsOf(stat: Statement[Pre], vars: Seq[Variable[Pre]]): Locals =
+    Locals(vars.toSet, stat.collect { case l: Label[Pre] => l.decl }.toSet)
+
+  private def releaseUntil(stop: Enclosing => Boolean): Seq[Statement[Post]] =
+    enclosing.toSeq.takeWhile(!stop(_)).flatMap {
+      case locals: Locals => locals.release
+      case _ => Nil
+    }
+
+  private def releaseUntilLabel(l: LabelDecl[Pre]): Seq[Statement[Post]] =
+    releaseUntil {
+      case locals: Locals => locals.labels.contains(l)
+      case _ => false
+    }
+
+  private def rewriteReturn(ret: Return[Pre]): Statement[Post] = {
+    implicit val o: Origin = ret.o
+    if (releaseUntil(_ => false).isEmpty)
+      return ret.rewriteDefault()
+    def releases = releaseUntil(_ => false)
+    ret.result match {
+      case Void() | _: Constant[Pre] => Block(releases :+ ret.rewriteDefault())
+      case Local(Ref(v)) if !addressedSet.contains(v) =>
+        Block(releases :+ ret.rewriteDefault())
+      case value if returnType.top.asByValueClass.isDefined =>
+        val result =
+          new LocalHeapVariable[Post](
+            TNonNullPointer(dispatch(returnType.top), None)
+          )(o.where(name = "result"))
+        def get = result.get(NonNullAlwaysInitialized)
+        Scope(
+          Nil,
+          Block(
+            Seq(
+              HeapLocalDecl(result),
+              Assign(get, dispatch(value))(AssignLocalOk),
+            ) ++ releases :+ Return(get)
+          ),
+        )
+      case value =>
+        val result =
+          new Variable[Post](dispatch(returnType.top))(o.where(name = "result"))
+        Scope(
+          Seq(result),
+          Block(
+            assignLocal(result.get, dispatch(value)) +: releases :+
+              Return(result.get)
+          ),
+        )
+    }
+  }
 
   def getPointerSort(isConst: Boolean, unique: Option[BigInt]): PointerSort =
     if (!isConst)
@@ -131,6 +309,36 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
       case _ => None
     }
 
+  private def pointedStructs(
+      program: Program[Pre]
+  ): Seq[LocalHeapVariable[Pre]] = {
+    def struct(e: Expr[Pre]): Option[LocalHeapVariable[Pre]] =
+      e match {
+        case DerefPointer(HeapLocal(Ref(v)))
+            if v.t.asPointer.exists(_.element.asByValueClass.isDefined) =>
+          Some(v)
+        case Deref(obj, _) => struct(obj)
+        case _ => None
+      }
+    // s.a[i] only uses an element
+    val elements =
+      program.collect { case PointerSubscript(a: Deref[Pre], _) =>
+        System.identityHashCode(a)
+      }.toSet
+    program.collect {
+      case AddrOf(e) => struct(e)
+      case AddrOf(PointerSubscript(e, _)) => struct(e)
+      case a @ Deref(_, Ref(f))
+          if InlineArrays.size(f).isDefined &&
+            !elements.contains(System.identityHashCode(a)) =>
+        struct(a)
+      // A method that may return a pointer to its object
+      case inv: ProcedureInvocation[Pre]
+          if inv.ref.decl.returnType.asPointer.isDefined =>
+        inv.args.collectFirst { case HeapLocal(Ref(v)) => v }
+    }.flatten
+  }
+
   override def dispatch(program: Program[Pre]): Program[Rewritten[Pre]] = {
     val gArgs = program.flatCollect { case c: ApplicableContract[Pre] =>
       c.givenArgs ++ c.yieldsArgs
@@ -140,6 +348,7 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
       program.flatCollect { case AddrOf(e) => getAddresses(e) }
         .filter(a => !gArgs.contains(a._1))
     )
+    addressedStructs.addAll(pointedStructs(program))
     super.dispatch(program)
   }
 
@@ -152,6 +361,7 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
       }
       case proc: Procedure[Pre] => {
         val skipVars = mutable.Set[Variable[Pre]]()
+        val argLocals = proc.body.map(localsOf(_, Nil))
         val extraVars = mutable
           .ArrayBuffer[(Variable[Post], LocalHeapVariable[Post], PointerSort)]()
         // Relies on args being evaluated before body
@@ -169,6 +379,17 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
                         makePointer(dispatch(v.t), addressedSet(v))
                       )(v.o)
                     skipVars += v
+                    addressedSet(v) match {
+                      case Normal(_) =>
+                        argLocals.foreach(
+                          _.releases += releaseVariable(
+                            v,
+                            v.t,
+                            () => HeapLocal[Post](heapVarMap.ref(v))(v.o),
+                          )
+                        )
+                      case Const() =>
+                    }
                     extraVars += ((newV, heapVarMap(v), addressedSet(v)))
                   }
                 }
@@ -176,7 +397,13 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
             body = {
               if (proc.body.isEmpty) { None }
               else {
-                if (extraVars.isEmpty) { Some(dispatch(proc.body.get)) }
+                def body =
+                  returnType.having(proc.returnType) {
+                    withLocals(argLocals.get, proc.body.get) {
+                      dispatch(proc.body.get)
+                    }
+                  }
+                if (extraVars.isEmpty) { Some(body) }
                 else {
                   // Add declarations & assignments for the localHeapVariables to the start of the body
                   localHeapVariables.scope {
@@ -200,7 +427,7 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
                                 .get(NonNullAlwaysInitialized)(pointer.o) ===
                                 normal.get
                             )
-                        }.toSeq :+ dispatch(proc.body.get))(proc.o)
+                        }.toSeq :+ body)(proc.o)
                       Some(Scope(Seq.empty, block)(proc.o))
                     }
                   }
@@ -218,6 +445,10 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
           v,
           new Variable(makePointer(dispatch(v.t), addressedSet(v)))(v.o),
         )
+      case method: InstanceMethod[Pre] =>
+        returnType.having(method.returnType) {
+          allScopes.anySucceed(method, method.rewriteDefault())
+        }
       case other => allScopes.anySucceed(other, other.rewriteDefault())
     }
 
@@ -241,17 +472,64 @@ case class VariableToPointer[Pre <: Generation]() extends Rewriter[Pre] {
         // We cannot assign towards a const pointer, since it is modelled as sequence. So we have to assume its value
         Assume[Post](dispatch(target) === dispatch(value))
       case s: Scope[Pre] =>
+        val locals = localsOf(s, s.locals)
         s.rewrite(
           locals = variables.dispatch(s.locals),
-          body = Block(s.locals.filter { local => addressedSet.contains(local) }
-            .map { local =>
-              implicit val o: Origin = local.o
-              Assign(
-                Local[Post](variableMap.ref(local)),
-                makeNewPointer(variableMap(local).t),
-              )(PanicBlame("Initialisation should always succeed"))
-            } ++ Seq(dispatch(s.body))),
+          body =
+            withLocals(locals, s.body) {
+              Block(s.locals.filter { local => addressedSet.contains(local) }
+                .map { local =>
+                  implicit val o: Origin = local.o
+                  addressedSet(local) match {
+                    case Normal(_) =>
+                      locals.releases += releaseVariable(
+                        local,
+                        local.t,
+                        () => Local[Post](variableMap.ref(local)),
+                      )
+                    case Const() =>
+                  }
+                  Assign(
+                    Local[Post](variableMap.ref(local)),
+                    makeNewPointer(variableMap(local).t),
+                  )(PanicBlame("Initialisation should always succeed"))
+                } ++ Seq(dispatch(s.body)))
+            },
         )
+      case HeapLocalDecl(v) if addressedStructs.contains(v) =>
+        enclosing.toSeq.collectFirst { case locals: Locals => locals }.foreach(
+          _.releases += releaseVariable(
+            v,
+            v.t.asPointer.get.element,
+            () => HeapLocal[Post](succ(v))(v.o),
+          )
+        )
+        stat.rewriteDefault()
+      case Assign(
+            Local(Ref(v)),
+            array @ (_: NewPointerArray[Pre] | _: NewNonNullPointer[Pre]),
+          ) if array.o.find[MemoryOfBlock].isDefined =>
+        val result = stat.rewriteDefault()
+        enclosing.toSeq.collectFirst {
+          case locals: Locals if locals.vars.contains(v) => locals
+        }.foreach(
+          _.releases += releaseArray(v, array.o.find[MemoryOfBlock].get.blame)
+        )
+        result
+      case loop: Loop[Pre] =>
+        enclosing.having(LoopBody()) { loop.rewriteDefault() }
+      case switch: Switch[Pre] =>
+        enclosing.having(SwitchBody()) { switch.rewriteDefault() }
+      case ret: Return[Pre] => rewriteReturn(ret)
+      case Break(None) =>
+        Block(releaseUntil(!_.isInstanceOf[Locals]) :+ stat.rewriteDefault())
+      case Continue(None) =>
+        Block(releaseUntil(_.isInstanceOf[LoopBody]) :+ stat.rewriteDefault())
+      case Break(Some(Ref(l))) =>
+        Block(releaseUntilLabel(l) :+ stat.rewriteDefault())
+      case Continue(Some(Ref(l))) =>
+        Block(releaseUntilLabel(l) :+ stat.rewriteDefault())
+      case Goto(Ref(l)) => Block(releaseUntilLabel(l) :+ stat.rewriteDefault())
       case other => other.rewriteDefault()
     }
   }

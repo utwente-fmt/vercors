@@ -6,6 +6,7 @@ import vct.col.ast._
 import vct.col.ast.lang.c.CTVector.WrongVectorType
 import vct.col.ast.util.ExpressionEqualityCheck.isConstantInt
 import vct.col.compare.Compare
+import vct.rewrite.VariableToPointer
 import vct.rewrite.lang.LangSpecificToCol.{NotAValue, InvalidPointerComparison}
 import vct.col.origin._
 import vct.col.ref.{LazyRef, Ref}
@@ -234,6 +235,14 @@ case object LangCToCol {
         case KernelCallableFailure(failure) => callable.blame(failure)
         case other => kernel.blame.blame(other)
       }
+  }
+
+  private case class LocalArrayInUse(
+      decl: CLocalDeclaration[_],
+      blame: Blame[ArraySizeError],
+  ) extends Blame[ExhaleFailed] {
+    override def blame(error: ExhaleFailed): Unit =
+      blame.blame(LocalArrayMayBeInUse(decl))
   }
 
   private case class ArrayMallocFailed(inv: CInvocation[_])
@@ -1345,6 +1354,10 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         val optDimensions = getDimensions(cta)
         val isConst = isConstArray(cta)
         val innerMostType = rw.dispatch(getArrayType(cta))
+        // It is gone at the end of its block
+        val memory = o.withContent(
+          VariableToPointer.MemoryOfBlock(LocalArrayInUse(decl, cta.blame))
+        )
         val v =
           new Variable[Post](
             TNonNullPointerArray(innerMostType, optDimensions, None)
@@ -1359,7 +1372,9 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             }
             val dimensions = optDimensions.map(_.get)
             val newArr =
-              NewPointerArray[Post](innerMostType, dimensions, None)(cta.blame)
+              NewPointerArray[Post](innerMostType, dimensions, None)(cta.blame)(
+                memory
+              )
             Block(Seq(LocalDecl(v), assignLocal(v.get, newArr)))
           case (None, Some(CLiteralArray(exprs))) =>
             oldT match {
@@ -1371,7 +1386,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 innerMostType,
                 Seq(c_const[Post](exprs.size)),
                 None,
-              )(cta.blame)
+              )(cta.blame)(memory)
             Block(
               Seq(LocalDecl(v), assignLocal(v.get, newArr)) ++
                 (if (isConst) { assignConstArray(v, exprs, o) }
@@ -1391,7 +1406,7 @@ case class LangCToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
                 innerMostType,
                 Seq(c_const[Post](realSize)),
                 None,
-              )(cta.blame)
+              )(cta.blame)(memory)
             Block(
               Seq(LocalDecl(v), assignLocal(v.get, newArr)) ++
                 (if (isConst) {

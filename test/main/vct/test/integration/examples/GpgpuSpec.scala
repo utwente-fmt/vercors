@@ -4973,4 +4973,18 @@ __global__ void k() { int x = -1; bool b = x < threadIdx.x; /*@ assert b; @*/ }
 //@ extract_body kernel_dim 1;
 __global__ void k() { int x = -1; bool b = x < (int) threadIdx.x; /*@ assert b; @*/ }
 """
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "a local array of a kernel that is used after its block" cuda
+"""
+#include <cuda.h>
+/*@
+  extract_body
+  kernel_dim 1;
+@*/
+__global__ void k() {
+  int *q;
+  { int t[3]; q = t; }
+  q[0] = 1;
+}
+"""
 }

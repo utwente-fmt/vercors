@@ -18,14 +18,14 @@ void simple() {
     //@ assert (uintptr_t)c + 5 * sizeof(int) == (uintptr_t)&c[1];
     //@ assert (uintptr_t)c + 6 * sizeof(int) == (uintptr_t)&c[1][1];
 
-    //@ exhale (\forall* int i = 0 .. 10; Perm({:a[i]:}, write));
-    //@ exhale (\forall* int i = 0 .. 3; Perm({:b[i]:}, write));
+    //@ assert (\forall* int i = 0 .. 10; Perm({:a[i]:}, write));
+    //@ assert (\forall* int i = 0 .. 3; Perm({:b[i]:}, write));
 
     // This one does not work yet. We should figure out if we can allow the assumptions created by the initialisation to propagate here. This probably requires some additional mechanism for this in SimplifyNestedQuantifiers
-    // exhale (\forall* int i = 0 .. 10, int j = 0 .. 5; Perm({:c[i][j]:}, write));
+    // assert (\forall* int i = 0 .. 10, int j = 0 .. 5; Perm({:c[i][j]:}, write));
 
     // We can of course rewrite it manually
-    //@ exhale (\forall* int i = 0 .. 10 * 5; Perm({:*(c + i):}, write));
+    //@ assert (\forall* int i = 0 .. 10 * 5; Perm({:*(c + i):}, write));
 
     //@ [/expect assertFailed:false]
     //@ assert false;
@@ -79,9 +79,7 @@ void parameterInLoop(int n, int m, int a[m][n]) {
 }
 
 //@ requires n > 0 && m > 0;
-//@ ensures \pointer(\result, m * n, write);
-//@ ensures (\forall int i = 0 .. n, int j = 0 .. m; {:\result[j * n + i]:} == j * n + i);
-int *localInLoop(int n, int m) {
+void localInLoop(int n, int m) {
     int a[m][n];
 
     //@ loop_invariant (\forall* int k = 0 .. n, int j = 0 .. m; Perm({:a[j][k]:}, write));
@@ -99,8 +97,9 @@ int *localInLoop(int n, int m) {
         }
     }
 
-    // Not a good example since we're returning stack memory. Once we add leak checks this will fail
-    return a;
+    // The array is gone at the end of its block, so it cannot be returned
+    int *r = a;
+    //@ assert (\forall int i = 0 .. n, int j = 0 .. m; {:r[j * n + i]:} == j * n + i);
 }
 
 //@ requires n > 0 && m > 0;

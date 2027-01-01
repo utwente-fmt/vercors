@@ -390,13 +390,62 @@ case object CPP {
         Spec.builtinField(CPP.unwrappedType(obj.t), name, blame, obj.o).toSeq
     }
 
+  /** Whether these are certainly different types of a parameter. When in doubt
+    * they are not, so that a definition is checked against a declaration.
+    */
+  private def differentTypes[G](a: Type[G], b: Type[G]): Boolean = {
+    def isPointer(t: Type[G]): Boolean =
+      t.isInstanceOf[CPPTArray[G]] || t.asPointer.isDefined
+    def element(t: Type[G]): Type[G] =
+      t match {
+        case CPPTArray(_, e) => e
+        case other => other.asPointer.get.element
+      }
+    def isKnown(t: Type[G]): Boolean =
+      t match {
+        case _: TCInt[G] | _: FloatType[G] | _: TBool[G] | _: TChar[G] |
+            _: TVoid[G] | _: CPPTClass[G] =>
+          true
+        case other => isPointer(other)
+      }
+    (unwrappedType(a), unwrappedType(b)) match {
+      case (a, b) if isPointer(a) && isPointer(b) =>
+        differentTypes(element(a), element(b))
+      case (a: TCInt[G], b: TCInt[G]) =>
+        a.signed != b.signed || a.rank != b.rank
+      case (a, b) => isKnown(a) && isKnown(b) && a != b
+    }
+  }
+
+  /** Whether two declarators with one name are of different overloads */
+  private def differentParams[G](
+      a: CPPDeclarator[G],
+      b: CPPDeclarator[G],
+  ): Boolean =
+    (getDeclaratorInfo(a).params, getDeclaratorInfo(b).params) match {
+      case (Some(as), Some(bs)) =>
+        def paramType(p: CPPParam[G]): Type[G] =
+          getDeclaratorInfo(p.declarator, isParam = true)
+            .typeOrReturnType(CPPPrimitiveType(p.specifiers)) match {
+            case CPPPrimitiveType(specs) => getBaseTypeFromSpecs(specs)
+            case t => t
+          }
+        as.size != bs.size || as.zip(bs).exists { case (p, q) =>
+          differentTypes(paramType(p), paramType(q))
+        }
+      case _ => false
+    }
+
   def findForwardDeclaration[G](
       declarator: CPPDeclarator[G],
       ctx: ReferenceResolutionContext[G],
   ): Option[RefCPPGlobalDeclaration[G]] =
     ctx.stack.flatten.collectFirst {
       case target: RefCPPGlobalDeclaration[G]
-          if target.name == nameFromDeclarator(declarator) =>
+          if target.name == nameFromDeclarator(declarator) && !differentParams(
+            target.decls.decl.inits(target.initIdx).decl,
+            declarator,
+          ) =>
         target
     }
 
@@ -406,7 +455,8 @@ case object CPP {
   ): Option[RefCPPFunctionDefinition[G]] =
     ctx.stack.flatten.collectFirst {
       case target: RefCPPFunctionDefinition[G]
-          if target.name == nameFromDeclarator(declarator) =>
+          if target.name == nameFromDeclarator(declarator) &&
+            !differentParams(target.decl.declarator, declarator) =>
         target
     }
 
@@ -520,12 +570,7 @@ case object CPP {
             }
           // The previously found method is already the correct one
           case (target: CPPInvocationTarget[G], _)
-              if compatTypes(
-                args,
-                getParamTypes(target),
-                isVarargs(target),
-                defaultCount(target),
-              ) =>
+              if isCompatible(args, target) && conversions(args, target) == 0 =>
             target
           case (_, local @ CPPLocal(name, genericArgs)) =>
             // Currently linked method does not have correct params
@@ -535,7 +580,13 @@ case object CPP {
               case decl: CPPInvocationTarget[G] => decl
             })
             val foundMatch: CPPInvocationTarget[G] =
-              findAlternativeInvocationTarget(applicable, args, allDecls)
+              findAlternativeInvocationTarget(
+                applicable,
+                args,
+                // For equally good functions, the one that was found before
+                t.decl.toSeq.collect { case d: CPPInvocationTarget[G] => d } ++
+                  allDecls,
+              )
             local.ref = Some(foundMatch.asInstanceOf[CPPNameTarget[G]])
             t.decl = Some(foundMatch)
             foundMatch
@@ -546,7 +597,13 @@ case object CPP {
             val allDecls = findDeref(classInstance, name, ctx, deref.blame)
               .collect({ case target: CPPInvocationTarget[G] => target })
             val foundMatch: CPPInvocationTarget[G] =
-              findAlternativeInvocationTarget(applicable, args, allDecls)
+              findAlternativeInvocationTarget(
+                applicable,
+                args,
+                // For equally good functions, the one that was found before
+                t.decl.toSeq.collect { case d: CPPInvocationTarget[G] => d } ++
+                  allDecls,
+              )
             deref.ref = Some(foundMatch.asInstanceOf[CPPDerefTarget[G]])
             t.decl = Some(foundMatch)
             foundMatch
@@ -556,18 +613,43 @@ case object CPP {
     }
   }
 
+  private def isCompatible[G](
+      args: Seq[Expr[G]],
+      target: CPPInvocationTarget[G],
+  ): Boolean =
+    compatTypes(
+      args,
+      getParamTypes(target),
+      isVarargs(target),
+      defaultCount(target),
+    )
+
+  /** How much the arguments have to be converted for an overload: nothing for
+    * an argument of the same type, and less for a promotion to a larger type of
+    * number than for another conversion.
+    */
+  private def conversions[G](
+      args: Seq[Expr[G]],
+      target: CPPInvocationTarget[G],
+  ): Int =
+    getParamTypes(target).zip(args).map { case (t, arg) =>
+      (unwrappedType(t), unwrappedType(arg.t)) match {
+        case (t, a) if !differentTypes(t, a) => 0
+        case (_: TCInt[G], _: TBool[G] | _: TChar[G]) => 1
+        case (t: TCInt[G], a: TCInt[G])
+            if t.signed && t.rank == 3 && a.rank < 3 =>
+          1
+        case (_: FloatType[G], _: FloatType[G]) => 1
+        case _ => 1000
+      }
+    }.sum
+
   private def findAlternativeInvocationTarget[G](
       applicable: Expr[G],
       args: Seq[Expr[G]],
       decls: Seq[CPPInvocationTarget[G]],
   ): CPPInvocationTarget[G] = {
-    decls.find(value =>
-      compatTypes(
-        args,
-        getParamTypes(value),
-        isVarargs(value),
-        defaultCount(value),
-      )
-    ).getOrElse(throw NotApplicable(applicable))
+    decls.filter(isCompatible(args, _)).minByOption(conversions(args, _))
+      .getOrElse(throw NotApplicable(applicable))
   }
 }

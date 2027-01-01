@@ -23,10 +23,10 @@ void baz() {
     //@ loop_invariant 0 <= i && i <= 2;
     //@ loop_invariant \pointer(elems, 2, write);
     //@ loop_invariant Perm(e1, write);
-    //@ loop_invariant e1.d != NULL;
+    //@ loop_invariant e1.d == &a;
     //@ loop_invariant Perm(*e1.d, write);
     //@ loop_invariant Perm(e2, write);
-    //@ loop_invariant e2.d != NULL;
+    //@ loop_invariant e2.d == &f;
     //@ loop_invariant Perm(*e2.d, write);
     //@ loop_invariant elems[0] == (struct Element *)&e1;
     //@ loop_invariant elems[1] == (struct Element *)&e2;

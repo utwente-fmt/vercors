@@ -1109,4 +1109,147 @@ void f() { int x = -8; unsigned int u = 2; unsigned int q = x / u; /*@ assert q 
 """
 void f() { long long x = -1; unsigned int u = 5; bool b = x < u; /*@ assert b; @*/ }
 """
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "a local whose address is used after its block" cpp
+"""
+void f() {
+  int *p;
+  {
+    int x = 1;
+    p = &x;
+  }
+  *p = 2;
+}
+"""
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "a struct whose address is used after its block" cpp
+"""
+struct S { int a; };
+void f() {
+  struct S *p;
+  {
+    struct S s;
+    p = &s;
+  }
+  p->a = 2;
+}
+"""
+
+  vercors should fail withCode "postFailed:perm" using silicon in "a function that returns the address of its parameter" cpp
+"""
+//@ ensures \result != NULL ** Perm(*\result, write);
+int *f(int x) { return &x; }
+"""
+
+  vercors should error withCode "localInUse" in "a local whose permission does not come back" cpp
+"""
+//@ requires p != NULL ** Perm(*p, write);
+void take(int *p);
+void f() { int x = 1; take(&x); }
+"""
+
+  vercors should verify using silicon in "locals whose address is taken, with jumps out of their block" cpp
+"""
+#include <stdlib.h>
+struct S { int a; };
+//@ context p != NULL ** Perm(*p, write); ensures *p == 1;
+void callee(int *p) { *p = 1; }
+void ok1() { int x = 0; callee(&x); /*@ assert x == 1; @*/ }
+//@ ensures \result == 1;
+int ok2(int c) { int x = 0; callee(&x); if (c) { int y[3]; y[0] = 1; return y[0]; } return x; }
+int ok3(int n) { int r = 0; for (int i = 0; i < 3; i++) { int x = 0; int t[2]; if (i == 2) break; t[0] = i; callee(&x); if (n > 5) continue; if (n == 4) return t[0]; r = x; } return r; }
+//@ context p != NULL ** Perm(p->a, write); ensures p->a == 3;
+void setS(struct S *p) { p->a = 3; }
+//@ ensures \result == 3;
+int ok4() { struct S s; setS(&s); return s.a; }
+//@ requires x > 0; ensures \result == 1;
+int ok5(int x) { callee(&x); return x; }
+void ok6(int n) { if (n <= 0) return; int x[4]; x[0] = 1; }
+//@ ensures Perm(\result.a, write) ** \result.a == 3;
+struct S ok7() { struct S s; setS(&s); return s; }
+"""
+
+  vercors should fail withCode "assignFieldFailed" using silicon in "a local array that is used after its block" cpp
+"""
+void f() {
+  int *p;
+  {
+    int x[8];
+    p = x;
+  }
+  p[0] = 1;
+}
+"""
+
+  // A declaration belongs to the definition with the same parameters
+  vercors should verify using silicon in "declarations and definitions of overloads" cpp
+"""
+//@ ensures \result == 1;
+int f(int x);
+//@ ensures \result == 2;
+int f(bool x) { return 2; }
+//@ ensures \result == 3;
+int f(int x, int y) { return 3; }
+void g() {
+  int a = f(3);
+  int b = f(true);
+  int c = f(3, 4);
+  //@ assert a == 1 && b == 2 && c == 3;
+}
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "a definition after the definition of an overload" cpp
+"""
+//@ ensures \result == 1;
+int f(int x);
+//@ ensures \result == 2;
+int f(bool x) { return 2; }
+int f(int y) { return 3; }
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "a definition with its parameters written in another way" cpp
+"""
+typedef unsigned int uint;
+//@ ensures \result == 1;
+int f(const uint x, int p[]);
+int f(unsigned int y, int *q) { return 3; }
+"""
+
+  vercors should verify using silicon in "a contract of a declaration about its parameters" cpp
+"""
+//@ requires x > 0;
+//@ ensures \result == x + 1;
+int f(int x);
+int f(int y) { return y + 1; }
+void g() {
+  int a = f(3);
+  //@ assert a == 4;
+}
+"""
+
+  vercors should fail withCode "postFailed:false" using silicon in "a wrong contract of a declaration about its parameters" cpp
+"""
+//@ requires x > 0;
+//@ ensures \result == x + 1;
+int f(int x);
+int f(int y) { return y + 2; }
+"""
+
+  vercors should fail withCode "assertFailed:false" using silicon in "the overload without conversions is called" cpp
+"""
+//@ ensures \result == 1;
+int f(long long x) { return 1; }
+//@ ensures \result == 2;
+int f(int x) { return 2; }
+//@ ensures \result == 3;
+int f(bool x) { return 3; }
+void g(long long l) {
+  int a = f(l);
+  int b = f(3);
+  int c = f(true);
+  //@ assert a == 1;
+  //@ assert b == 2;
+  //@ assert c == 1 || c == 2;
+}
+"""
 }

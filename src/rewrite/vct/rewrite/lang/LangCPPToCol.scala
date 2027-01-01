@@ -25,6 +25,7 @@ import vct.col.util.AstBuildHelpers.{assignLocal, _}
 import vct.col.util.{AstBuildHelpers, SuccessionMap}
 import vct.result.Message
 import vct.result.VerificationError.{Unreachable, UserError}
+import vct.rewrite.VariableToPointer
 import vct.rewrite.lang.LangSpecificToCol.NotAValue
 
 import scala.collection.mutable
@@ -57,9 +58,17 @@ case object LangCPPToCol {
       call: Expr[_],
       local: CPPLocalDeclaration[_],
       callBlame: Blame[FrontendInvocationError],
-  ) extends Blame[AssertFailed] {
-    override def blame(error: AssertFailed): Unit =
+  ) extends Blame[ExhaleFailed] {
+    override def blame(error: ExhaleFailed): Unit =
       callBlame.blame(StreamUsesLocal(call, local))
+  }
+
+  private case class LocalArrayInUse(
+      decl: CPPLocalDeclaration[_],
+      blame: Blame[ArraySizeError],
+  ) extends Blame[ExhaleFailed] {
+    override def blame(error: ExhaleFailed): Unit =
+      blame.blame(LocalArrayMayBeInUse(decl))
   }
 
   private case class CudaSharedMemSizeBlame(
@@ -1567,7 +1576,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
       }
 
     val rewrittenContract = withThis {
-      val c = rw.dispatch(contract)
+      val c =
+        cppCurrentDefinitionParamSubstitutions.having(subs) {
+          rw.dispatch(contract)
+        }
       thisVar match {
         case None => c
         case Some(v) =>
@@ -2063,7 +2075,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     val init = decl.decl.inits.head
 
     val info = CPP.getDeclaratorInfo(init.decl)
-    val varO: Origin = init.o.where(name = info.name)
+    val varO: Origin = localOrigin(decl, init.o.where(name = info.name))
     var v: Variable[Post] = new Variable[Post](t)(varO)
 
     implicit val o: Origin = init.o
@@ -4393,6 +4405,10 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     decl.decl.specs match {
       case Seq(CPPSpecificationType(cta @ CPPTArray(sizeOption, oldT))) =>
         val t = rw.dispatch(oldT)
+        // It is gone at the end of its block
+        val memory = o.withContent(VariableToPointer.MemoryOfBlock(
+          streamLocalBlame.getOrElse(decl, LocalArrayInUse(decl, cta.blame))
+        ))
         val v = new Variable[Post](TPointer(t, None))(o.sourceName(info.name))
         cppNameSuccessor(RefCPPLocalDeclaration(decl, 0)) = v
 
@@ -4400,13 +4416,15 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
           case (None, None) => throw WrongCPPType(decl)
           case (Some(size), None) =>
             val newArr =
-              NewNonNullPointer[Post](t, rw.dispatch(size), None)(cta.blame)
+              NewNonNullPointer[Post](t, rw.dispatch(size), None)(cta.blame)(
+                memory
+              )
             Block(Seq(LocalDecl(v), assignLocal(v.get, newArr)))
           case (None, Some(CPPLiteralArray(exprs))) =>
             val newArr =
               NewNonNullPointer[Post](t, c_const[Post](exprs.size), None)(
                 cta.blame
-              )
+              )(memory)
             Block(
               Seq(LocalDecl(v), assignLocal(v.get, newArr)) ++
                 assignliteralArray(v, exprs, o)
@@ -4419,7 +4437,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
             val newArr =
               NewNonNullPointer[Post](t, c_const[Post](realSize), None)(
                 cta.blame
-              )
+              )(memory)
             Block(
               Seq(LocalDecl(v), assignLocal(v.get, newArr)) ++
                 assignliteralArray(v, exprs.take(realSize.intValue), o)
@@ -6046,84 +6064,26 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
         }
       }
 
+  // The locals that may be given to a stream
+  private val streamLocalBlame
+      : mutable.Map[CPPLocalDeclaration[Pre], Blame[ExhaleFailed]] = mutable
+    .Map()
+
   /** A local that is given to a stream must be back when it goes out of scope,
-    * also through a return: the host must have all permission to it at the end
-    * of the block.
+    * as each local whose address is taken (see VariableToPointer): this gives
+    * the error for it.
     */
   def blockWithStreamLocals(block: Block[Pre]): Statement[Post] = {
-    val locals = streamLocals(block)
-    def rewrite(stats: Seq[Statement[Pre]]): Seq[Statement[Post]] =
-      stats match {
-        case Nil => Nil
-        case stat +: rest =>
-          val here = declarationIn(stat).flatMap(d => locals.find(_._1 eq d))
-          here match {
-            case None => rw.dispatch(stat) +: rewrite(rest)
-            case Some((decl, call, callBlame)) =>
-              implicit val o: Origin = LangCPPToCol.cudaRuntimeBranch(decl.o)
-              val declaration = rw.dispatch(stat)
-              val ref = RefCPPLocalDeclaration(decl, 0)
-              val panic = PanicBlame("The local is allocated.")
-              def array(p: Expr[Post]): Expr[Post] = {
-                val i = new Variable[Post](TInt())(o.where(name = "i"))
-                def at = AmbiguousSubscript[Post](p, i.get)(panic)
-                Starall[Post](
-                  Seq(i),
-                  Nil,
-                  (const[Post](0) <= i.get &&
-                    i.get < PointerLength[Post](p)(panic)) ==> Perm[Post](
-                    AmbiguousLocation(InlinePattern[Post](at)),
-                    WritePerm(),
-                  ),
-                )(panic)
-              }
-              // All fields of a struct
-              def fields(obj: Expr[Post], t: Type[Pre]): Expr[Post] =
-                CPP.unwrappedType(t) match {
-                  case CPPTClass(Ref(cls)) =>
-                    foldStar(
-                      CPP.classDefinition(cls).toSeq.flatMap(_.members)
-                        .map { field =>
-                          fields(
-                            Deref[Post](obj, cppClassFieldSuccessor.ref(field))(
-                              panic
-                            ),
-                            CPP.typeOrReturnTypeFromDeclarator(
-                              field.specs,
-                              field.declarator,
-                            ),
-                          )
-                        }
-                    )
-                  case _: CPPTArray[Pre] => array(obj)
-                  case _ => Perm[Post](AmbiguousLocation(obj), WritePerm())
-                }
-              val perm: Expr[Post] =
-                decl.decl.specs.collectFirst { case CPPSpecificationType(t) =>
-                  CPP.unwrappedType(t)
-                } match {
-                  case Some(t: CPPTClass[Pre]) =>
-                    fields(cppLocalHeapNameSuccessor(ref).get(panic), t)
-                  case Some(_: CPPTArray[Pre]) =>
-                    array(cppNameSuccessor(ref).get)
-                  case _ =>
-                    Perm[Post](
-                      AmbiguousLocation(cppNameSuccessor(ref).get),
-                      WritePerm(),
-                    )
-                }
-              Seq(
-                declaration,
-                TryCatchFinally[Post](
-                  Block(rewrite(rest)),
-                  Assert[Post](perm)(StreamLocalBlame(call, decl, callBlame)),
-                  Nil,
-                ),
-              )
-          }
-      }
-    Block(rewrite(block.statements))(block.o)
+    streamLocals(block).foreach { case (decl, call, blame) =>
+      streamLocalBlame(decl) = StreamLocalBlame(call, decl, blame)
+    }
+    block.rewriteDefault()
   }
+
+  /** The origin of a local, with the error for when it is still in use */
+  private def localOrigin(decl: CPPLocalDeclaration[Pre], o: Origin): Origin =
+    streamLocalBlame.get(decl)
+      .map(b => o.withContent(VariableToPointer.MemoryOfBlock(b))).getOrElse(o)
 
   /** The streams that cudaDeviceSynchronize (inv) is known to synchronise with:
     * the default stream, and those in the parameters and locals that are in
@@ -7212,7 +7172,7 @@ case class LangCPPToCol[Pre <: Generation](rw: LangSpecificToCol[Pre])
     implicit val o: Origin = init.o
     val v =
       new LocalHeapVariable[Post](TNonNullPointer(classType(t), None))(
-        o.where(name = info.name)
+        localOrigin(decl, o.where(name = info.name))
       )
     cppLocalHeapNameSuccessor(RefCPPLocalDeclaration(decl, 0)) = v
     val className = CPP.classDefinition(t.ref.decl).get.name
